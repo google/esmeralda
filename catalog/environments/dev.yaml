@@ -21,6 +21,9 @@ overrides:
     corporate-email:
       callers: { apigee-partner-mcp: {} }
     income-verification:
+      # Served through the Envoy adapter in dev (env.yaml gateways.host_rules), which forwards the
+      # caller's own token, so the caller guard still sees and bills the real caller.
+      gateway: envoy
       callers: { apigee-partner-mcp: {} }
     # Synthetic external (managed: false) target that proves per-target Agent Gateway egress for
     # targets Esmeralda doesn't deploy: it gets its own Agent Registry entry and a roles/iap.egressor

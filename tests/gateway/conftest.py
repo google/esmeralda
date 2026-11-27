@@ -57,7 +57,11 @@ def ports() -> Ports:
 
 @pytest.fixture(scope="session")
 def endpoints(ports) -> dict[str, dict]:
-    """``agent_endpoints`` as the live stack passes them; upstreams are local mocks on ``localhost``."""
+    """``agent_endpoints`` as the live stack passes them; upstreams are local mocks on ``localhost``.
+
+    MCP targets have no audience, as in the live units: Envoy forwards the caller's own token, so the
+    MCP's Cloud Run IAM and caller guard see the real caller. Agent targets get an access token.
+    """
 
     def endpoint(name: str, base_path: str = "", audience: str | None = None, **extra) -> dict:
         origin = f"https://localhost:{ports.upstreams[name]}"
@@ -70,8 +74,8 @@ def endpoints(ports) -> dict[str, dict]:
         }
 
     return {
-        "legacy-dms": endpoint("legacy-dms"),
-        "corporate-email": endpoint("corporate-email"),
+        "legacy-dms": endpoint("legacy-dms", audience=""),
+        "corporate-email": endpoint("corporate-email", audience=""),
         "ai-coe-mortgage-specialist": endpoint("ai-coe-mortgage-specialist", SPECIALIST_A2A_PATH, GOOGLE_AUDIENCE),
         "cx-mortgage-orchestrator": endpoint(
             "cx-mortgage-orchestrator",
@@ -172,6 +176,18 @@ def limited_gateway(start_variant) -> Gateway:
 def outage_gateway(start_variant) -> Gateway:
     """A gateway whose metadata server is unreachable (nothing listens on the port)."""
     return start_variant("outage", metadata_port=free_port())
+
+
+@pytest.fixture(scope="session")
+def id_token_gateway(start_variant, endpoints, ports) -> Gateway:
+    """A gateway whose Cloud Run targets carry an audience (a bring-your-own upstream that takes the
+    gateway's own ID token), so the module's ID-token path stays covered."""
+    with_audience = {
+        name: {**ep, "audience": f"https://localhost:{ports.upstreams[name]}"}
+        for name, ep in endpoints.items()
+        if name in ("legacy-dms", "corporate-email")
+    }
+    return start_variant("id-token", agent_endpoints={**endpoints, **with_audience})
 
 
 def _fresh(upstream: MockUpstream):

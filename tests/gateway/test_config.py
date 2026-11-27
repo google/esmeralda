@@ -66,7 +66,13 @@ def test_malformed_endpoint_url_is_rejected_with_a_clear_error(tmp_path, endpoin
 
 
 def test_gateway_tokens_never_travel_in_clear_text(tmp_path, endpoints):
-    plain = {"legacy-dms": {**endpoints["legacy-dms"], "endpoint_url": "http://legacy-dms.internal"}}
+    plain = {
+        "legacy-dms": {
+            **endpoints["legacy-dms"],
+            "endpoint_url": "http://legacy-dms.internal",
+            "audience": "https://legacy-dms.internal",
+        }
+    }
 
     with pytest.raises(AssertionError) as failure:
         render_config(tmp_path, agent_endpoints=plain)

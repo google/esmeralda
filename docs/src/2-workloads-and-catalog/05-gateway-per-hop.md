@@ -94,7 +94,7 @@ flowchart LR
 
 | Choose instead | When |
 | :--- | :--- |
-| **Envoy adapter** (`gateways.host_rules`) | You need per-key rate limiting, header transformation, or a long unary timeout on a host. Envoy calls the backend with its own identity, so the backend sees Envoy rather than the original caller. |
+| **Envoy adapter** (`gateways.host_rules`) | You need per-key rate limiting, header transformation, or a long unary timeout on a host. On MCP hosts, Envoy forwards the caller's own ID token unchanged, so the MCP's Cloud Run IAM and caller guard still see the original caller. On agent hosts, Envoy calls Agent Runtime with its own access token (Agent Runtime accepts only access tokens), so that hop is attributed from the Agent Gateway record. |
 | **`agent_backend = "hybrid"`** | Unary agent calls can take longer than 30 seconds to send their first byte. The default Private Service Connect backend has a fixed 30-second cap. |
 | **Agent Gateway ingress (`CLIENT_TO_AGENT`)** | You need gateway-side checks on calls *into* an agent, such as content screening of an ADK `streamQuery`. Not wired in Esmeralda today. |
 

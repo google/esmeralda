@@ -88,7 +88,7 @@ variable "identity_refs" {
 }
 
 variable "extra_allowed_callers" {
-  description = "Identities the caller guard accepts besides the catalog callers (e.g. an enabled gateway adapter)"
+  description = "Identities the caller guard accepts besides the catalog callers (e.g. the deprecated legacy shared invoker)"
   type        = any
   default     = []
 }

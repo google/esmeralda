@@ -16,8 +16,9 @@ locals {
     try(local.env_vars.locals.governance.capabilities.partner_access, "none") == "apigee"
   )
 
-  # Envoy re-signs every request it forwards with its own identity, so whoever may invoke Envoy reaches
-  # every host routed to it. Its invokers are therefore the catalog callers of those hosts only (not
+  # Envoy forwards the caller's own ID token to MCP hosts (the MCP's Cloud Run IAM and caller guard see
+  # the real caller), but re-signs requests to agent hosts with its own identity (Agent Runtime takes
+  # access tokens only). Its invokers are the catalog callers of the hosts routed to it only (not
   # every agent): the same callers that get run.invoker / aiplatform.user on the targets themselves.
   envoy_callers = distinct(flatten([
     for name, entry in local.catalog : try(entry.callers, [])
@@ -144,7 +145,8 @@ inputs = {
   apex_domain   = dependency.networking.outputs.entrypoint_domain
   gateway_image = "${(lookup(local.env_vars.locals, "image_repository", "dev") == "release" ? dependency.cicd.outputs.release_repository_url : dependency.cicd.outputs.dev_repository_url)}/${local.image_ref}"
 
-  # Identity upstreams see (layer 3): invoker on the MCP services, aiplatform.user on the agents.
+  # Envoy's own identity (layer 3): aiplatform.user on the agents. MCP services never see it (the
+  # caller's token is forwarded), so it holds no run.invoker there.
   gateway_sa_email = dependency.security.outputs.envoy_sa_email
 
   # roles/run.invoker on Envoy: the catalog callers of the hosts routed to it. Agent callers call with
@@ -167,8 +169,11 @@ inputs = {
   )))
 
   # Every catalog entry (env.yaml catalog), built from its unit's outputs (catalog unit => dependency
-  # below). Envoy swaps the caller's ID token for the upstream credential: an ID token for Cloud Run
-  # (audience = service URL), an access token for Agent Runtime (audience = the aiplatform API).
+  # below). MCP (Cloud Run): no audience, so Envoy forwards the caller's own Authorization unchanged.
+  # The caller's ID token (audience https://<host>.<domain>, a custom audience of both Envoy and the
+  # MCP service) passes the MCP's Cloud Run IAM check and its caller guard as the real caller. Agents
+  # (Agent Runtime): Envoy swaps in its own access token (audience = the aiplatform API), because Agent
+  # Runtime rejects ID tokens and never passes the caller's credential on.
   agent_endpoints = {
     for name, entry in local.env_vars.locals.catalog : name => [
       for unit in [{
@@ -186,7 +191,7 @@ inputs = {
           a2a = "${try(unit.endpoint_url, "")}/a2a"
           adk = try(unit.endpoint_url, "")
         }[entry.kind]
-        audience = entry.kind == "mcp" ? try(unit.service_uri, "") : "https://${local.env_vars.locals.region}-aiplatform.googleapis.com"
+        audience = entry.kind == "mcp" ? "" : "https://${local.env_vars.locals.region}-aiplatform.googleapis.com"
         # ADK: the path `esmeralda serve` exposes locally; Agent Runtime serves it as :streamQuery over SSE.
         path_map = {
           mcp = {}
