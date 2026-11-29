@@ -5,7 +5,7 @@ Local rules for Terraform modules and Terragrunt units. The root `AGENTS.md` sti
 ## Layout
 
 - `modules/<n>-<layer>/`: Terraform modules (`main.tf`, `variables.tf`, `outputs.tf`, optional `versions.tf`). Layer 5 is split into `5-workloads/{services,agents,gateways,entrypoint,apihub}/<name>/`.
-- `live/root.hcl`: included by every unit. Generates `provider.tf` (google + google-beta, region from `env.yaml`) and `backend.tf`.
+- `live/root.hcl`: included by every unit. Generates `provider.tf` (google + google-beta, region from `env.yaml`), `backend.tf`, `versions_override.tf` (exact provider pins from `infrastructure/versions.yaml`) and `.terraform.lock.hcl` (a copy of `infrastructure/.terraform.lock.hcl`).
 - `live/<env>/env.yaml`: per-env settings (prefix, region, state backend, BYO toggles, images, `gateways`, monitoring). `live/shared/env.yaml` serves L0.
 - `live/<env>/layer-*/.../terragrunt.hcl`: one unit per module instance. `dev` and `prd` have the same unit tree; keep them in sync.
 
@@ -58,5 +58,11 @@ Reference: `modules/5-workloads/gateways/envoy/` and `docs/src/2-workloads-and-c
 ## State
 
 - Backend is chosen in `root.hcl`: GCS when `state_project` and `state_bucket` are set in `env.yaml`, otherwise local files under `live/.local_states/<unit path>/terraform.tfstate`.
-- State, plans, `.terraform/`, `.terragrunt-cache/` and `.terraform.lock.hcl` are gitignored; never commit them. `make clean` deletes local `*.tfstate*` files.
+- State, plans, `.terraform/`, `.terragrunt-cache/` and `.terraform.lock.hcl` are gitignored; never commit them. `make clean` deletes local `*.tfstate*` files. The one exception is `infrastructure/.terraform.lock.hcl` (below).
+
+## Provider versions
+
+- `infrastructure/versions.yaml` is the only place provider versions are decided: one exact version per provider, for every unit. `root.hcl` generates `versions_override.tf` into each unit (`= x.y.z` for every provider) and writes the committed `infrastructure/.terraform.lock.hcl` (same versions, checksums for linux_amd64, darwin_arm64, darwin_amd64) into the unit's working directory before init; units never keep their own lock (`copy_terraform_lock_file = false`). Every checkout, worktree and CI run therefore installs the same providers: a state written by a newer provider can't be planned by an older one.
+- Upgrade: edit the version in `versions.yaml`, run `uv run esmeralda lock --terraform` (rewrites the lock), `make test-guards`, then `uv run esmeralda plan --all --env dev` and review every diff; commit both files.
+- Modules declare minimums only (`>= x`, plus a `< next-major` bound where they need one); never pin or cap a provider in a module. There are no per-unit versions: a module that can't take the pin must be fixed (or the pin chosen to suit every unit). `tests/guards/test_provider_versions.py` fails if a module constraint rejects the pin, or the lock doesn't match `versions.yaml`.
 - Never edit state by hand or run `terraform state rm/mv` / `import` without explicit intent.

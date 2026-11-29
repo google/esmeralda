@@ -23,9 +23,9 @@ terraform {
     google = {
       source = "hashicorp/google"
     }
-    # The dataset and table listings (google_bigquery_datasets, google_bigquery_tables) are only in
-    # google-beta for the google 5.x line this layer pins; the layer already requires google-beta 8.x
-    # (modules/6_agent_gateway).
+    # The dataset and table listings (google_bigquery_datasets, google_bigquery_tables) come from
+    # google-beta: they were missing from the google 5.x line this layer used to pin. Units now run
+    # one pinned google / google-beta version (infrastructure/versions.yaml).
     google-beta = {
       source  = "hashicorp/google-beta"
       version = ">= 8.4.0, < 9.0.0"

@@ -1,0 +1,27 @@
+# Exact Terraform provider versions for every Terragrunt unit (dev, prd and shared).
+#
+# infrastructure/live/root.hcl reads this file and generates `versions_override.tf` into each unit,
+# pinning every provider below to exactly this version (`= x.y.z`), and copies the committed lock
+# file next to this one (infrastructure/.terraform.lock.hcl: the same versions, with checksums for
+# linux_amd64, darwin_arm64 and darwin_amd64) into the unit before `terraform init`. Every checkout,
+# worktree and CI run therefore installs the same, verified providers: a state written by a newer
+# provider can't be planned by an older one ("Resource instance managed by newer provider version").
+#
+# One version per provider for all units, so modules must accept it: they declare minimums only
+# (plus a `< next-major` bound where they need one). tests/guards/test_provider_versions.py checks
+# every module constraint against this file, and the lock file against it.
+#
+# Upgrade:
+#   1. change the version here;
+#   2. `uv run esmeralda lock --terraform` (rewrites infrastructure/.terraform.lock.hcl);
+#   3. `make test-guards`, then plan every unit (`uv run esmeralda plan --all --env dev`);
+#   4. commit both files.
+
+providers:
+  google: { source: hashicorp/google, version: "8.12.0" }
+  google-beta: { source: hashicorp/google-beta, version: "8.12.0" }
+  archive: { source: hashicorp/archive, version: "2.8.1" }
+  "null": { source: hashicorp/null, version: "3.3.2" }
+  random: { source: hashicorp/random, version: "3.9.1" }
+  time: { source: hashicorp/time, version: "0.14.2" }
+  tls: { source: hashicorp/tls, version: "4.4.2" }

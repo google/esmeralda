@@ -80,7 +80,7 @@ Prefer the `esmeralda` CLI (`uv run esmeralda --help`) for status, planning, dep
 | `uv run esmeralda contracts [--section ...]` | — | Prints architectural contracts (`entrypoint`, `gateway_adapter`, `agent_card`, `env_yaml`) |
 | `uv run esmeralda guard [--staged\|--diff <range>\|--all]` | `make guard` | Public-repository sensitive-content and forbidden-path scanner |
 | — | `make bootstrap` | `uv` present, workspace synced with `uv`, `.githooks` installed, then `esmeralda doctor` (reported, not fatal) |
-| `uv run esmeralda lock [PKG...]` / `lock --check` | `make lock [PKG=…]` / `make lock-check` | Regenerates `uv.lock` against public PyPI in Cloud Build (written back for review, never committed); `--check`: `uv.lock` matches every `pyproject.toml` (offline) |
+| `uv run esmeralda lock [PKG...]` / `lock --check` | `make lock [PKG=…]` / `make lock-check` | Regenerates `uv.lock` against public PyPI in Cloud Build (written back for review, never committed); `--check`: `uv.lock` matches every `pyproject.toml` (offline). `lock --terraform` regenerates `infrastructure/.terraform.lock.hcl` from the provider pin in `infrastructure/versions.yaml` (`--terraform --check`: offline check) |
 | — | `make test-all` | `lock-check` + `test` + `test-guards` + `test-terraform` + `test-gateway-unit` + `test-apigee`: the offline gate before a PR |
 | — | `make docs-build` | Docs site builds in strict mode (broken links, anchors, nav fail), same as CI |
 
