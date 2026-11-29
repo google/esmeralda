@@ -43,6 +43,8 @@ tests/load_test/.results/
 *.tfplan
 .local_states/
 .terraform.lock.hcl
+# ...except the single provider lock all units use (infrastructure/versions.yaml, esmeralda lock --terraform)
+!infrastructure/.terraform.lock.hcl
 # Read-only plan files written by `esmeralda mcp` (plan_unit)
 .esmeralda/
 

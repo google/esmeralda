@@ -11,6 +11,44 @@ locals {
 
   # If both project and bucket are configured, use "gcs", otherwise default to "local"
   backend_type = (local.state_project != "" && local.state_bucket != "") ? "gcs" : "local"
+
+  # Exact provider versions (infrastructure/versions.yaml) and their committed lock file, next to it
+  versions_file = find_in_parent_folders("versions.yaml")
+  versions      = yamldecode(file(local.versions_file))
+  provider_lock = file("${dirname(local.versions_file)}/.terraform.lock.hcl")
+}
+
+# Pin every provider to the exact version of infrastructure/versions.yaml. An _override.tf file
+# replaces the root module's own requirement for each provider listed (child modules keep theirs,
+# so Terraform still refuses a pin that a child module doesn't accept).
+generate "provider_versions" {
+  path      = "versions_override.tf"
+  if_exists = "overwrite_terragrunt"
+  contents  = <<EOF
+terraform {
+  required_providers {
+%{for name, p in local.versions.providers~}
+    ${name} = {
+      source  = "${p.source}"
+      version = "= ${p.version}"
+    }
+%{endfor~}
+  }
+}
+EOF
+}
+
+# The committed infrastructure/.terraform.lock.hcl (`esmeralda lock --terraform`), written into
+# the unit's working directory before init: the same versions, with their checksums.
+generate "provider_lock" {
+  path      = ".terraform.lock.hcl"
+  if_exists = "overwrite"
+  contents  = local.provider_lock
+}
+
+terraform {
+  # Units never keep their own lock file: the only one is infrastructure/.terraform.lock.hcl.
+  copy_terraform_lock_file = false
 }
 
 # Generate Google provider blocks automatically

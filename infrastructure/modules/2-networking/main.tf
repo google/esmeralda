@@ -230,7 +230,7 @@ resource "google_compute_firewall" "allow_iap_ssh" {
 # Deploy SWP at IP 10.0.1.100 (100th IP of Core subnet)
 module "secure_web_proxy" {
   count      = var.enable_secure_web_proxy && !var.byo_networking ? 1 : 0
-  source     = "github.com/GoogleCloudPlatform/cloud-foundation-fabric//modules/net-swp?ref=v53.0.0"
+  source     = "github.com/GoogleCloudPlatform/cloud-foundation-fabric//modules/net-swp?ref=v59.2.0"
   project_id = var.net_host_project_id
   region     = var.region
   name       = "gateway-swp-${var.environment}"

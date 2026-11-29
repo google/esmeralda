@@ -189,6 +189,24 @@ run).
 `a2a-sdk` major versions are ignored by Dependabot until the A2A 1.x migration
 is done.
 
+**Terraform providers** are pinned in one file, `infrastructure/versions.yaml`:
+one exact version per provider, for every Terragrunt unit.
+`infrastructure/live/root.hcl` pins each unit to those versions and gives it
+the single committed lock file, `infrastructure/.terraform.lock.hcl` (the same
+versions with their checksums for Linux and macOS), so every checkout, worktree
+and CI run installs the same providers (a state written by a newer provider
+can't be planned by an older one). To upgrade:
+
+1. change the version in `infrastructure/versions.yaml`;
+2. run `uv run esmeralda lock --terraform` to regenerate the lock file;
+3. run `make test-guards`, then `uv run esmeralda plan --all --env dev` and
+   review every diff;
+4. commit both files.
+
+Modules only declare minimum versions. `make test-guards` fails if a module's
+constraints reject the pinned version, or if the lock file doesn't match
+`versions.yaml`.
+
 Conventions:
 
 * Use **layer** (L0 to L5), never "stage", for the infrastructure levels.

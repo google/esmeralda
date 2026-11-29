@@ -37,6 +37,7 @@ Repository & platform operations (backed by ``esmeralda.ops``):
 * ``esmeralda destroy --env dev --confirm dev [--dry-run] [--json]``
 * ``esmeralda build <agents|services|images|package|<image>> [--tag T] [--skip-tests] [--dry-run] [--verify]``
 * ``esmeralda lock [PKG...] [--dry-run] | esmeralda lock --check``
+* ``esmeralda lock --terraform | esmeralda lock --terraform --check``
 * ``esmeralda release status|promote [--version vX.Y.Z --source dev-<sha> [--verified DATE] [--dry-run]] [--json]``
 * ``esmeralda verify [--env dev|prd] [--probe <name>] [--skip-query] [--skip-catalog] [--catalog-strict]
   [--partner] [--model-armor] [--json]``
@@ -431,6 +432,20 @@ def _format_lock(data: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _format_provider_lock_check(data: dict[str, Any]) -> str:
+    icon = "✅" if data.get("status") == "ok" else "❌"
+    return "\n".join([f"{icon} {data.get('detail', '')}", *(f"   • {p}" for p in data.get("problems") or [])])
+
+
+def _format_provider_lock(data: dict[str, Any]) -> str:
+    lines = [_format_provider_lock_check(data.get("check") or {})]
+    if data.get("changed"):
+        lines.append(f"✅ {data.get('lock')} updated. Review it (git diff), plan every unit, and commit it.")
+    else:
+        lines.append(f"✅ {data.get('lock')} was already up to date.")
+    return "\n".join(lines)
+
+
 def _format_verify(data: dict[str, Any]) -> str:
     lines = [f"🔎 Verify '{data.get('env', 'dev')}':"]
     for step in data.get("steps") or []:
@@ -786,6 +801,18 @@ def _ops_dispatch(args: argparse.Namespace) -> int:
         if args.cmd == "lock":
             from esmeralda.ops import lock
 
+            if args.terraform:
+                from esmeralda.ops import provider_lock
+
+                if args.packages or args.dry_run:
+                    raise OpsError("--terraform takes no packages and no --dry-run")
+                if args.check:
+                    data = provider_lock.check(root)
+                    print(json.dumps(data, indent=2) if args.json else _format_provider_lock_check(data))
+                    return 0 if data["status"] == "ok" else 1
+                data = provider_lock.lock(root, timeout=args.timeout)
+                print(json.dumps(data, indent=2) if args.json else _format_provider_lock(data))
+                return int(data["exit_code"])
             if args.check:
                 if args.packages:
                     raise OpsError("--check takes no packages")
@@ -1079,6 +1106,11 @@ def _parser() -> argparse.ArgumentParser:
         help="offline check only: fail if uv.lock is out of date with the pyproject.toml files (no Cloud Build)",
     )
     lock_p.add_argument("--dry-run", action="store_true", help="print the files, Cloud Build config and commands")
+    lock_p.add_argument(
+        "--terraform", action="store_true",
+        help="regenerate infrastructure/.terraform.lock.hcl from infrastructure/versions.yaml instead of uv.lock "
+        "(registry, no state); with --check: offline check that the lock matches the pin",
+    )
     lock_p.add_argument(
         "--timeout", type=_positive_seconds, default=1200.0, help="seconds allowed for the Cloud Build (default: 1200)"
     )
