@@ -611,6 +611,8 @@ def _catalog_sources_cmd(args: argparse.Namespace, root: Path) -> int:
 def _print_warnings(resolved: Any) -> None:
     for warning in getattr(resolved, "warnings", None) or []:
         print(f"⚠️  {warning}", file=sys.stderr)
+    for warning in getattr(resolved, "gateway_warnings", None) or []:
+        print(f"⚠️  {warning}", file=sys.stderr)
     for f in getattr(resolved, "findings", None) or []:  # only present under label_mismatch: warn
         print(f"⚠️  [{f['kind']}] {f['source']}: {f['subject']}: {f['detail']}", file=sys.stderr)
 

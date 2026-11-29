@@ -969,10 +969,11 @@ def test_model_gateway_declaration_compiles(repo):
 
 
 def test_envoy_agent_host_warning_in_resolve_and_doctor(repo):
+    from esmeralda.catalog import commands as catalog_commands
     from esmeralda.ops import repo as ops_repo
 
     # Default dev config routes only an MCP host to Envoy: no agent-host warning.
-    assert not any("Agent host(s) routed through Envoy" in w for w in catalog.resolve(repo, "dev").warnings)
+    assert catalog.resolve(repo, "dev").gateway_warnings == []
 
     env_yaml = repo / "infrastructure/live/dev/env.yaml"
     env_yaml.parent.mkdir(parents=True, exist_ok=True)
@@ -981,7 +982,11 @@ def test_envoy_agent_host_warning_in_resolve_and_doctor(repo):
         '    host_rules = { "ai-coe-mortgage-specialist" = "envoy" }\n  }\n}\n'
     )
     resolved = catalog.resolve(repo, "dev")
-    assert any("ai-coe-mortgage-specialist" in w and "Agent Runtime" in w for w in resolved.warnings)
+    assert any("ai-coe-mortgage-specialist" in w and "Agent Runtime" in w for w in resolved.gateway_warnings)
+    assert not any("Agent host(s) routed through Envoy" in w for w in resolved.warnings)
+
+    diff = catalog_commands.diff_catalog(repo, "dev")
+    assert not any(f.get("kind") == "missing_snapshot" for f in diff["findings"])
 
     resolved_file = catalog.resolved_path(repo, "dev")
     resolved_file.parent.mkdir(parents=True, exist_ok=True)

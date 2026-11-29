@@ -226,6 +226,7 @@ class Resolved:
     origins: dict[tuple[str, str], str] = field(default_factory=dict)
     adopted: dict[str, str] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    gateway_warnings: list[str] = field(default_factory=list)
     findings: list[dict[str, Any]] = field(default_factory=list)
     adopted_by: dict[str, list[str]] = field(default_factory=dict)
     suggestions: list[dict[str, Any]] = field(default_factory=list)
@@ -882,24 +883,33 @@ def resolve(root: Path, env: str, *, strict_findings: bool = True) -> Resolved:
         for source in sources
         for f in source.suggestions(doc)
     ]
-    warnings.extend(_envoy_warnings_for_env(root, env, doc["targets"]))
-    return Resolved(env=env, document=doc, origins=origins, adopted=adopted, warnings=warnings, findings=findings,
-                    adopted_by=adopted_by, suggestions=suggestions)
+    return Resolved(
+        env=env,
+        document=doc,
+        origins=origins,
+        adopted=adopted,
+        warnings=warnings,
+        gateway_warnings=_envoy_warnings_for_env(root, env, doc["targets"]),
+        findings=findings,
+        adopted_by=adopted_by,
+        suggestions=suggestions,
+    )
 
 
-def envoy_agent_host_warnings(targets: Mapping[str, Any], ingress: Mapping[str, Any]) -> list[str]:
+def envoy_agent_host_warnings(targets: Mapping[str, Any], gateways: Mapping[str, Any]) -> list[str]:
     """Warns when any agent host routes through Envoy, which loses per-caller checks for non-agent callers."""
-    enabled = ingress.get("enabled") or []
-    host_rules = ingress.get("host_rules") or {}
-    default = ingress.get("default")
+    enabled = gateways.get("enabled") or []
+    if "envoy" not in enabled:
+        return []
+    host_rules = gateways.get("host_rules") or {}
+    default = gateways.get("default")
     routed: list[str] = []
     for name, entry in sorted(targets.items()):
         if not isinstance(entry, Mapping):
             continue
         if entry.get("kind") not in ("a2a", "adk"):
             continue
-        is_envoy = host_rules.get(name, default) == "envoy"
-        if is_envoy and ("envoy" in enabled or name in host_rules or default == "envoy"):
+        if host_rules.get(name, default) == "envoy":
             routed.append(name)
     if not routed:
         return []
