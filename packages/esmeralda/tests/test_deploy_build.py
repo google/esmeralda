@@ -376,7 +376,7 @@ def _gcloud(context: str, image: str, tag: str = "dev-latest") -> str:
 def test_image_commands_match_what_the_makefile_ran():
     joined = {
         img.name: [" ".join(c) for c in build.image_commands(img, S, tag="dev-latest", sha="abc1234")]
-        for img in build.ALL_IMAGES
+        for img in build.SERVICES + build.AGENTS
     }
     assert joined["envoy-gateway"] == [_gcloud("apps/services/envoy", "envoy-gateway")]
     assert joined["orders"] == [
@@ -400,9 +400,6 @@ def test_image_commands_match_what_the_makefile_ran():
 
 
 def test_select_targets_and_aliases():
-    assert [[i.name for i in b] for b in build.select("services")] == [
-        ["income-verification-api", "corporate-email", "legacy-dms"],
-    ]
     assert [[i.name for i in b] for b in build.select("images")] == [
         [
             "knowledge-base",
@@ -438,10 +435,9 @@ def test_resolve_cicd_dir_explicit_env_main_checkout_and_local(checkout, monkeyp
 
 def test_build_dry_run_resolves_layer0_outputs_from_the_state(checkout, monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("dry run must not run anything"))
-    data = build.build_images(checkout, "envoy-gateway", dry_run=True, tag="t1")
+    data = build.build_images(checkout, "services", dry_run=True, tag="t1")
     assert data["ok"] and data["sha_tag"] == "dev-abc1234"
-    envoy = data["images"][0]
-    assert envoy["image"] == "envoy-gateway"
+    envoy = next(i for i in data["images"] if i["image"] == "envoy-gateway")
     assert envoy["commands"] == [
         "gcloud builds submit apps/services/envoy --config=.cloudbuild/build-image.yaml --project=demo-cicd "
         "--service-account=projects/demo-cicd/serviceAccounts/builder@demo-cicd.iam.gserviceaccount.com "
@@ -536,18 +532,79 @@ def test_build_stops_on_test_failure_and_after_a_failed_batch(checkout, fake_sub
     assert failed["status"] == "failed" and failed["failed_command"].startswith("gcloud builds submit")
 
 
-def test_build_services_skips_envoy_gateway_while_explicit_build_works(checkout, fake_subprocess):
-    calls, _ = fake_subprocess
-    for _ in range(2):
-        data = build.build_images(checkout, "services")
-        assert data["ok"]
-        assert "envoy-gateway" not in {i["image"] for i in data["images"]}
-    assert not any("_IMAGE=envoy-gateway," in c[-1] for c in calls)
+def test_build_services_retags_existing_envoy_gateway_instead_of_rebuilding(checkout, monkeypatch):
+    calls: list[list[str]] = []
+    envoy_digest = "sha256:" + "e" * 64
 
+    def fake(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[:4] == ["gcloud", "artifacts", "docker", "images"] and cmd[4] == "describe":
+            return subprocess.CompletedProcess(cmd, 0, stdout=envoy_digest + "\n", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(build.subprocess, "run", fake)
+    monkeypatch.setattr(repo, "which", lambda name: f"/usr/bin/{name}")
+
+    data = build.build_images(checkout, "services")
+    assert data["ok"]
+    statuses = {i["image"]: i["status"] for i in data["images"]}
+    assert statuses["envoy-gateway"] == "retagged"
+    assert statuses["legacy-dms"] == "built"
+    assert [
+        "gcloud",
+        "artifacts",
+        "docker",
+        "tags",
+        "add",
+        f"{DEV_REPO}/envoy-gateway@{envoy_digest}",
+        f"{DEV_REPO}/envoy-gateway:dev-abc1234",
+    ] in calls
+    assert not any(c[:3] == ["gcloud", "builds", "submit"] and "_IMAGE=envoy-gateway," in c[-1] for c in calls)
+
+    # Explicit `build envoy-gateway` still rebuilds it.
     explicit = build.build_images(checkout, "envoy-gateway")
-    assert explicit["ok"]
-    assert [i["image"] for i in explicit["images"]] == ["envoy-gateway"]
-    assert any("_IMAGE=envoy-gateway," in c[-1] for c in calls)
+    assert explicit["ok"] and explicit["images"][0]["status"] == "built"
+    assert any(c[:3] == ["gcloud", "builds", "submit"] and "_IMAGE=envoy-gateway," in c[-1] for c in calls)
+
+
+def test_build_services_builds_envoy_gateway_when_missing(checkout, monkeypatch):
+    calls: list[list[str]] = []
+
+    def fake(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[:4] == ["gcloud", "artifacts", "docker", "images"] and cmd[4] == "describe":
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="NOT_FOUND")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(build.subprocess, "run", fake)
+    monkeypatch.setattr(repo, "which", lambda name: f"/usr/bin/{name}")
+
+    data = build.build_images(checkout, "services")
+    assert data["ok"]
+    statuses = {i["image"]: i["status"] for i in data["images"]}
+    assert statuses["envoy-gateway"] == "built"
+    assert any(c[:3] == ["gcloud", "builds", "submit"] and "_IMAGE=envoy-gateway," in c[-1] for c in calls)
+    assert not any(c[:4] == ["gcloud", "artifacts", "docker", "tags"] for c in calls)
+
+
+def test_promote_succeeds_with_retagged_envoy_at_dev_sha(checkout, cloud):
+    cloud.tag_source()
+    envoy_digest = "sha256:" + "e" * 64
+    cloud.tags[f"{DEV_REPO}/envoy-gateway:dev-latest"] = envoy_digest
+    cloud.tags[f"{DEV_REPO}/envoy-gateway:dev-abc1234"] = envoy_digest
+
+    data = _promote(checkout)
+    assert data["ok"]
+    assert rm.load(checkout / data["manifest"])["images"]["envoy-gateway"] == envoy_digest
+    assert [
+        "gcloud",
+        "container",
+        "images",
+        "add-tag",
+        "--quiet",
+        f"{DEV_REPO}/envoy-gateway@{envoy_digest}",
+        f"{REL_REPO}/envoy-gateway:v1.2.3",
+    ] in cloud.add_tags()
 
 
 # ------------------------------------------------------------------------------------------

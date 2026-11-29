@@ -176,7 +176,7 @@ Build, deploy and release with the same CLI. Every unit goes through the `apply`
 ```bash
 uv run esmeralda deploy --all --env dev --dry-run    # plan every unit read-only, print build commands
 uv run esmeralda deploy --all --env dev              # layer 0 -> 1-3 -> 4 -> build images -> 5
-uv run esmeralda build images                        # test, then build and push every Layer 5 image
+uv run esmeralda build images                        # test, then build and push Layer 5 images (re-tags existing envoy-gateway)
 uv run esmeralda deploy --layer 5 --env dev          # workloads in dependency order, then image check
 uv run esmeralda build --verify --env dev            # running digests match the expected images
 uv run esmeralda release status                      # current release/prd.yaml
