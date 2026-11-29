@@ -114,7 +114,7 @@ def _generate_content_config() -> types.GenerateContentConfig | None:
         os.environ.get("MODEL_NAME", "gemini-3.7-flash"),
         thinking=thinking,
         max_output_tokens=max_tokens,
-        location=os.environ.get("MODEL_LOCATION", "global"),
+        location=os.environ.get("MODEL_LOCATION") or "global",
     )
     if thinking:
         kwargs["thinking_config"] = types.ThinkingConfig(**thinking)

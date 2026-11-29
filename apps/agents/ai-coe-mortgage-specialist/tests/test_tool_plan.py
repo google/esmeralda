@@ -267,6 +267,12 @@ def test_invalid_model_settings(monkeypatch, setting, value):
         _generate_content_config()
 
 
+def test_empty_model_location_is_global(monkeypatch):
+    monkeypatch.setenv("MODEL_NAME", "gemini-3.7-flash")
+    monkeypatch.setenv("MODEL_LOCATION", "")
+    _generate_content_config()
+
+
 # An answer in the instruction's format for the borrower-ID prompt, built from the synthetic tool
 # results. It shows the format carries every required fact well under the ~400-token target.
 GOLDEN_ANSWER = """\

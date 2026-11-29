@@ -20,7 +20,7 @@ from agent.remote_agent import mortgage_tools_agent
 from esmeralda import models_limits
 
 MODEL_NAME = os.getenv("MODEL_NAME", "gemini-3.7-flash")
-models_limits.check_model_settings(MODEL_NAME, location=os.getenv("MODEL_LOCATION", "global"))
+models_limits.check_model_settings(MODEL_NAME, location=os.getenv("MODEL_LOCATION") or "global")
 
 # Tool and token telemetry come from EsmeraldaTelemetryPlugin (esmeralda.create_app in agent/__init__.py).
 root_agent = Agent(
