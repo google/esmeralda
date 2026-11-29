@@ -176,15 +176,23 @@ locals {
     latency_ms = "%DURATION%"
   }
 
-  # Envoy treats a missing response code as 0 in these filters. The ranges
-  # are disjoint and cover every request, including downstream disconnects.
-  access_logs = [for ok in [true, false] : {
+  # Unflagged errors use a separate format so Envoy's "-" placeholder stays out of usage records.
+  # The predicates are disjoint and cover missing response codes, including downstream disconnects.
+  usage_ok        = "has(response.code) && response.code >= 100 && response.code <= 399"
+  usage_has_flags = "response.flags != 0"
+  access_logs = [for variant in [
+    { status = "ok", expression = local.usage_ok, include_flags = false },
+    { status = "error", expression = "!(${local.usage_ok}) && (${local.usage_has_flags})", include_flags = true },
+    { status = "error", expression = "!(${local.usage_ok}) && !(${local.usage_has_flags})", include_flags = false },
+    ] : {
     name = "envoy.access_loggers.stdout"
     filter = {
-      (ok ? "and_filter" : "or_filter") = {
-        filters = [for op, code in(ok ? { GE = 100, LE = 399 } : { LE = 99, GE = 400 }) : {
-          status_code_filter = { comparison = { op = op, value = { default_value = code } } }
-        }]
+      extension_filter = {
+        name = "envoy.access_loggers.extension_filters.cel"
+        typed_config = {
+          "@type"    = "type.googleapis.com/envoy.extensions.access_loggers.filters.cel.v3.ExpressionFilter"
+          expression = variant.expression
+        }
       }
     }
     typed_config = {
@@ -192,8 +200,8 @@ locals {
       log_format = {
         omit_empty_values = true
         json_format = merge(local.usage_record,
-          { status = ok ? "ok" : "error" },
-          ok ? {} : { error_type = "%RESPONSE_FLAGS%" },
+          { status = variant.status },
+          variant.include_flags ? { error_type = "%RESPONSE_FLAGS%" } : {},
         )
       }
     }

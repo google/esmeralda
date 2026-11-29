@@ -15,7 +15,7 @@
 -- No token, body or arbitrary request header is copied into the access-log metadata.
 local namespace = "esmeralda.usage"
 
--- Decode the flat JSON payload of an ID token that Cloud Run IAM has validated.
+-- Read top-level scalar claims from an ID token that Cloud Run IAM has validated.
 local escapes = {
   ['"'] = '"', ['\\'] = '\\', ['/'] = '/',
   b = '\b', f = '\f', n = '\n', r = '\r', t = '\t',
@@ -73,9 +73,10 @@ end
 
 local function json_scalar(text, pos)
   if text:sub(pos, pos) == '"' then return json_string(text, pos) end
-  local token, next_pos = text:match("^([^ \t\r\n,}]+)()", pos)
+  local token, next_pos = text:match("^([^ \t\r\n,}%]]+)()", pos)
   if token == "true" then return true, next_pos end
   if token == "false" then return false, next_pos end
+  if token == "null" then return nil, next_pos end
   if not token then return nil end
   local integer, tail = token:match("^(-?%d+)(.*)$")
   if not integer or integer:match("^-?0%d") then return nil end
@@ -88,30 +89,57 @@ local function skip_space(text, pos)
   return text:match("^[ \t\r\n]*()", pos)
 end
 
+local function json_container(text, pos, depth, claims)
+  -- The root object is depth zero. Nested containers are validated but their values are discarded.
+  if depth > 8 then return nil end
+  local object = text:sub(pos, pos) == "{"
+  local closing = object and "}" or "]"
+  local seen = claims and {}
+  pos = skip_space(text, pos + 1)
+  if text:sub(pos, pos) == closing then return pos + 1 end
+
+  while true do
+    local key
+    if object then
+      key, pos = json_string(text, pos)
+      if pos == nil then return nil end
+      if seen then
+        if seen[key] then return nil end
+        seen[key] = true
+      end
+      pos = skip_space(text, pos)
+      if text:sub(pos, pos) ~= ":" then return nil end
+      pos = skip_space(text, pos + 1)
+    end
+
+    local value, next_pos
+    local first = text:sub(pos, pos)
+    if first == "{" or first == "[" then
+      next_pos = json_container(text, pos, depth + 1)
+    else
+      value, next_pos = json_scalar(text, pos)
+    end
+    if next_pos == nil then return nil end
+    if claims then claims[key] = value end
+    pos = skip_space(text, next_pos)
+    local separator = text:sub(pos, pos)
+    if separator == closing then return pos + 1 end
+    if separator ~= "," then return nil end
+    pos = skip_space(text, pos + 1)
+  end
+end
+
 local function decode_claims(text)
   local pos = skip_space(text, 1)
   if text:sub(pos, pos) ~= "{" then return nil end
   local claims = {}
-  pos = skip_space(text, pos + 1)
-  if text:sub(pos, pos) == "}" then
-    if skip_space(text, pos + 1) > #text then return claims end
-    return nil
-  end
-  while true do
-    local key, next_pos = json_string(text, pos)
-    if key == nil or claims[key] ~= nil then return nil end
-    pos = skip_space(text, next_pos)
-    if text:sub(pos, pos) ~= ":" then return nil end
-    local value
-    value, next_pos = json_scalar(text, skip_space(text, pos + 1))
-    if value == nil then return nil end
-    claims[key] = value
-    pos = skip_space(text, next_pos)
-    local separator = text:sub(pos, pos)
-    if separator == "}" and skip_space(text, pos + 1) > #text then return claims end
-    if separator ~= "," then return nil end
-    pos = skip_space(text, pos + 1)
-  end
+  local next_pos = json_container(text, pos, 0, claims)
+  if next_pos and skip_space(text, next_pos) > #text then return claims end
+  return nil
+end
+
+local function has_control_characters(value)
+  return type(value) == "string" and (value:find("[%z\1-\31\127]") or value:find("\194[\128-\159]"))
 end
 
 local function principal(handle)
@@ -132,7 +160,9 @@ local function principal(handle)
   local decoded = handle:base64Decode(payload .. string.rep("=", (4 - #payload % 4) % 4))
   if decoded == nil then return nil end
   local claims = decode_claims(decoded)
-  if claims == nil then return nil end
+  if claims == nil or has_control_characters(claims.email) or has_control_characters(claims.sub) then
+    return nil
+  end
   local result = claims.sub
   if type(claims.email) == "string" and claims.email ~= "" and claims.email_verified ~= false then
     result = claims.email

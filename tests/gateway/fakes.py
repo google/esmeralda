@@ -250,12 +250,13 @@ def bearer(recorded: Recorded) -> str:
 
 
 class MockUpstream(_BackgroundServer):
-    """HTTPS upstream on 127.0.0.1 that records every request; answers JSON, optionally slowly or as SSE."""
+    """HTTPS upstream that records requests and serves JSON with a configurable status or streams SSE."""
 
     def __init__(self, port: int, cert_file: pathlib.Path, key_file: pathlib.Path):
         self.port = port
         self.url = f"https://localhost:{port}"
         self.requests: list[Recorded] = []
+        self.response_status = 200
         self.delay_s = 0.0
         self.sse_events = 0
         self.sse_gap_s = 0.0
@@ -283,7 +284,9 @@ class MockUpstream(_BackgroundServer):
                     time.sleep(upstream.delay_s)
                 try:
                     self.reply(
-                        200, json.dumps({"method": self.command, "path": parsed.path}).encode(), "application/json"
+                        upstream.response_status,
+                        json.dumps({"method": self.command, "path": parsed.path}).encode(),
+                        "application/json",
                     )
                 except (BrokenPipeError, ConnectionResetError, ssl.SSLEOFError):
                     pass  # the disconnect test closes the client while this upstream is delayed
@@ -320,4 +323,5 @@ class MockUpstream(_BackgroundServer):
     def reset(self) -> None:
         with self._lock:
             self.requests.clear()
+        self.response_status = 200
         self.delay_s, self.sse_events, self.sse_gap_s = 0.0, 0, 0.0

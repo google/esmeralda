@@ -25,9 +25,10 @@ from pathlib import Path
 
 import jsonschema
 import pytest
-from fakes import bearer
+from fakes import FakeMetadataServer, bearer
 
 HOST = "legacy-dms.esmeralda.internal"
+SPECIALIST_HOST = "ai-coe-mortgage-specialist.esmeralda.internal"
 TRACE_ID = "0af7651916cd43dd8448eb211c80319c"
 TRACEPARENT = f"00-{TRACE_ID}-b7ad6b7169203331-01"
 
@@ -105,19 +106,19 @@ def test_record_matches_usage_contract(gateway, mcp_upstream, validator):
 
 
 def test_usage_records_are_single_line_json_on_stdout(iam_gateway, mcp_upstream, validator):
+    principal = r'caller"with\backslash'
     paths = []
     for _ in range(2):
         response, record = request_record(
             iam_gateway,
             validator,
-            headers={"Authorization": "Bearer " + token({"sub": 'caller"with\nnewline'})},
+            headers={"Authorization": "Bearer " + token({"sub": principal})},
         )
         assert response.status_code == 200
-        assert record["caller"] == {"principal": 'caller"with\nnewline', "verified": True}
+        assert record["caller"] == {"principal": principal, "verified": True}
         paths.append(record["http"]["route"])
 
-    # Parse each physical stdout line independently, as Cloud Logging does. An escaped newline
-    # in a claim must remain inside that line, rather than splitting the record across lines.
+    # Parse each physical stdout line independently, as Cloud Logging does.
     records = [json.loads(line) for line in iam_gateway.envoy.log_file.read_text().splitlines()]
     matching = [record for record in records if record.get("http", {}).get("route") in paths]
     assert len(matching) == len(paths)
@@ -153,11 +154,13 @@ def test_invalid_or_missing_trace_is_omitted(gateway, mcp_upstream, validator, t
         ({"sub": 'a"quoted\\principal'}, 'a"quoted\\principal'),
     ],
 )
-def test_cloud_run_caller_survives_token_swap(iam_gateway, mcp_upstream, validator, claims, principal):
+def test_cloud_run_caller_survives_token_swap(iam_gateway, specialist_upstream, validator, claims, principal):
     credential = token(claims)
-    _, record = request_record(iam_gateway, validator, headers={"Authorization": "Bearer " + credential})
+    _, record = request_record(
+        iam_gateway, validator, host=SPECIALIST_HOST, headers={"Authorization": "Bearer " + credential}
+    )
     assert record["caller"] == {"principal": principal, "verified": True}
-    assert bearer(mcp_upstream.last) != credential
+    assert bearer(specialist_upstream.last) == FakeMetadataServer.ACCESS_TOKEN
     assert credential not in json.dumps(record)
 
 
@@ -188,16 +191,46 @@ def test_scalar_claims_decode_json_escapes(iam_gateway, mcp_upstream, validator,
         '{"sub":"caller","iat":1.}',
         '{"sub":"caller","iat":1e}',
         '{"sub":"caller","email_verified":trueish}',
-        '{"sub":"caller","other":{"sub":"unrelated"}}',
+        '{"sub":"caller","other":[1,]}',
+        '{"sub":"caller","other":{"x":1,}}',
+        '{"sub":"caller","other":[{"x":1]}]',
+        '{"sub":"caller","other":{},"other":[]}',
         '{"sub":"first","sub":"second"}',
     ],
 )
-def test_malformed_or_non_flat_claims_remain_unverified(iam_gateway, mcp_upstream, validator, payload):
+def test_malformed_claims_remain_unverified(iam_gateway, mcp_upstream, validator, payload):
     response, record = request_record(
         iam_gateway, validator, headers={"Authorization": "Bearer " + token_payload(payload)}
     )
     assert response.status_code == 200
     assert record["caller"] == {"verified": False}
+
+
+def test_compute_engine_token_with_nested_claims(iam_gateway, mcp_upstream, validator):
+    claims = {
+        "google": {
+            "compute_engine": {
+                "project_id": "example-project",
+                "zone": "us-central1-a",
+                "instance_name": "example-vm",
+            },
+            "extra": [{"sub": 'ignored"]}\\'}, None, False, -1.5],
+        },
+        "sub": "vm-caller",
+    }
+    _, record = request_record(iam_gateway, validator, headers={"Authorization": "Bearer " + token(claims)})
+    assert record["caller"] == {"principal": "vm-caller", "verified": True}
+
+
+@pytest.mark.parametrize(
+    ("depth", "caller"),
+    [(8, {"principal": "caller", "verified": True}), (9, {"verified": False})],
+)
+def test_nested_claim_depth_limit(iam_gateway, mcp_upstream, validator, depth, caller):
+    nested = "[" * depth + "null" + "]" * depth
+    credential = token_payload('{"sub":"caller","other":' + nested + "}")
+    _, record = request_record(iam_gateway, validator, headers={"Authorization": "Bearer " + credential})
+    assert record["caller"] == caller
 
 
 @pytest.mark.parametrize("signature", ["synthetic-signature", ""])
@@ -213,6 +246,10 @@ def test_cloud_run_token_may_retain_or_strip_its_signature(iam_gateway, mcp_upst
         {"sub": 123},
         {"email": False},
         {"sub": " "},
+        {"sub": "\x00x"},
+        {"sub": "caller\n"},
+        {"sub": "caller\u0085"},
+        {"email": "bad\ncaller@example.com", "sub": "fallback"},
         {"sub": "a" * 513},
         {"sub": "spiffe://" + "a" * 503},
         {"sub": "a" * 9000},
@@ -279,6 +316,16 @@ def test_local_404_is_recorded(gateway, validator):
     assert response.status_code == record["http"]["response.status_code"] == 404
     assert record["status"] == "error"
     assert record["error_type"] == "NR"
+
+
+def test_upstream_500_is_recorded_without_error_type(gateway, mcp_upstream, validator):
+    mcp_upstream.response_status = 500
+    response, record = request_record(gateway, validator)
+
+    assert mcp_upstream.last.path == record["http"]["route"]
+    assert response.status_code == record["http"]["response.status_code"] == 500
+    assert record["status"] == "error"
+    assert "error_type" not in record
 
 
 def test_rate_limited_request_is_recorded(start_variant, mcp_upstream, validator):
