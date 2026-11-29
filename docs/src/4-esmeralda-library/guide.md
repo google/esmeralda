@@ -308,6 +308,8 @@ Extra ADK plugins go after `EsmeraldaTelemetryPlugin`:
 app = esmeralda.create_app(root_agent, plugins=[create_bq_plugin()])
 ```
 
+`create_bq_plugin()` (the specialist's BigQuery Agent Analytics plugin) passes `create_views=False`: the agent only writes event rows, and Layer 4 creates the per-event-type views (see [Agent Analytics Events and Views](../3-agentops-and-lifecycle/03-centralized-monitoring-and-dashboards.md)). Keep it off in new agents too; with it on, the plugin runs view DDL query jobs at every start, which the agent identity isn't allowed to run.
+
 Extra process setup is a function without arguments, added to the default steps. Make it idempotent (safe to run twice) and let it raise on failure. A half-configured agent should not start.
 
 ```python

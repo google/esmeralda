@@ -48,6 +48,10 @@ def create_bq_plugin():
         return None
 
     try:
+        # create_views=False: the plugin would otherwise run CREATE OR REPLACE VIEW query jobs in
+        # EVENTS_PROJECT_ID at every start, which needs bigquery.jobs.create there. The agent identity
+        # only writes rows (Storage Write API, roles/bigquery.dataEditor); the platform creates the same
+        # per-event-type views in Terraform (layer 4, modules/8_agent_analytics_views).
         config = BigQueryLoggerConfig(
             enabled=True,
             gcs_bucket_name=gcs_bucket,
@@ -55,6 +59,7 @@ def create_bq_plugin():
             max_content_length=500 * 1024,
             batch_size=1,
             shutdown_timeout=10.0,
+            create_views=False,
         )
 
         plugin = BigQueryAgentAnalyticsPlugin(
