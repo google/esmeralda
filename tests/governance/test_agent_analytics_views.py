@@ -24,12 +24,15 @@ After a google-adk upgrade that changes the views, refresh the copy with
 
 from __future__ import annotations
 
+import ast
+import importlib.util
 import json
 import os
 import pathlib
 import re
 import shutil
 import subprocess
+import types
 from importlib import metadata
 
 import pytest
@@ -43,8 +46,36 @@ PLUGIN_PY = REPO_ROOT / "apps/agents/ai-coe-mortgage-specialist/plugins/bq_analy
 UNITS = [REPO_ROOT / f"infrastructure/live/{env}/layer-4-governance/terragrunt.hcl" for env in ("dev", "prd")]
 
 
-def _plugin():
-    return pytest.importorskip("google.adk.plugins.bigquery_agent_analytics_plugin")
+PLUGIN_CONSTANTS = ("_VIEW_COMMON_COLUMNS", "_NODE_IDENTITY_VIEW_COLUMNS", "_EVENT_VIEW_DEFS", "_VIEW_SQL_TEMPLATE")
+
+
+def _plugin() -> types.SimpleNamespace:
+    """The plugin's view constants, read from its source without importing it.
+
+    Importing the plugin needs google-cloud-bigquery, which the guards environment (the esmeralda
+    package's dependencies only) doesn't install; google-adk itself is a dependency of esmeralda.
+    """
+    spec = importlib.util.find_spec("google.adk")
+    if spec is None or not spec.submodule_search_locations:
+        pytest.skip("google-adk is not installed: can't compare event_views.json with the plugin")
+    source_path = pathlib.Path(next(iter(spec.submodule_search_locations))) / "plugins/bigquery_agent_analytics_plugin.py"
+    assert source_path.is_file(), f"BigQuery Agent Analytics plugin not found at {source_path}"
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    values: dict[str, object] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            name, value = node.targets[0].id, node.value
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+            name, value = node.target.id, node.value
+        else:
+            continue
+        if name in PLUGIN_CONSTANTS:
+            # Literals, plus *-unpacking of the constants defined above them (no calls, no imports).
+            expr = compile(ast.Expression(value), str(source_path), "eval")
+            values[name] = eval(expr, {"__builtins__": {}}, dict(values))  # noqa: S307
+    missing = [n for n in PLUGIN_CONSTANTS if n not in values]
+    assert not missing, f"{source_path}: {missing} not found; the plugin's view definitions moved"
+    return types.SimpleNamespace(**values)
 
 
 def _expected_definitions(plugin) -> dict:
