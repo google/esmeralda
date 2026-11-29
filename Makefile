@@ -267,7 +267,7 @@ build-service-notifications: ## Build and push the Notifications MCP image
 build-service-envoy: ## Build and push the Envoy gateway image (digest-pinned upstream Envoy, no custom code)
 	@$(ESM) build envoy-gateway $(BUILD_FLAGS)
 
-build-services: ## Build all MCP service + Envoy gateway images concurrently
+build-services: ## Build all MCP service images concurrently
 	@$(ESM) build services $(BUILD_FLAGS)
 
 build-images: build-services build-agents ## Build every image deployed by Layer 5

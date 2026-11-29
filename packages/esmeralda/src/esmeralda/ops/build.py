@@ -98,7 +98,7 @@ TARGETS = ("agents", "services", "images", "scion", "package")
 
 
 def image_names() -> list[str]:
-    return [img.name for img in SERVICES + AGENTS]
+    return [img.name for img in SERVICES + AGENTS + FACTORY]
 
 
 def select(target: str) -> list[list[Image]]:

@@ -376,7 +376,7 @@ def _gcloud(context: str, image: str, tag: str = "dev-latest") -> str:
 def test_image_commands_match_what_the_makefile_ran():
     joined = {
         img.name: [" ".join(c) for c in build.image_commands(img, S, tag="dev-latest", sha="abc1234")]
-        for img in build.SERVICES + build.AGENTS
+        for img in build.ALL_IMAGES
     }
     assert joined["envoy-gateway"] == [_gcloud("apps/services/envoy", "envoy-gateway")]
     assert joined["orders"] == [
@@ -400,6 +400,9 @@ def test_image_commands_match_what_the_makefile_ran():
 
 
 def test_select_targets_and_aliases():
+    assert [[i.name for i in b] for b in build.select("services")] == [
+        ["income-verification-api", "corporate-email", "legacy-dms"],
+    ]
     assert [[i.name for i in b] for b in build.select("images")] == [
         [
             "knowledge-base",
@@ -435,9 +438,10 @@ def test_resolve_cicd_dir_explicit_env_main_checkout_and_local(checkout, monkeyp
 
 def test_build_dry_run_resolves_layer0_outputs_from_the_state(checkout, monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("dry run must not run anything"))
-    data = build.build_images(checkout, "services", dry_run=True, tag="t1")
+    data = build.build_images(checkout, "envoy-gateway", dry_run=True, tag="t1")
     assert data["ok"] and data["sha_tag"] == "dev-abc1234"
-    envoy = next(i for i in data["images"] if i["image"] == "envoy-gateway")
+    envoy = data["images"][0]
+    assert envoy["image"] == "envoy-gateway"
     assert envoy["commands"] == [
         "gcloud builds submit apps/services/envoy --config=.cloudbuild/build-image.yaml --project=demo-cicd "
         "--service-account=projects/demo-cicd/serviceAccounts/builder@demo-cicd.iam.gserviceaccount.com "
@@ -530,6 +534,20 @@ def test_build_stops_on_test_failure_and_after_a_failed_batch(checkout, fake_sub
     assert not any("_IMAGE=support-assistant," in c[-1] for c in calls)
     failed = next(i for i in data["images"] if i["image"] == "orders")
     assert failed["status"] == "failed" and failed["failed_command"].startswith("gcloud builds submit")
+
+
+def test_build_services_skips_envoy_gateway_while_explicit_build_works(checkout, fake_subprocess):
+    calls, _ = fake_subprocess
+    for _ in range(2):
+        data = build.build_images(checkout, "services")
+        assert data["ok"]
+        assert "envoy-gateway" not in {i["image"] for i in data["images"]}
+    assert not any("_IMAGE=envoy-gateway," in c[-1] for c in calls)
+
+    explicit = build.build_images(checkout, "envoy-gateway")
+    assert explicit["ok"]
+    assert [i["image"] for i in explicit["images"]] == ["envoy-gateway"]
+    assert any("_IMAGE=envoy-gateway," in c[-1] for c in calls)
 
 
 # ------------------------------------------------------------------------------------------
