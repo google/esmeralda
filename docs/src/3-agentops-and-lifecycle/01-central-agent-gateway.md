@@ -218,7 +218,7 @@ Agents reach Google APIs (Gemini, sessions, telemetry, BigQuery, ...) through th
 | `cloudresourcemanager` | `cloudresourcemanager.googleapis.com` | every agent (baseline) | project lookup at start-up (telemetry resource detection, gRPC) |
 | `iamcredentials` | `iamcredentials.googleapis.com` | every agent (baseline) | google-auth credential lookups |
 | `aiplatform` | `aiplatform.googleapis.com` | `cx-mortgage-orchestrator`, `ai-coe-mortgage-specialist` | Gemini `generateContent` (`MODEL_LOCATION=global`) |
-| `bigquery` | `bigquery.googleapis.com` | `ai-coe-mortgage-specialist` | BigQuery Agent Analytics plugin (table checks, jobs) |
+| `bigquery` | `bigquery.googleapis.com` | `ai-coe-mortgage-specialist` | BigQuery Agent Analytics plugin: events table checks, no query jobs (Layer 4 creates the views) |
 | `bigquerystorage` | `bigquerystorage.googleapis.com` (gRPC) | `ai-coe-mortgage-specialist` | the same plugin's `AppendRows` writes |
 | `storage` | `storage.googleapis.com` | `ai-coe-mortgage-specialist` | the same plugin's offload of large or multimodal content |
 

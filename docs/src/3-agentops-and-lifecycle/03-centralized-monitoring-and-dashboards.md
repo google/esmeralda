@@ -261,6 +261,24 @@ Filters audit logs for security-critical methods:
 * `AccessSecretVersion`: Audits Secret Manager credential reads.
 * `ReasoningEngine`: Tracks Reasoning Engine deployments, updates, and deletions.
 
+### Agent Analytics Events and Views (`modules/8_agent_analytics_views`)
+
+Agents that run the ADK BigQuery Agent Analytics plugin (today `ai-coe-mortgage-specialist`, set up in `apps/agents/<agent>/plugins/bq_analytics.py`) stream one row per agent event (user message, LLM request and response, tool calls, agent transfers, A2A interactions...) into `esmeralda_telemetry_logs_<env>.<agent with underscores>_events`. The agent modules set `EVENTS_PROJECT_ID`, `EVENTS_DATASET_ID` and `EVENTS_TABLE_ID`; the plugin creates the table on the agent's first start (partitioned by `timestamp`, clustered by `event_type`, `agent`, `user_id`) and writes through the Storage Write API. The agent identity only holds `roles/bigquery.dataEditor` on the governance project.
+
+The plugin can also create one view per event type, but it does that with `CREATE OR REPLACE VIEW` query jobs at every start, which would need `roles/bigquery.jobUser` on the governance project. That role can only be granted per project, so it would let the agent run SQL over every governance dataset. The agents therefore run the plugin with `create_views=False`, and Layer 4 creates the same views in Terraform:
+
+* **Names:** `v_<agent with underscores>_<event type>`, for example `v_ai_coe_mortgage_specialist_llm_response` or `v_ai_coe_mortgage_specialist_tool_completed`, one per event type the plugin defines (27 in google-adk 2.14). The agent prefix keeps several agents' views apart in the shared dataset.
+* **Columns:** the plugin's own: the common columns (`timestamp`, `event_id`, `event_type`, `agent`, `session_id`, `invocation_id`, `user_id`, `trace_id`, `span_id`, `parent_span_id`, `status`, `error_message`, `is_truncated`) plus the event's JSON payload unnested into typed columns (for `LLM_RESPONSE`: `usage_prompt_tokens`, `usage_completion_tokens`, `total_ms`, `ttft_ms`, `model_version`, `finish_reason`...). They are copied from google-adk into `event_views.json`; `tests/governance/test_agent_analytics_views.py` fails when the installed google-adk defines different views (refresh the file as its docstring says, then re-apply Layer 4).
+* **Which agents:** the Layer 4 input `agent_event_tables` in `infrastructure/live/<env>/layer-4-governance/terragrunt.hcl`. A new agent that runs the plugin sets `create_views=False` and adds its `<agent>_events` table there.
+* **New environments:** BigQuery can't create a view over a table that doesn't exist yet, so Terraform only plans the views of the configured tables that already exist (the `agent_event_tables_missing` output lists the others). Re-apply Layer 4 after the first deploy of an agent that writes events: `uv run esmeralda deploy --layer 4 --env <env>`.
+
+```sql
+SELECT agent, model_version, COUNT(*) AS responses, SUM(usage_total_tokens) AS tokens, AVG(ttft_ms) AS avg_ttft_ms
+FROM `esm-<env>-governance-<sfx>.esmeralda_telemetry_logs_<env>.v_ai_coe_mortgage_specialist_llm_response`
+WHERE timestamp > TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 1 DAY)
+GROUP BY agent, model_version;
+```
+
 ---
 
 ## 3. Log-Based Metrics & Cloud Monitoring Dashboards (`modules/3_alert_policies`)

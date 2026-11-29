@@ -50,6 +50,13 @@ variable "usage_landing_tables" {
   }
 }
 
+variable "agent_event_tables" {
+  type        = list(string)
+  default     = []
+  nullable    = false
+  description = "BigQuery Agent Analytics events tables in governance_dataset_id (<agent name with underscores>_events, the agents' EVENTS_TABLE_ID) that get the plugin's per-event-type views, created by Terraform (modules/8_agent_analytics_views). List every agent that runs the plugin with create_views=False."
+}
+
 variable "principal_teams" {
   type = list(object({
     principal      = string

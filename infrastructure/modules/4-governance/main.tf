@@ -76,6 +76,16 @@ module "finops_analytics" {
   depends_on                    = [module.telemetry_sinks]
 }
 
+# 5b. Submodule 8: Agent Analytics views (per-event-type views over the agents' BigQuery Agent Analytics
+# events tables, created here so the agents need no query jobs). The dataset ID is passed as a literal,
+# not as module.telemetry_sinks.dataset_id: the submodule looks the tables up at plan time.
+module "agent_analytics_views" {
+  source                = "./modules/8_agent_analytics_views"
+  governance_project_id = var.governance_project_id
+  dataset_id            = "esmeralda_telemetry_logs_${var.environment}"
+  event_tables          = var.agent_event_tables
+}
+
 # 6. Submodule 5: Model Armor Guardrail Templates (+ Vertex AI floor settings, model_armor.tf)
 module "model_armor" {
   source                = "./modules/5_model_armor"

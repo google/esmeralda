@@ -196,7 +196,7 @@
       "callers": [
         "ai-coe-mortgage-specialist"
       ],
-      "description": "BigQuery Agent Analytics plugin setup: checks or creates the events table and its analytics views (table reads and query jobs), at agent startup. Used by: ai-coe-mortgage-specialist.",
+      "description": "BigQuery Agent Analytics plugin setup: checks or creates the events table (table reads and updates, no query jobs), at agent startup. Its analytics views are created by layer 4 Terraform. Used by: ai-coe-mortgage-specialist.",
       "display_name": "BigQuery",
       "grant": "callers",
       "protocol_binding": "HTTP_JSON",

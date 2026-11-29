@@ -54,6 +54,16 @@ output "partner_apigee_chargeback_view_id" {
   description = "BigQuery FinOps partner Apigee gateway chargeback and latency decomposition view ID"
 }
 
+output "agent_analytics_view_ids" {
+  value       = module.agent_analytics_views.view_ids
+  description = "Per-event-type views (in governance_dataset_id) over the agents' BigQuery Agent Analytics events tables, keyed by <events table>/<EVENT_TYPE>"
+}
+
+output "agent_event_tables_missing" {
+  value       = module.agent_analytics_views.missing_event_tables
+  description = "agent_event_tables that don't exist yet (created on the agent's first start): re-apply this layer afterwards to create their views"
+}
+
 output "golden_signals_dashboard_id" {
   value       = module.alert_policies.golden_signals_dashboard_id
   description = "Cloud Monitoring Agent Golden Signals Dashboard ID"

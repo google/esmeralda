@@ -112,8 +112,8 @@ GOOGLE_APIS: dict[str, GoogleApi] = {
     ),
     "bigquery": GoogleApi(
         "bigquery", "bigquery.googleapis.com", "BigQuery",
-        "BigQuery Agent Analytics plugin setup: checks or creates the events table and its analytics "
-        "views (table reads and query jobs), at agent startup.",
+        "BigQuery Agent Analytics plugin setup: checks or creates the events table (table reads and "
+        "updates, no query jobs), at agent startup. Its analytics views are created by layer 4 Terraform.",
     ),
     "bigquerystorage": GoogleApi(
         "bigquerystorage", "bigquerystorage.googleapis.com", "BigQuery Storage",
