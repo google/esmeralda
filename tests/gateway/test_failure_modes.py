@@ -17,15 +17,16 @@ are refused after the connection retries."""
 
 from fakes import bearer
 
-MCP_HOST = "legacy-dms.esmeralda.internal"
+SPECIALIST_HOST = "ai-coe-mortgage-specialist.esmeralda.internal"
 
 
-def test_metadata_outage_forwards_caller_token_unchanged(outage_gateway, mcp_upstream):
-    """Same as Kong's plugin: without a gateway token, the request keeps the caller's own Authorization."""
-    response = outage_gateway.post(MCP_HOST, "/mcp", json={}, headers={"Authorization": "Bearer caller-id-token"})
+def test_metadata_outage_forwards_caller_token_unchanged(outage_gateway, specialist_upstream):
+    """Same as Kong's plugin: without a gateway token, the request keeps the caller's own Authorization.
+    (Agent hosts are the ones that take a gateway token; MCP hosts always get the caller's.)"""
+    response = outage_gateway.get(SPECIALIST_HOST, "/v1/card", headers={"Authorization": "Bearer caller-id-token"})
 
     assert response.status_code == 200
-    assert bearer(mcp_upstream.last) == "caller-id-token"
+    assert bearer(specialist_upstream.last) == "caller-id-token"
     assert outage_gateway.envoy.counter("http.ingress.gcp_authn.token_fetch_failed") >= 1
 
 

@@ -32,10 +32,10 @@
 │  └─ cx-mortgage-orchestrator · workload (agent) · via direct · pays: cx / cc-cx-br, cc-cx-mx · [enforced]
 
 ├─ 🎯 income-verification · mcp · owner ai-coe
-│  ├─ services/income-verification · route: direct
-│  ├─ ai-coe-mortgage-specialist · workload (agent) · via direct · pays: ai-coe / cc-ai-coe · [enforced]
-│  ├─ test-vm · service_account · via direct · pays: platform / cc-platform · [enforced]
-│  └─ apigee-partner-mcp · service_account · via direct · pays: platform / cc-platform · [enforced]
+│  ├─ services/income-verification · route: envoy
+│  ├─ ai-coe-mortgage-specialist · workload (agent) · via envoy · pays: ai-coe / cc-ai-coe · [enforced]
+│  ├─ test-vm · service_account · via envoy · pays: platform / cc-platform · [enforced]
+│  └─ apigee-partner-mcp · service_account · via envoy · pays: platform / cc-platform · [enforced]
 
 ├─ 🎯 legacy-dms · mcp · owner ai-coe
 │  ├─ services/legacy-dms · route: direct

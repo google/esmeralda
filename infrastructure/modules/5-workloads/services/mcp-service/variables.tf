@@ -158,7 +158,7 @@ variable "identity_refs" {
 }
 
 variable "extra_allowed_callers" {
-  description = "Identities the guard accepts besides the catalog callers, e.g. an enabled gateway adapter that calls with its own token (team null: the gateway record attributes the call)"
+  description = "Identities the guard accepts besides the catalog callers, e.g. the deprecated legacy shared invoker (team null: the gateway record attributes the call). Gateway adapters need no entry: they forward the caller's own token"
   type = list(object({
     principal    = string
     caller       = optional(string)

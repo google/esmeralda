@@ -37,11 +37,11 @@
    cx-mortgage-orchestrator    workload (agent)  direct  cx / cc-cx-br, cc-cx-mx     [enforced]
 
 🎯 income-verification · mcp · owner ai-coe
-   services/income-verification · route: direct
-   caller                      identity          via     pays (team / cost centers)  extras
-   ai-coe-mortgage-specialist  workload (agent)  direct  ai-coe / cc-ai-coe          [enforced]
-   test-vm                     service_account   direct  platform / cc-platform      [enforced]
-   apigee-partner-mcp          service_account   direct  platform / cc-platform      [enforced]
+   services/income-verification · route: envoy
+   caller                      identity          via    pays (team / cost centers)  extras
+   ai-coe-mortgage-specialist  workload (agent)  envoy  ai-coe / cc-ai-coe          [enforced]
+   test-vm                     service_account   envoy  platform / cc-platform      [enforced]
+   apigee-partner-mcp          service_account   envoy  platform / cc-platform      [enforced]
 
 🎯 legacy-dms · mcp · owner ai-coe
    services/legacy-dms · route: direct

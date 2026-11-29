@@ -215,7 +215,8 @@ def test_agent_identities_hold_no_project_level_run_invoker_on_the_mcp_project()
 
 @pytest.mark.parametrize("env", ENVS)
 def test_envoy_invokers_are_the_catalog_callers_of_its_hosts(env: str):
-    """Envoy forwards with its own identity, so its invokers must be the callers of the hosts routed to it."""
+    """Envoy re-signs agent-host requests with its own identity, so its invokers must be the callers of
+    the hosts routed to it."""
     unit = REPO_ROOT / f"infrastructure/live/{env}/layer-5-workloads/gateways/envoy/terragrunt.hcl"
     code = _strip_comments(unit.read_text())
     assert re.search(r'lookup\(local\.gateways\.host_rules,\s*name,\s*local\.gateways\.default\)\s*==\s*"envoy"', code)
@@ -223,3 +224,25 @@ def test_envoy_invokers_are_the_catalog_callers_of_its_hosts(env: str):
     assert "local.envoy_callers" in block
     for hardcoded in ("cx_mortgage_orchestrator_sa_email", "ai_coe_mortgage_specialist_sa_email", "test_vm_sa_email"):
         assert hardcoded not in block, f"{env}: Envoy invokers hard-code {hardcoded}"
+
+
+@pytest.mark.parametrize("env", ENVS)
+def test_envoy_forwards_the_caller_token_to_mcp_hosts(env: str):
+    """MCP entries get no gateway audience: Envoy forwards the caller's own ID token, so the MCP's
+    Cloud Run IAM and caller guard see the real caller (not Envoy). Agent entries keep the access token."""
+    unit = REPO_ROOT / f"infrastructure/live/{env}/layer-5-workloads/gateways/envoy/terragrunt.hcl"
+    code = _strip_comments(unit.read_text())
+    assert re.search(r'audience\s*=\s*entry\.kind\s*==\s*"mcp"\s*\?\s*""\s*:\s*"https://\$\{[^}]+\}-aiplatform\.googleapis\.com"', code), (
+        f"{env}: Envoy must forward the caller token to MCP entries (audience = \"\")"
+    )
+
+
+@pytest.mark.parametrize("env", ENVS)
+@pytest.mark.parametrize("service", SERVICES)
+def test_mcp_services_do_not_trust_the_envoy_identity(env: str, service: str):
+    """Envoy never calls an MCP as itself, so its identity holds no run.invoker there and is not in the
+    caller guard allowlist (which would let any Envoy invoker through, unattributed)."""
+    unit = REPO_ROOT / f"infrastructure/live/{env}/layer-5-workloads/services/{service}/terragrunt.hcl"
+    code = _strip_comments(unit.read_text())
+    assert "envoy_sa_email" not in code, f"{env}/{service}: the Envoy identity is granted or allowlisted"
+    assert "gateway-adapter-envoy" not in code

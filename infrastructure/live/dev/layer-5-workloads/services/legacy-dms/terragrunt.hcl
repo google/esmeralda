@@ -56,7 +56,6 @@ dependency "apigee" {
 
 locals {
   env_vars = read_terragrunt_config(find_in_parent_folders("env.yaml"))
-  gateways = local.env_vars.locals.gateways
   # This service's catalog entry (env.yaml catalog), keyed by the unit's directory name.
   name    = basename(get_terragrunt_dir())
   callers = try(local.env_vars.locals.catalog[local.name].callers, [])
@@ -99,8 +98,8 @@ inputs = {
   # roles/run.invoker, from the catalog callers: each agent caller's Agent Identity principal (a
   # `<unit>:agent_identity_principal` reference, resolved through identity_refs below); the service
   # accounts of the other callers (apigee-partner-mcp: the Apigee proxy runtime service account, only
-  # with partner_access = "apigee"); and the identity of each enabled adapter, which calls with its own
-  # token. direct adds none: callers reach the service with their own ID token. With the deprecated
+  # with partner_access = "apigee"). Gateway adapters add none: direct and Envoy both deliver the
+  # caller's own ID token (Envoy forwards it unchanged to MCP hosts). With the deprecated
   # legacy_shared_invoker fallback, agents call as the shared MCP invoker service account instead.
   invoker_service_accounts = distinct(compact(concat(
     [for caller in local.agent_callers : "${local.env_vars.locals.catalog[caller].unit}:agent_identity_principal"],
@@ -110,7 +109,6 @@ inputs = {
       : dependency.security.outputs["${replace(caller, "-", "_")}_sa_email"]
     ) if !contains(local.agent_callers, caller)],
     local.legacy_shared_invoker && length(local.agent_callers) > 0 ? [dependency.security.outputs.mcp_invoker_sa_email] : [],
-    contains(local.gateways.enabled, "envoy") ? [try(dependency.security.outputs.envoy_sa_email, "")] : [],
   )))
 
   # Catalog caller guard (ESMERALDA_CALLER_ALLOWLIST, read by caller_guard.py in the image): this
@@ -132,14 +130,9 @@ inputs = {
       k => v if local.apigee_partner && v != null
     },
   )
-  # An enabled adapter calls with its own token: accepted, but it carries no team (the gateway
-  # record attributes those calls).
   # With the deprecated legacy_shared_invoker fallback, agents call as the shared invoker service
   # account: accepted too (no team, several agents present it), so that mode is purely additive.
   extra_allowed_callers = concat(
-    contains(local.gateways.enabled, "envoy") ? [
-      { principal = try(dependency.security.outputs.envoy_sa_email, ""), caller = "gateway-adapter-envoy" },
-    ] : [],
     local.legacy_shared_invoker && length(local.agent_callers) > 0 ? [
       { principal = dependency.security.outputs.mcp_invoker_sa_email, caller = "legacy-shared-invoker", shared = true },
     ] : [],
