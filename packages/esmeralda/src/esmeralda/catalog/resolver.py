@@ -35,6 +35,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -881,8 +882,43 @@ def resolve(root: Path, env: str, *, strict_findings: bool = True) -> Resolved:
         for source in sources
         for f in source.suggestions(doc)
     ]
+    warnings.extend(_envoy_warnings_for_env(root, env, doc["targets"]))
     return Resolved(env=env, document=doc, origins=origins, adopted=adopted, warnings=warnings, findings=findings,
                     adopted_by=adopted_by, suggestions=suggestions)
+
+
+def envoy_agent_host_warnings(targets: Mapping[str, Any], ingress: Mapping[str, Any]) -> list[str]:
+    """Warns when any agent host routes through Envoy, which loses per-caller checks for non-agent callers."""
+    enabled = ingress.get("enabled") or []
+    host_rules = ingress.get("host_rules") or {}
+    default = ingress.get("default")
+    routed: list[str] = []
+    for name, entry in sorted(targets.items()):
+        if not isinstance(entry, Mapping):
+            continue
+        if entry.get("kind") not in ("a2a", "adk"):
+            continue
+        is_envoy = host_rules.get(name, default) == "envoy"
+        if is_envoy and ("envoy" in enabled or name in host_rules or default == "envoy"):
+            routed.append(name)
+    if not routed:
+        return []
+    hosts = ", ".join(routed)
+    return [
+        f"Agent host(s) routed through Envoy ({hosts}): Agent Runtime accepts only access tokens and never "
+        "receives the caller's credential, so Envoy calls with its own service account and non-agent callers "
+        "lose per-caller checks at the agent. Keep agent hosts on `direct` unless you accept that limitation."
+    ]
+
+
+def _envoy_warnings_for_env(root: Path, env: str, targets: Mapping[str, Any]) -> list[str]:
+    from esmeralda.ops import repo
+
+    try:
+        gw = repo.gateways_block(root, env)
+    except (repo.OpsError, OSError):
+        return []
+    return envoy_agent_host_warnings(targets, gw)
 
 
 # ------------------------------------------------------------------------------------------

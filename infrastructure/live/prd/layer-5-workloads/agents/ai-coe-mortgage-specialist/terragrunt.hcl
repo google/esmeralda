@@ -77,14 +77,15 @@ inputs = {
   agent_gateway_root_certificates = dependency.governance.outputs.agw_root_ca_bundle
 
   # roles/aiplatform.user on this agent's project: the service accounts of the catalog callers that are
-  # not agents, and each enabled adapter. Agent callers call with their own Agent Identity: the
-  # iap-egress unit grants their principal:// (it runs after every agent, so agents never depend on
-  # each other). With the deprecated legacy_shared_invoker fallback, agent callers call as the shared
-  # MCP invoker service account, whose access token reaches Agent Runtime through direct.
+  # not agents, and Envoy only if this agent's host is routed to Envoy (host_rules or default). Agent
+  # callers call with their own Agent Identity: the iap-egress unit grants their principal:// (it runs
+  # after every agent, so agents never depend on each other). With the deprecated legacy_shared_invoker
+  # fallback, agent callers call as the shared MCP invoker service account, whose access token reaches
+  # Agent Runtime through direct.
   invoker_service_accounts = distinct(compact(concat(
     [for caller in local.callers : dependency.security.outputs["${replace(caller, "-", "_")}_sa_email"] if !contains(local.agent_callers, caller)],
     local.legacy_shared_invoker && length(local.agent_callers) > 0 ? [dependency.security.outputs.mcp_invoker_sa_email] : [],
-    contains(local.gateways.enabled, "envoy") ? [try(dependency.security.outputs.envoy_sa_email, "")] : [],
+    contains(local.gateways.enabled, "envoy") && lookup(local.gateways.host_rules, local.name, local.gateways.default) == "envoy" ? [try(dependency.security.outputs.envoy_sa_email, "")] : [],
   )))
 
   # Agent hosts reached through direct take an OAuth2 access token (esmeralda.auth.token_kind).

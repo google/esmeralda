@@ -722,6 +722,16 @@ def doctor(root: Path, env: str = "dev") -> dict[str, Any]:
         }
     )
 
+    envoy_warnings = _check_envoy_agent_hosts(root, env)
+    checks.append(
+        {
+            "name": "envoy_agent_hosts",
+            "status": "warn" if envoy_warnings else "ok",
+            "required": False,
+            "detail": envoy_warnings[0] if envoy_warnings else "no agent hosts routed through Envoy",
+        }
+    )
+
     ok = all(c["status"] == "ok" for c in checks if c["required"])
     return {
         "env": env,
@@ -730,6 +740,24 @@ def doctor(root: Path, env: str = "dev") -> dict[str, Any]:
         "warnings": sum(1 for c in checks if c["status"] == "warn"),
         "checks": checks,
     }
+
+
+def _check_envoy_agent_hosts(root: Path, env: str) -> list[str]:
+    try:
+        gw = gateways_block(root, env)
+    except (OpsError, OSError):
+        return []
+    from esmeralda.catalog.resolver import envoy_agent_host_warnings, resolved_path
+
+    path = resolved_path(root, env)
+    if not path.is_file():
+        return []
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    return envoy_agent_host_warnings(doc.get("catalog") or doc.get("targets") or {}, gw)
+
 
 # (pattern, hint): the first match wins. Patterns are matched case-insensitively against stderr.
 _HINTS = [
