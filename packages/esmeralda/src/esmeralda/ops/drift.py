@@ -21,10 +21,12 @@ in the Layer 4 and iap-egress unit outputs.
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any
 
 from esmeralda.ops import registry_egress
+from esmeralda.ops.repo import OpsError
 
 SOURCE_IAP_EGRESS = "iap-egress"
 SOURCES = (SOURCE_IAP_EGRESS,)
@@ -32,12 +34,14 @@ SOURCES = (SOURCE_IAP_EGRESS,)
 
 def check(root: Path, env: str) -> dict[str, Any]:
     """Compare script-managed settings with their compiled sources; never writes to the cloud."""
-    result = registry_egress.check(root, env)
-    checks = [
-        {**entry, "source": SOURCE_IAP_EGRESS}
-        for entry in result.get("checks") or []
-        if not entry["ok"]
-    ]
+    started = time.monotonic()
+    try:
+        result = registry_egress.check(root, env)
+    except ValueError as exc:
+        # registry_egress parses gcloud's JSON output; a malformed payload is a read error, not drift.
+        raise OpsError(f"Agent Registry IAP egress check returned invalid JSON: {exc}") from exc
+    seconds = round(time.monotonic() - started, 1)
+    checks = [{**entry, "source": SOURCE_IAP_EGRESS} for entry in result.get("checks") or [] if not entry["ok"]]
     return {
         "env": env,
         "passed": not checks,
@@ -45,5 +49,5 @@ def check(root: Path, env: str) -> dict[str, Any]:
         "ok_count": result.get("ok", 0),
         "failed": len(checks),
         "checks": checks,
-        "seconds": result.get("seconds", 0),
+        "seconds": seconds,
     }

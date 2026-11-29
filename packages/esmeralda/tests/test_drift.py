@@ -18,7 +18,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from esmeralda.ops import drift, registry_egress
+from esmeralda.ops.repo import OpsError
 
 
 def test_check_reports_only_failed_registry_checks(monkeypatch):
@@ -31,7 +34,6 @@ def test_check_reports_only_failed_registry_checks(monkeypatch):
             {"check": "permit-iap-egress", "ok": True, "detail": "matches"},
             {"check": "external-probe", "ok": False, "detail": "manual member added"},
         ],
-        "seconds": 0.25,
     }
     seen: list[tuple[Path, str]] = []
 
@@ -47,7 +49,8 @@ def test_check_reports_only_failed_registry_checks(monkeypatch):
     assert result["sources"] == ["iap-egress"]
     assert result["ok_count"] == 2
     assert result["failed"] == 1
-    assert result["seconds"] == 0.25
+    assert isinstance(result["seconds"], float)
+    assert result["seconds"] >= 0
     assert result["checks"] == [
         {"check": "external-probe", "ok": False, "detail": "manual member added", "source": "iap-egress"}
     ]
@@ -57,7 +60,7 @@ def test_check_passes_when_registry_is_clean(monkeypatch):
     monkeypatch.setattr(
         registry_egress,
         "check",
-        lambda root, env: {"env": env, "passed": True, "ok": 3, "failed": 0, "checks": [], "seconds": 0.1},
+        lambda root, env: {"env": env, "passed": True, "ok": 3, "failed": 0, "checks": []},
     )
 
     result = drift.check(Path("."), "prd")
@@ -65,3 +68,14 @@ def test_check_passes_when_registry_is_clean(monkeypatch):
     assert result["passed"] is True
     assert result["failed"] == 0
     assert result["checks"] == []
+    assert result["seconds"] >= 0
+
+
+def test_check_wraps_invalid_gcloud_json(monkeypatch):
+    def fake_check(root: Path, env: str) -> dict:
+        raise ValueError("Expecting value: line 1 column 1 (char 0)")
+
+    monkeypatch.setattr(registry_egress, "check", fake_check)
+
+    with pytest.raises(OpsError, match="invalid JSON"):
+        drift.check(Path("/tmp/repo"), "dev")
