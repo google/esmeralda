@@ -447,16 +447,16 @@ def test_in_process_failed_toolsets_fail_without_tracebacks_unless_verbose(tmp_p
                 async def get_tools(self, readonly_context=None):
                     raise ConnectionError("Failed to create MCP session: refused")
 
-            class TwoTurnLlm(BaseLlm):
+            class FixedLlm(BaseLlm):
                 async def generate_content_async(self, llm_request, stream=False):
-                    # Two-event turn won't reload, but calling runner twice tests deduplication below.
+                    # Returns a fixed reply; ADK loads toolsets before calling the model.
                     yield LlmResponse(
                         content=types.Content(role="model", parts=[types.Part(text="tools unavailable")]),
                     )
 
             root_agent = Agent(
                 name="broken_agent",
-                model=TwoTurnLlm(model="fake-model"),
+                model=FixedLlm(model="fake-model"),
                 tools=[
                     BrokenToolset(tool_name_prefix="dms"),
                     BrokenToolset(tool_name_prefix="email"),
@@ -508,3 +508,20 @@ def test_in_process_failed_toolsets_fail_without_tracebacks_unless_verbose(tmp_p
     finally:
         adk_logger.removeHandler(handler)
         sys.modules.pop("agent", None)
+
+
+def test_capture_toolset_failures_keeps_tool_call_tracebacks_and_mutes_load_noise(caplog) -> None:
+    import logging
+
+    mcp_log = logging.getLogger("google.adk.tools.mcp_tool.mcp_toolset")
+    session_log = logging.getLogger("google.adk.tools.mcp_tool.session_context")
+    rep = Report(stream=io.StringIO(), verbose=False, color=False)
+    with caplog.at_level(logging.WARNING), q._capture_toolset_failures(rep):
+        mcp_log.error("Exception during MCP session execution: Failed to get tools from MCP server: refused")
+        session_log.warning("Error on session runner task: %s", RuntimeError("refused"))
+        mcp_log.error("Exception during MCP session execution: Failed to call tool search: boom")
+
+    messages = [r.getMessage() for r in caplog.records]
+    assert not any("Failed to get tools from MCP server" in m for m in messages)
+    assert not any("Error on session runner task" in m for m in messages)
+    assert any("Failed to call tool search: boom" in m for m in messages)

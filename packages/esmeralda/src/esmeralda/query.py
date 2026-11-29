@@ -59,6 +59,10 @@ _MCP_TOOLSET_LOGGERS = (
     "google_adk.google.adk.tools.mcp_tool.mcp_toolset",
     "google.adk.tools.mcp_tool.mcp_toolset",
 )
+_SESSION_CONTEXT_LOGGERS = (
+    "google_adk.google.adk.tools.mcp_tool.session_context",
+    "google.adk.tools.mcp_tool.session_context",
+)
 
 
 def _parse_toolset_failure(record: logging.LogRecord) -> tuple[str, str, str] | None:
@@ -93,23 +97,30 @@ class _ToolsetFailureFilter(logging.Filter):
         return self.report.verbose
 
 
-class _MuteMcpTracebackFilter(logging.Filter):
+class _MuteMcpLoadNoiseFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
-        return "Exception during MCP session execution:" not in str(record.msg)
+        msg = str(record.msg)
+        # Keep tool-call execution tracebacks visible; only mute MCP toolset load noise.
+        if "Exception during MCP session execution: Failed to get tools from MCP server:" in msg:
+            return False
+        if "Error on session runner task" in msg:
+            return False
+        return True
 
 
 @contextmanager
 def _capture_toolset_failures(report: Report) -> Iterator[None]:
     """Records toolset load failures on ``report`` and hides ADK tracebacks unless verbose."""
+    # Matches the log emitted by ADK's _convert_tool_union_to_tools; test_query.py guards its format.
     toolset_filter = _ToolsetFailureFilter(report)
-    mcp_filter = _MuteMcpTracebackFilter() if not report.verbose else None
+    mcp_filter = _MuteMcpLoadNoiseFilter() if not report.verbose else None
     attached: list[tuple[logging.Logger, logging.Filter]] = []
     for name in _LLM_AGENT_LOGGERS:
         log = logging.getLogger(name)
         log.addFilter(toolset_filter)
         attached.append((log, toolset_filter))
     if mcp_filter is not None:
-        for name in _MCP_TOOLSET_LOGGERS:
+        for name in (*_MCP_TOOLSET_LOGGERS, *_SESSION_CONTEXT_LOGGERS):
             log = logging.getLogger(name)
             log.addFilter(mcp_filter)
             attached.append((log, mcp_filter))
