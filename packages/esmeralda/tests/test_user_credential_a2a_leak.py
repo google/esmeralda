@@ -88,7 +88,7 @@ app = esmeralda.create_app(root_agent, plugins=[Record()])
 
 
 @pytest.fixture
-def callee(tmp_path, monkeypatch):
+def callee(tmp_path, monkeypatch, offline_vertex):
     (tmp_path / "agent.yaml").write_text(textwrap.dedent(CALLEE_YAML))
     (tmp_path / "agent").mkdir()
     (tmp_path / "agent" / "__init__.py").write_text(CALLEE_AGENT)
