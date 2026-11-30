@@ -45,3 +45,22 @@ def assert_valid_usage(usage_validator):
         return record
 
     return check
+
+
+@pytest.fixture
+def offline_vertex(monkeypatch):
+    """A fake Vertex AI project, location and credentials, so no test looks for real ones.
+
+    ``esmeralda serve``'s A2A server builds Vertex AI's ``A2aAgent`` template, which reads the
+    default project from ``google.cloud.aiplatform``. Without this the lookup falls back to
+    ``google.auth.default()``: it finds a project on a workstation (gcloud config, ADC, a GCE
+    metadata server) and fails on a clean CI runner.
+    """
+    from google.auth.credentials import AnonymousCredentials
+    from google.cloud.aiplatform import initializer
+
+    config = initializer.global_config
+    monkeypatch.setattr(config, "_project", "test-project")
+    monkeypatch.setattr(config, "_location", "us-central1")
+    monkeypatch.setattr(config, "_credentials", AnonymousCredentials())
+    return config

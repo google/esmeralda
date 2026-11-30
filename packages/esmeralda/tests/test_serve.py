@@ -55,7 +55,7 @@ agent_card:
 
 
 @pytest.fixture
-def a2a_dir(tmp_path, monkeypatch):
+def a2a_dir(tmp_path, monkeypatch, offline_vertex):
     (tmp_path / "agent.yaml").write_text(textwrap.dedent(A2A_YAML))
     (tmp_path / "agent").mkdir()
     (tmp_path / "agent" / "__init__.py").write_text(FAKE_AGENT)

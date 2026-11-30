@@ -1,0 +1,42 @@
+# Runs `make test` on every PR and push to main, with no cloud credentials: the unit tests of the three
+# MCP services (apps/services/*), both agents (apps/agents/*) and the esmeralda library
+# (packages/esmeralda/tests), each in its locked uv environment. Meant to be a required status check on main.
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  UV_FROZEN: "1" # install exactly what uv.lock says, never re-lock
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.9.30" # keep in sync with the uv image in apps/services/*/Dockerfile
+          python-version: "3.12" # the Python the images ship (python:3.12-slim in apps/*/*/Dockerfile)
+          enable-cache: false
+
+      - name: uv sync --frozen (every workspace package, with test extras)
+        run: uv sync --frozen --all-packages --all-extras
+
+      - name: make test
+        run: make test

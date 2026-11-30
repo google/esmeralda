@@ -96,6 +96,14 @@ uv run --frozen esmeralda catalog resolve --env all --check
 make lock-check test-guards
 ```
 
+### Unit tests in CI
+
+The **Tests** workflow (`.github/workflows/tests.yml`) runs `make test` on every
+PR and push to `main`, with no cloud credentials and the locked dependencies
+(`uv sync --frozen`): the unit tests of the three MCP services, both agents and
+the `esmeralda` library. Like Guards, it is meant to be a required status check.
+To reproduce it locally, run `make test`.
+
 If you changed agent or MCP code, also exercise it locally (`--local-mcp` starts
 and stops the three MCP servers on ports 8001-8003 for you):
 
