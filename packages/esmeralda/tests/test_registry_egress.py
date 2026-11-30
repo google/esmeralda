@@ -233,6 +233,9 @@ def test_check_reads_outputs_and_queries_each_entry(monkeypatch, tmp_path):
 
 
 def test_verify_step_reports_a_failed_registry_check(monkeypatch, tmp_path):
+    env_dir = tmp_path / "infrastructure/live/dev"
+    env_dir.mkdir(parents=True)
+    (env_dir / "env.yaml").write_text("locals {}\n", encoding="utf-8")
     monkeypatch.setattr(runtime, "test_gateway", lambda *a, **k: {"passed": True, "ok": 1, "failed": 0, "hosts": []})
 
     def boom(root, env, **_):
@@ -245,6 +248,7 @@ def test_verify_step_reports_a_failed_registry_check(monkeypatch, tmp_path):
     steps = {s["step"]: s for s in result["steps"]}
     assert not result["passed"] and not steps["registry-egress"]["passed"]
     assert "apply layer 4" in steps["registry-egress"]["detail"]
+    assert result["gateway_hops"]["egress"] == {"backend": "agent_gateway", "status": "failed"}
     # --probe narrows verify to gateway routes: no registry step.
     probed = asyncio.run(runtime.verify(tmp_path, "dev", probe="legacy-dms", skip_query=True))
     assert [s["step"] for s in probed["steps"]] == ["gateway"]

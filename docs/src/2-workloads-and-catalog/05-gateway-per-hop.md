@@ -181,6 +181,12 @@ uv run esmeralda verify --env dev            # internal hops
 uv run esmeralda verify --env dev --partner  # partner hop, when Apigee is enabled
 ```
 
+The standard `verify` command lists each probed entry-point host with its backend, token
+type and result. The egress status comes from the Agent Registry check, which
+`--probe` skips. The environment configuration determines whether the model and
+partner gateways show as configured or disabled. Use `--partner` to run live
+partner checks. The same hop summary is available under `gateway_hops` with `--json`.
+
 ---
 
 ## 6. Apigee, Agent Gateway or Envoy: Which One Where?
