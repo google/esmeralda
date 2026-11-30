@@ -40,6 +40,7 @@ SECURITY_DIR = MODULES / "3-security"
 AGENT_MODULES = (MODULES / "5-workloads/agents/a2a-agent", MODULES / "5-workloads/agents/adk-agent")
 ENVS = ("dev", "prd")
 SERVICES = ("corporate-email", "income-verification", "legacy-dms")
+AGENTS = ("ai-coe-mortgage-specialist", "cx-mortgage-orchestrator")
 LEGACY_FLAG = "var.legacy_shared_invoker"
 
 # Members that are an agent identity (Agent Runtime principal or principalSet), however they are written.
@@ -246,3 +247,23 @@ def test_mcp_services_do_not_trust_the_envoy_identity(env: str, service: str):
     code = _strip_comments(unit.read_text())
     assert "envoy_sa_email" not in code, f"{env}/{service}: the Envoy identity is granted or allowlisted"
     assert "gateway-adapter-envoy" not in code
+
+
+@pytest.mark.parametrize("env", ENVS)
+@pytest.mark.parametrize("agent", AGENTS)
+def test_agent_units_only_grant_envoy_when_routed(env: str, agent: str):
+    """Envoy gets roles/aiplatform.user on an agent only when that agent's host is routed to Envoy,
+    and neither sample environment routes an agent host to Envoy."""
+    from esmeralda.ops import repo
+
+    unit = REPO_ROOT / f"infrastructure/live/{env}/layer-5-workloads/agents/{agent}/terragrunt.hcl"
+    code = _strip_comments(unit.read_text())
+    assert re.search(
+        r'contains\(local\.gateways\.enabled,\s*"envoy"\)\s*&&\s*'
+        r'lookup\(local\.gateways\.host_rules,\s*local\.name,\s*local\.gateways\.default\)\s*==\s*"envoy"',
+        code,
+    ), f"{env}/{agent}: Envoy grant must be gated on this agent's host routing to envoy"
+
+    gw = repo.gateways_block(REPO_ROOT, env)
+    backend = (gw.get("host_rules") or {}).get(agent, gw.get("default"))
+    assert backend != "envoy", f"{env}/{agent}: agent host should not be routed to envoy by default"

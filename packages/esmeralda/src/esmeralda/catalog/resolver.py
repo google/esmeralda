@@ -35,6 +35,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -225,6 +226,7 @@ class Resolved:
     origins: dict[tuple[str, str], str] = field(default_factory=dict)
     adopted: dict[str, str] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    gateway_warnings: list[str] = field(default_factory=list)
     findings: list[dict[str, Any]] = field(default_factory=list)
     adopted_by: dict[str, list[str]] = field(default_factory=dict)
     suggestions: list[dict[str, Any]] = field(default_factory=list)
@@ -881,8 +883,52 @@ def resolve(root: Path, env: str, *, strict_findings: bool = True) -> Resolved:
         for source in sources
         for f in source.suggestions(doc)
     ]
-    return Resolved(env=env, document=doc, origins=origins, adopted=adopted, warnings=warnings, findings=findings,
-                    adopted_by=adopted_by, suggestions=suggestions)
+    return Resolved(
+        env=env,
+        document=doc,
+        origins=origins,
+        adopted=adopted,
+        warnings=warnings,
+        gateway_warnings=_envoy_warnings_for_env(root, env, doc["targets"]),
+        findings=findings,
+        adopted_by=adopted_by,
+        suggestions=suggestions,
+    )
+
+
+def envoy_agent_host_warnings(targets: Mapping[str, Any], gateways: Mapping[str, Any]) -> list[str]:
+    """Warns when any agent host routes through Envoy, which loses per-caller checks for non-agent callers."""
+    enabled = gateways.get("enabled") or []
+    if "envoy" not in enabled:
+        return []
+    host_rules = gateways.get("host_rules") or {}
+    default = gateways.get("default")
+    routed: list[str] = []
+    for name, entry in sorted(targets.items()):
+        if not isinstance(entry, Mapping):
+            continue
+        if entry.get("kind") not in ("a2a", "adk"):
+            continue
+        if host_rules.get(name, default) == "envoy":
+            routed.append(name)
+    if not routed:
+        return []
+    hosts = ", ".join(routed)
+    return [
+        f"Agent host(s) routed through Envoy ({hosts}): Agent Runtime accepts only access tokens and never "
+        "receives the caller's credential, so Envoy calls with its own service account and non-agent callers "
+        "lose per-caller checks at the agent. Keep agent hosts on `direct` unless you accept that limitation."
+    ]
+
+
+def _envoy_warnings_for_env(root: Path, env: str, targets: Mapping[str, Any]) -> list[str]:
+    from esmeralda.ops import repo
+
+    try:
+        gw = repo.gateways_block(root, env)
+    except (repo.OpsError, OSError):
+        return []
+    return envoy_agent_host_warnings(targets, gw)
 
 
 # ------------------------------------------------------------------------------------------
