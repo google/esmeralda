@@ -490,6 +490,8 @@ def fake_subprocess(monkeypatch):
 
     def fake(cmd, **kwargs):
         calls.append(cmd)
+        if cmd[:4] == ["gcloud", "artifacts", "docker", "images"] and cmd[4] == "describe":
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="NOT_FOUND")
         code = 1 if cmd[:3] == ["gcloud", "builds", "submit"] and any(f"_IMAGE={n}," in cmd[-1] for n in failing) else 0
         return subprocess.CompletedProcess(cmd, code)
 
@@ -584,6 +586,26 @@ def test_build_services_builds_envoy_gateway_when_missing(checkout, monkeypatch)
     statuses = {i["image"]: i["status"] for i in data["images"]}
     assert statuses["envoy-gateway"] == "built"
     assert any(c[:3] == ["gcloud", "builds", "submit"] and "_IMAGE=envoy-gateway," in c[-1] for c in calls)
+    assert not any(c[:4] == ["gcloud", "artifacts", "docker", "tags"] for c in calls)
+
+
+def test_build_services_fails_when_envoy_lookup_errors(checkout, monkeypatch):
+    calls: list[list[str]] = []
+
+    def fake(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[:4] == ["gcloud", "artifacts", "docker", "images"] and cmd[4] == "describe":
+            return subprocess.CompletedProcess(
+                cmd, 1, stdout="", stderr="ERROR: (gcloud.artifacts.docker.images.describe) PERMISSION_DENIED"
+            )
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(build.subprocess, "run", fake)
+    monkeypatch.setattr(repo, "which", lambda name: f"/usr/bin/{name}")
+
+    with pytest.raises(OpsError, match="PERMISSION_DENIED"):
+        build.build_images(checkout, "services")
+    assert not any(c[:3] == ["gcloud", "builds", "submit"] for c in calls)
     assert not any(c[:4] == ["gcloud", "artifacts", "docker", "tags"] for c in calls)
 
 

@@ -303,9 +303,9 @@ def _tail(path: Path, lines: int = 15) -> list[str]:
 
 
 def _existing_image_digest(root: Path, ref: str, *, timeout: float = 60.0) -> str:
-    """Returns the ``sha256:...`` digest of ``ref`` in Artifact Registry, or ``""`` if missing."""
+    """Returns the ``sha256:...`` digest of ``ref`` in Artifact Registry, or ``""`` if not found."""
     if not repo.which("gcloud"):
-        return ""
+        raise OpsError(f"gcloud not found on PATH: {repo.INSTALL_HINTS['gcloud']}")
     try:
         res = subprocess.run(
             ["gcloud", "artifacts", "docker", "images", "describe", ref, "--format=value(image_summary.digest)"],
@@ -317,10 +317,19 @@ def _existing_image_digest(root: Path, ref: str, *, timeout: float = 60.0) -> st
             timeout=timeout,
             check=False,
         )
-    except (OSError, subprocess.SubprocessError):
+    except subprocess.TimeoutExpired as exc:
+        raise OpsError(f"gcloud timed out after {timeout:.0f}s inspecting {ref}") from exc
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise OpsError(f"gcloud failed inspecting {ref}: {exc}") from exc
+    if res.returncode == 0:
+        digest = (res.stdout or "").strip()
+        if _DIGEST_RE.match(digest):
+            return digest
+        raise OpsError(f"Unexpected digest output from gcloud for {ref}: {res.stdout!r}")
+    err = (res.stderr or res.stdout or "").strip()
+    if "not_found" in err.lower() or "not found" in err.lower():
         return ""
-    digest = (res.stdout or "").strip() if res.returncode == 0 else ""
-    return digest if _DIGEST_RE.match(digest) else ""
+    raise OpsError(f"Failed to inspect {ref}: {err or f'exit {res.returncode}'}")
 
 
 def _build_one(
@@ -418,9 +427,14 @@ def build_images(
     if dry_run:
         for batch in plans:
             for img, commands, _ in batch:
-                result["images"].append(
-                    {"image": img.name, "status": "dry-run", "commands": [shlex.join(c) for c in commands]}
-                )
+                entry: dict[str, Any] = {
+                    "image": img.name,
+                    "status": "dry-run",
+                    "commands": [shlex.join(c) for c in commands],
+                }
+                if target in GROUPS and img.retag_if_exists:
+                    entry["note"] = f"re-tags existing :{tag} digest as :dev-{sha} if present, else builds"
+                result["images"].append(entry)
         result.update(ok=True, exit_code=0)
         return result
 
@@ -432,8 +446,18 @@ def build_images(
             result.update(ok=False, exit_code=code)
             return result
     for batch in plans:
-        names = ", ".join(img.name for img, _, _ in batch)
-        _say(f"🏗️  Building {names} (:{tag}, :dev-{sha}) in the shared CI/CD project (logs in {LOG_DIR}/)...")
+        building = [img.name for img, _, status in batch if status == "built"]
+        retagging = [img.name for img, _, status in batch if status == "retagged"]
+        if building:
+            _say(
+                f"🏗️  Building {', '.join(building)} (:{tag}, :dev-{sha}) in the shared CI/CD project "
+                f"(logs in {LOG_DIR}/)..."
+            )
+        if retagging:
+            _say(
+                f"🏷️  Re-tagging {', '.join(retagging)} (:{tag} -> :dev-{sha}) in the shared CI/CD project "
+                f"(logs in {LOG_DIR}/)..."
+            )
         workers = max(1, min(jobs or len(batch), len(batch)))
         with ThreadPoolExecutor(max_workers=workers) as pool:
             done = list(
@@ -443,7 +467,7 @@ def build_images(
             )
         for item in done:
             icon = "✅" if item["status"] in ("built", "retagged") else "❌"
-            _say(f"  {icon} {item['image']} ({item['seconds']}s, log {item['log']})")
+            _say(f"  {icon} {item['image']} ({item['status']}, {item['seconds']}s, log {item['log']})")
         result["images"].extend(done)
         if any(item["status"] not in ("built", "retagged") for item in done):
             result.update(ok=False, exit_code=1)
