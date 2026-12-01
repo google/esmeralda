@@ -16,3 +16,7 @@ teams:
     description: Platform team. Owns shared models, ops identities and the test VM.
     cost_centers: [cc-platform]
     country: BR
+  factory:
+    description: Autonomous agent factory. Owns per-role Scion coding, review, lead and dev-testing identities.
+    cost_centers: [cc-platform-factory]
+    country: BR
