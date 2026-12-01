@@ -240,7 +240,9 @@ caller tokens. Do not enable it on a public or unauthenticated Envoy deployment.
 agent names, API keys and billing headers never establish a verified identity. Records contain
 no tokens, API keys, request/response bodies or query strings.
 
-The filter decodes the scalar claims in the platform-validated token payload. `make test-gateway-unit`
+The filter reads top-level scalar claims from the Cloud Run-validated token payload for caller
+attribution. It checks that nested objects and arrays are valid JSON, then skips them.
+`make test-gateway-unit`
 validates real Envoy output against `contracts/usage-event.schema.json` and checks caller attribution
 using synthetic tokens.
 This simulates the result of Cloud Run IAM validation; it does not test IAM itself.
