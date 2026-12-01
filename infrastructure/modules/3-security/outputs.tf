@@ -79,3 +79,13 @@ output "factory_dev_tester_sa_email" {
   description = "Email of the Scion factory dev-tester service account (layer-3-security:factory_dev_tester_sa_email), or null when enable_agent_factory is false."
   value       = try(google_service_account.factory_role_sa["dev-tester"].email, null)
 }
+
+output "factory_hub_sa_email" {
+  description = "Email of the agent factory hub's service account (integrations.scion.hub.service_account_id), or empty when there is none."
+  value       = try(google_service_account.factory_hub[0].email, "")
+}
+
+output "factory_hub_vm_sa_email" {
+  description = "Email the Terraform-managed hub VM runs as (layer 5 factories/scion-hub): the second hub account when integrations.scion.hub.vm.service_account_id differs, otherwise the hub account; empty when there is none."
+  value       = try(google_service_account.factory_hub_vm[0].email, try(google_service_account.factory_hub[0].email, ""))
+}

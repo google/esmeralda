@@ -70,8 +70,8 @@ def test_enable_agent_factory_defaults_to_false_and_gates_every_resource():
     variables = {name: body for _, name, body in _tf_blocks(VARIABLES_TF.read_text(), "variable")}
     assert "enable_agent_factory" in variables
     assert re.search(r"\bdefault\s*=\s*false\b", variables["enable_agent_factory"])
-    assert "factory_hub_sa_email" in variables
-    assert re.search(r'\bdefault\s*=\s*""', variables["factory_hub_sa_email"])
+    assert "factory_hub_sa_id" in variables
+    assert re.search(r'\bdefault\s*=\s*""', variables["factory_hub_sa_id"])
     assert "factory_project_id" in variables
     assert re.search(r'\bdefault\s*=\s*""', variables["factory_project_id"])
 
@@ -89,10 +89,11 @@ def test_enable_agent_factory_defaults_to_false_and_gates_every_resource():
         ), f"{rtype}.{name} is not gated on var.enable_agent_factory ? ... : {{}}"
 
     (_, _, binding_body), = [r for r in resources if r[0] == "google_service_account_iam_member"]
-    assert 'var.factory_hub_sa_email != ""' in binding_body
+    assert 'var.factory_hub_sa_id != ""' in binding_body
     assert 'role               = "roles/iam.serviceAccountTokenCreator"' in binding_body
     assert "google_service_account.factory_role_sa[each.key].name" in binding_body
-    assert 'member             = "serviceAccount:${var.factory_hub_sa_email}"' in binding_body
+    # The member is the Terraform-managed hub account (factory_hub.tf), never a hand-built email string.
+    assert 'member             = "serviceAccount:${google_service_account.factory_hub[0].email}"' in binding_body
 
 
 def test_factory_role_account_ids_and_outputs_match_contract():
@@ -273,8 +274,9 @@ def test_factory_units_derive_the_toggle_from_integrations(env: str):
         assert "factory_agent_sa" not in code, f"{env}/{unit}: the shared sandbox SA was retired"
 
     sec = _strip_comments((LIVE / env / "layer-3-security/terragrunt.hcl").read_text())
-    assert "integrations.scion.hub.service_account_id" in sec
-    assert "${local.factory_hub_sa_id}@${try(dependency.projects.outputs.factory_project_id" in sec
+    assert "try(local.env_vars.locals.integrations.scion.hub, {})" in sec
+    assert 'factory_hub_sa_id    = try(local.factory_hub.service_account_id, "")' in sec
+    assert ".iam.gserviceaccount.com" not in sec, "layer 3 creates the hub account; never hand-build its email"
     assert "integrations.scion.roles" in sec and "integrations.scion.runtime" in sec
 
     gw = _strip_comments((LIVE / env / "layer-5-workloads/apigee/capabilities/llm-gateway/terragrunt.hcl").read_text())

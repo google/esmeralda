@@ -42,12 +42,15 @@ flowchart LR
 | :--- | :--- | :--- |
 | Factory project, APIs, Cloud Run service agent | Terraform, layer 1 | `esmeralda apply layer-1-projects` |
 | Shared VPC attachment, factory subnet, subnet `networkUser` for the Cloud Run service agent, `tcp:8080` firewall to the hub tag | Terraform, layer 2 | `esmeralda apply layer-2-networking` |
-| One service account per factory role, and `serviceAccountTokenCreator` on each for the hub's service account | Terraform, layer 3 | `esmeralda apply layer-3-security` |
+| One service account per factory role, the hub's own service account, and `serviceAccountTokenCreator` on each role account for it | Terraform, layer 3 | `esmeralda apply layer-3-security` |
 | Role accounts in `allowed_callers` and `caller_workloads` (`esmeralda-<role>`) | Terraform, layer 5 | `esmeralda apply .../llm-gateway` |
 | Role accounts in `principal_teams` (team `factory`) | Terraform, layer 5 | `esmeralda apply iap-egress` |
-| Hub VM, hub service account, Cloud Run IAP proxy and its service account | **Out of band** | Scion's `scripts/single-node-vm/deploy.sh`, changed by hand (section 3) |
-| Harness images on the VM | **Out of band** | Docker on the VM (section 4) |
+| Hub VM, data disk, Cloud Run IAP proxy and its service account (`integrations.scion.hub.vm`) | Terraform, layer 5 | `esmeralda apply layer-5-workloads/factories/scion-hub` (section 3) |
+| Harness and IAP proxy images | Cloud Build | `esmeralda build scion`, deployed by digest (section 3) |
 | Hub settings, experiments, project, GitHub App | **Out of band** | Hub web UI (section 5) |
+
+> [!NOTE]
+> Until the Terraform-managed hub (section 3) landed, the hub VM, its service account and the proxy came from Scion's own installer with local changes, and the harness was built by hand on the VM. That path is kept as [Appendix A](#appendix-a-legacy-scions-single-node-vm-installer) for environments that already run such a hub.
 
 ---
 
@@ -73,8 +76,20 @@ integrations = {
     runtime     = "vm"            # the only wired path; "gke" fails the plan on purpose
     subnet_cidr = "<factory-subnet-cidr>"  # a free /24 on the Shared VPC
     hub = {
-      network_tag        = "scion-hub-<hub-name>"  # tag deploy.sh puts on the hub VM
-      service_account_id = ""                      # set to "scion-hub-<hub-name>" AFTER the hub is deployed (section 2)
+      network_tag        = "scion-hub-<hub-name>"  # tag of the hub VM (layer-2 tcp:8080 rule)
+      service_account_id = "scion-hub-<hub-name>"  # layer 3 creates the hub's service account
+      vm = {                                       # the Terraform-managed hub VM (section 3)
+        enabled       = true
+        name          = "<hub-name>"
+        zone          = "<zone>"
+        machine_type  = "e2-standard-4"
+        boot_disk_gb  = 50
+        data_disk_gb  = 200
+        scion_version = "v0.4.0-preview.5"
+        scion_sha256  = "<sha256 of scion-linux-amd64.tar.gz from the release's SHA256SUMS>"
+        harness_image = "scion-gemini-cli"
+        proxy_image   = "scion-hub-iap-proxy"
+      }
     }
     roles = ["builder", "reviewer", "lead", "dev-tester"]
   }
@@ -84,8 +99,9 @@ integrations = {
 | Field | Environment-specific? | Value |
 | :--- | :--- | :--- |
 | `subnet_cidr` | **Yes** | A `/24` that overlaps none of your Shared VPC ranges (core, proxy-only, PSC, PSC interface, PSA, partner NAT). Check with `gcloud compute networks subnets list --project=<net-host-project-id>`. |
-| `hub.network_tag` | **Yes** | Scion's VM installer names the VM, its network tag and its service account `scion-hub-<hub_name>` (`hub_name` from the installer config; the account ID is cut to 30 characters). Set the tag to that value so the layer-2 firewall rule targets the VM. |
-| `hub.service_account_id` | **Yes** | The account ID (the part before `@`) of the hub VM's service account, `scion-hub-<hub_name>`. Layer 3 builds the email as `<id>@<factory-project-id>.iam.gserviceaccount.com`. Leave it `""` until that account exists (section 2). |
+| `hub.network_tag` | **Yes** | The hub VM's network tag; the layer-2 firewall rule targets it. |
+| `hub.service_account_id` | **Yes** | Account ID (the part before `@`) of the hub's service account. Layer 3 **creates** it in the factory project, with `serviceAccountTokenCreator` on each role account, logging / monitoring / trace writer and repository-scoped Artifact Registry reader. For an environment whose hub account an earlier out-of-band install created, set `hub.adopt_existing_service_account = true`: layer 3 imports it once instead of creating it. |
+| `hub.vm` | **Yes** | The Terraform-managed hub (section 3). `hub.vm.service_account_id` (optional) runs the VM as a second account with the same grants, to stand up a second hub next to the first (a test or a blue/green cutover). |
 | `roles` | No | Any subset of the four roles. Each must also be a caller in `catalog/teams/factory/callers.yaml`. |
 
 Then clear the catalog `example` flag so the role accounts compile into `principal_teams`, and regenerate the resolved catalog. `make test-guards` fails when the toggle and this override disagree:
@@ -105,138 +121,52 @@ make test-guards
 
 ---
 
-## 2. Apply order, and the chicken-and-egg
+## 2. Apply order
 
-The layer-3 `serviceAccountTokenCreator` bindings name the **hub's** service account as their member, and that account is created by Scion's installer, not by Terraform. The installer, in turn, needs the factory project (layer 1) and the subnet, firewall and Cloud Run service agent IAM (layer 2). So the order is:
+The hub's service account is a layer-3 resource, and the token-creator bindings reference it, so there is no chicken-and-egg any more: a fresh environment applies in one pass.
 
 ```mermaid
 flowchart LR
     L1["1. layer-1-projects"] --> L2["2. layer-2-networking"]
-    L2 --> HUB["3. Deploy the hub VM<br/>(creates scion-hub-&lt;name&gt; SA)"]
-    HUB --> L3["4. layer-3-security<br/>(hub.service_account_id set)"]
-    L3 --> LLM["5. llm-gateway"]
-    LLM --> IAP["6. iap-egress"]
+    L2 --> L3["3. layer-3-security<br/>(role SAs + hub SA + bindings)"]
+    L3 --> LLM["4. llm-gateway"]
+    LLM --> IAP["5. iap-egress"]
+    L3 --> HUB["6. factories/scion-hub<br/>(VM + IAP proxy)"]
 ```
 
 ```bash
-uv run --frozen esmeralda plan layer-1-projects --env <env>
+uv run --frozen esmeralda build scion            # harness + IAP proxy images (Cloud Build)
 uv run --frozen esmeralda apply layer-1-projects --env <env>
-uv run --frozen esmeralda plan layer-2-networking --env <env>
 uv run --frozen esmeralda apply layer-2-networking --env <env>
-# 3. deploy the hub (section 3), then set integrations.scion.hub.service_account_id
-uv run --frozen esmeralda plan layer-3-security --env <env>
 uv run --frozen esmeralda apply layer-3-security --env <env>
 uv run --frozen esmeralda apply layer-5-workloads/apigee/capabilities/llm-gateway --env <env>
 uv run --frozen esmeralda apply layer-5-workloads/iap-egress --env <env>
+uv run --frozen esmeralda apply layer-5-workloads/factories/scion-hub --env <env>
 uv run --frozen esmeralda verify --env <env>
 ```
 
-What the Terraform in `factory_identities.tf` and the layer-3 `terragrunt.hcl` actually does, so you can choose:
+* Layer 3 creates the factory accounts only once layer 1 has output a factory project ID (`enable_agent_factory` is `false` until then), so planning layer 3 before layer 1 is harmless.
+* The deployer needs `roles/compute.networkUser` on the factory subnet in the network host project to reserve the hub's internal address and create the VM there (layer 2 grants it only to the factory's Cloud Run service agent). An organization or Shared VPC administrator already has it; a narrower CI identity needs it granted.
 
-* Layer 3 creates the role accounts only once layer 1 has output a factory project ID (`enable_agent_factory` is `false` until then), so planning layer 3 before layer 1 is harmless.
-* The token-creator bindings exist only when `hub.service_account_id` is non-empty. Terraform does **not** check that the account exists: it builds the email from the ID and the factory project ID.
-* If you set `hub.service_account_id` **before** the hub is deployed, the plan succeeds but the apply of `google_service_account_iam_member.factory_hub_token_creator` is expected to fail, because the IAM API rejects a policy whose member is a service account that does not exist. *(Not verified: in `dev` the bindings were applied after the hub existed.)*
-* So either keep `service_account_id = ""` and apply layer 3 early (the role accounts get created, without bindings), then set it and re-apply layer 3 after the hub install; or apply layer 3 only after the hub install, as in the diagram. Both end in the same state. `llm-gateway` and `iap-egress` need the role accounts (layer 3 outputs), not the bindings.
-
-*(Verified live: in `dev` the units were applied as layer 1 → layer 2 → hub install → layer 3 with bindings → `llm-gateway` → `iap-egress`, and all of them re-plan 0/0/0.)*
+*(Verified live in `dev` for layer 3 and `factories/scion-hub`: applied, re-planned 0/0/0. Layers 1, 2, `llm-gateway` and `iap-egress` were already applied, see Appendix A.)*
 
 ---
 
-## 3. Deploy the hub with Scion's single-node VM installer
+## 3. Deploy the hub with Terraform
 
-### 3.1 Pin the release
+With `integrations.scion.hub.vm.enabled = true`, the layer-5 unit `factories/scion-hub` ([`scion-hub-vm`](../../../infrastructure/modules/5-workloads/factories/scion-hub-vm/README.md)) creates:
 
-Use a tagged Scion release, not the nightly channel, and turn auto-update off:
+* the VM `scion-hub-<name>`: Ubuntu 22.04 Shielded VM, no external IP, on the factory subnet with a reserved internal IP, tagged `hub.network_tag`, running as the layer-3 hub account, OS Login;
+* a separate persistent data disk mounted at `/home/scion` (hub database, workspaces, local secrets), so replacing the VM keeps the hub state;
+* the Cloud Run service `scion-hub-<name>-iap-proxy` with IAP enabled, Direct VPC egress on the factory subnet, its own service account with no project role, `run.invoker` for the IAP service agent only, and `iap.httpsResourceAccessor` for the members in `ESMERALDA_FACTORY_HUB_MEMBERS` (user-local env file, `user:<email>,group:<email>`; users also become hub admins).
 
-```bash
-git -C <scion-clone> fetch --tags
-git -C <scion-clone> checkout v0.4.0-preview.5
-```
+The VM's startup script (re-run every 10 minutes, so metadata changes need no reboot) installs Docker, verifies and installs the pinned Scion release, writes `hub.env` (session secret generated on the VM) and `settings.yaml` (IAP proxy auth, `update_policy: disabled`, default identity mode **block**), runs the hub under systemd, seeds `GOOGLE_CLOUD_PROJECT` (an `llm-gateway` model project) and `GOOGLE_CLOUD_LOCATION=global` as hub env vars, and pulls the harness image **by digest**, adding the internal Root CA in a local layer and tagging it `localhost/scion/scion-gemini-cli:latest` and `:<scion version>` (both names the stock `gemini-cli` harness-config resolves to).
 
-`dev` runs `v0.4.0-preview.5`. Building images on the VM needs at least `v0.3.0-preview.4`, and the release must publish `SHA256SUMS`. Check what is running: the hub's `/healthz` reports `scionVersion` (or run `scion version` on the VM). *(Verified live: `/healthz` reports `v0.4.0-preview.5`. Note: the local changes in 3.2 were made to an installer copy from a newer nightly checkout than the tag; apply them to the `deploy.sh` of the tag you deploy.)*
+Images: `uv run --frozen esmeralda build scion` builds, in Cloud Build, Scion's `core-base` → `scion-base` (the release's own binaries, checked against its `SHA256SUMS`) → `gemini-cli` image for the pinned release, Esmeralda's layer on top (`apps/harnesses/scion-gemini-cli`), and the IAP proxy (`extras/cloudrun-iap-proxy`), into the layer-0 repository. Keep `_SCION_VERSION` in `.cloudbuild/scion-gemini-cli.yaml` and `.cloudbuild/scion-hub-iap-proxy.yaml` equal to `hub.vm.scion_version` (`make test-guards` checks it).
 
-### 3.2 What to change in `deploy.sh` for a Shared VPC
+Open the hub at the proxy URL (`uv run --frozen esmeralda status --env <env> --unit layer-5-workloads/factories/scion-hub --output hub_url`).
 
-Scion's `scripts/single-node-vm/deploy.sh` assumes a network named `default` **in the target project**, and creates its own Cloud Router, Cloud NAT and firewall rules there. Esmeralda's projects are Shared VPC service projects, and the factory project is created with `auto_create_network = true`, so it **does** have a local `default` VPC: the unchanged script would succeed on the wrong network, create a NAT there, and its sandboxes could neither resolve nor reach `*.<domain>`.
-
-We changed a local copy of the script by hand (it is not published as a fork). The changes, described generically, are:
-
-| Spot in the script | Upstream behavior | Change for a Shared VPC |
-| :--- | :--- | :--- |
-| Network check (before any resource is created) | Requires a `default` network in the project | When a host project is given, check that the factory subnet exists in the host project and region instead, and use the full URIs `projects/<net-host-project-id>/global/networks/<shared-vpc>` and `projects/<net-host-project-id>/regions/<region>/subnetworks/<factory-subnet>` for everything below |
-| Cloud Router / Cloud NAT | Looks for, or creates, a NAT for `default` | Skip it entirely. Esmeralda's NAT covers all subnets of the Shared VPC (`ALL_SUBNETWORKS_ALL_IP_RANGES`), so the VM already has egress for package and image downloads |
-| IAP SSH firewall rule and `tcp:8080` firewall rule | Created in the project's `default` network | Skip both. Firewall rules of a Shared VPC live in the host project, and Terraform owns them: layer 2 creates the `tcp:8080` rule from the factory subnet to `hub.network_tag`, and IAP SSH is already allowed network-wide |
-| `gcloud compute instances create` | `--network=default --subnet=default` | `--network=<network URI> --subnet=<subnet URI>` (keep `--no-address`) |
-| `gcloud beta run deploy` of the IAP proxy | `--network=default --subnet=default` | The same URIs, so the proxy's Direct VPC egress lands on the factory subnet |
-
-In our copy, the switch is three environment variables (host project, network name, subnet name); when they are unset the script behaves as upstream. Keep such a copy **outside** your repository: it is a modified third-party script.
-
-Layer 2 names the factory subnet `sb-esmeralda-factory-<env>`; get the network name from `uv run --frozen esmeralda status --env <env> --unit layer-2-networking`.
-
-*(Done live by hand: the hub VM and the proxy run on the factory subnet with no public IP.)*
-
-### 3.3 Installer config and run
-
-A config file (also outside the repo), with placeholders:
-
-```json
-{
-  "hub_name": "<hub-name>",
-  "project_id": "<factory-project-id>",
-  "region": "<region>",
-  "machine_size": "small",
-  "disk_size_gb": 200,
-  "chat_plugins": [],
-  "container_images": { "source": "build", "registry": "", "force_rebuild": false },
-  "admin_email": "<your-org-email>",
-  "hub_sa_minting": false,
-  "update_policy": "disabled",
-  "release_channel": ""
-}
-```
-
-* `machine_size: small` is an `e2-standard-4`; 200 GB is the smallest disk the installer offers.
-* `hub_sa_minting: false` keeps `roles/iam.serviceAccountAdmin` **off** the hub's service account. The factory uses Esmeralda's per-role accounts in **assign** mode instead of letting the hub mint accounts.
-* `update_policy: disabled` keeps the pinned version (the default channel is `nightly`).
-
-```bash
-<patched-scion>/scripts/single-node-vm/deploy.sh --version v0.4.0-preview.5 \
-  --config <config.json> --update-policy disabled
-```
-
-It takes about 15 to 25 minutes (it also builds the default images on the VM). It creates the VM `scion-hub-<hub-name>` (Ubuntu, Shielded VM, no external IP), the service account `scion-hub-<hub-name>@<factory-project-id>.iam.gserviceaccount.com` (logging, monitoring, trace, Artifact Registry writer, Vertex AI user), the hub as the systemd unit `scion-hub.service` with embedded SQLite on the VM disk and a co-located Docker broker, and the Cloud Run service `scion-hub-<hub-name>-iap-proxy` with IAP on, Direct VPC egress, and no unauthenticated access. Open the Hub UI at the proxy's `run.app` URL.
-
-Now set `integrations.scion.hub.service_account_id = "scion-hub-<hub-name>"` and continue with layer 3 (section 2).
-
----
-
-## 4. Harness image: build, CA, and the tag gotchas
-
-The VM build only produces Scion's `core-base`, `scion-base` and the default harness image. Gemini CLI needs its own build, then Esmeralda's derived image ([`apps/harnesses/scion-gemini-cli/`](../../../apps/harnesses/scion-gemini-cli/README.md)) that starts `llm_gateway_proxy.py`. Run these **on the VM** (`gcloud compute ssh scion-hub-<hub-name> --zone=<zone> --project=<factory-project-id> --tunnel-through-iap`):
-
-1. **Build the stock Gemini CLI harness** with the same driver the installer uses:
-   ```bash
-   sudo bash /opt/scion-image-build/build-release-images.sh v0.4.0-preview.5 \
-     --src-dir /opt/scion-image-src/v0.4.0-preview.5 --also-tag latest --force-latest \
-     -- --builder local-docker --registry localhost/scion --target scion-gemini-cli
-   ```
-   This yields `localhost/scion/scion-gemini-cli:v0.4.0-preview.5` and `:latest`. About 10 minutes.
-2. **Build Esmeralda's derived image** from a copy of `apps/harnesses/scion-gemini-cli/` on the VM:
-   ```bash
-   sudo docker build --build-arg BASE_IMAGE=localhost/scion/scion-gemini-cli:latest \
-     -t localhost/scion/scion-gemini-cli-esmeralda:latest <copy-of-apps/harnesses/scion-gemini-cli>
-   ```
-3. **Add the internal Root CA.** Sandboxes call `https://apigee.<domain>`, whose certificate comes from Esmeralda's internal CA. Get the PEM from the layer-3 output (`uv run --frozen esmeralda status --env <env> --unit layer-3-security`, output `internal_ca_cert_pem`), copy it to the VM (`gcloud compute scp ... --tunnel-through-iap`), and bake it in a **local, untracked** build on the VM: a two-line Dockerfile `FROM localhost/scion/scion-gemini-cli-esmeralda:latest` + `COPY internal-ca.pem /etc/esmeralda/internal-ca.pem`, tagged back as `localhost/scion/scion-gemini-cli-esmeralda:latest`. Never commit the PEM. (Mounting it at runtime also works, but the hosted broker's mounts are another manual setting.)
-4. **Point the harness config at the image.** Edit `/home/scion/.scion/harness-configs/gemini-cli/config.yaml` on the VM: set `image: localhost/scion/scion-gemini-cli-esmeralda:latest`, `model: gemini-3.7-flash`, and point the `medium` alias at `gemini-3.7-flash` (upstream maps it to an older model).
-5. **Gotcha: the broker launched the stock versioned tag anyway.** In `dev`, the hosted broker started `localhost/scion/scion-gemini-cli:v0.4.0-preview.5` regardless of the edited `image`. The workaround is to make that tag point at the Esmeralda image:
-   ```bash
-   sudo docker tag localhost/scion/scion-gemini-cli-esmeralda:latest \
-     localhost/scion/scion-gemini-cli:v0.4.0-preview.5
-   ```
-   This overwrites the stock tag. If you rebuild later, rebuild step 1 first (or pin `BASE_IMAGE` to the stock image digest), or the derived image ends up layered on itself.
-6. **Gotcha: a hub restart resets the harness config.** The hub keeps a copy of harness configs in its database and, on `sudo systemctl restart scion-hub.service`, re-syncs it to the upstream defaults (the `medium` alias goes back to the older model). After every restart, re-check **Hub Resources → Harness Configs → `gemini-cli`** in the UI, and keep `model: gemini-3.7-flash` explicit in the role templates (`integrations/scion/templates/*/scion-agent.yaml`) so agents don't depend on the alias.
-
-*(Done live by hand: steps 1 to 6 in `dev`. Verified live: the harness config at `/home/scion/.scion/harness-configs/gemini-cli/config.yaml` with `image`, `model` and the `medium` alias set as in step 4. Cloud Build of the image, `.cloudbuild/scion-gemini-cli.yaml`, is the intended path but was not used for the VM.)*
+*(Verified live in `dev` on a second hub next to the existing one: release verified and installed, `/healthz` healthy with the co-located broker, the proxy answers unauthenticated requests with the IAP sign-in redirect and has no `allUsers` binding, the harness ran from the Artifact Registry digest, and a harness container's `llm_gateway_proxy.py`, minting tokens for the builder account through the hub account's token-creator grant, got HTTP 200 from `llm-gateway`.)*
 
 ---
 
@@ -277,7 +207,7 @@ Optional: sync the skill, project environment variables and role templates decla
 3. **Webhook: leave it inactive.** GitHub cannot deliver webhooks to a hub behind IAP (it can't pass the IAP login), so event triggers do not fire in this topology. Delivering them would need a separate, non-IAP ingress that forwards only `POST /api/v1/webhooks/github` and checks the HMAC signature; see [`integrations/scion/triggers/README.md`](../../../integrations/scion/triggers/README.md).
 4. Generate a private key (`.pem`).
 5. In the Hub, **Admin → Server Config → GitHub App**: enter the App ID, paste the PEM, set the public installation URL `https://github.com/apps/<app-slug>/installations/new`, save, and delete the local `.pem`.
-6. Restart the hub once so the token minter picks up the key: `sudo systemctl restart scion-hub.service` (then re-check the harness config, section 4 step 6).
+6. Restart the hub once so the token minter picks up the key: `sudo systemctl restart scion-hub.service` (then re-check the harness config: a restart re-syncs the stock `gemini-cli` harness-config, see Appendix A.2 step 6).
 7. Install the App on the target repository. If your organization requires an admin to approve App installs, install it on a personal fork first.
 8. Back in the Hub, **Installations → Discover from GitHub** (or follow the Setup URL redirect).
 
@@ -330,7 +260,7 @@ gcloud compute ssh scion-hub-<hub-name> --zone=<zone> --project=<factory-project
 
 *(Not verified: we have not torn down the factory yet.)*
 
-1. **Hub and proxy:** run the same changed installer with `--delete` and the same config and environment variables:
+1. **Hub and proxy (Terraform, section 3):** while `hub.vm.enabled` is still `true`, run `terragrunt destroy` in `infrastructure/live/<env>/layer-5-workloads/factories/scion-hub` (an excluded unit is skipped, so destroy first), then set `hub.vm.enabled = false`. This deletes the VM, the data disk (and the hub database on it) and the proxy. **Hub and proxy (legacy installer, Appendix A):** run the same changed installer with `--delete` and the same config and environment variables:
    ```bash
    <patched-scion>/scripts/single-node-vm/deploy.sh --delete --config <config.json>
    ```
@@ -343,11 +273,113 @@ gcloud compute ssh scion-hub-<hub-name> --zone=<zone> --project=<factory-project
 
 | Gap today | Planned |
 | :--- | :--- |
-| The hub VM, its service account and the IAP proxy come from a hand-changed third-party script, outside Terraform, so `esmeralda apply/destroy` neither creates nor removes them | Create the hub VM and proxy in Terraform under `integrations.scion.runtime = "vm"` (the hub service account then exists before layer 3, which removes the chicken-and-egg). `runtime = "gke"` ([`scion-gke`](../../../infrastructure/modules/5-workloads/factories/scion-gke/README.md)) is the longer-term path and fails the plan until it is wired |
-| Harness images are built by hand on the VM, with a CA baked locally and a re-tag of the stock image | Build the harness with Cloud Build (`.cloudbuild/scion-gemini-cli.yaml`) into the layer-0 Artifact Registry and launch it by digest, with the CA mounted at runtime |
+| `runtime = "gke"` is not wired | [`scion-gke`](../../../infrastructure/modules/5-workloads/factories/scion-gke/README.md) is the longer-term path and fails the plan until it is wired |
+| The harness-config record on the hub still names the local tag; the VM re-tags the Artifact Registry digest (plus the CA layer) under it | Point the hub's `gemini-cli` harness-config straight at the digest once `sync_hub.py` owns harness-configs |
 | Hub settings, experiments, project, role service accounts and harness config are clicked in the UI, and a hub restart resets the harness config | Extend [`sync_hub.py`](../../../integrations/scion/scripts/sync_hub.py) to own them declaratively and re-apply after restarts |
 | GitHub webhooks can't reach a hub behind IAP | A dedicated webhook ingress that accepts only signed `POST /api/v1/webhooks/github` |
 | The factory reaches models only through Apigee `llm-gateway` | A path for environments without Apigee |
+
+---
+
+## Appendix A. Legacy: Scion's single-node VM installer
+
+How `dev` first ran the hub, before section 3 existed: Scion's installer with local Shared VPC changes, and the harness built by hand on the VM. Kept for environments that still run such a hub; new environments use section 3. With this path, set `hub.adopt_existing_service_account = true` so layer 3 adopts the account the installer created.
+
+### A.1 Deploy the hub with Scion's single-node VM installer
+
+#### A.1.1 Pin the release
+
+Use a tagged Scion release, not the nightly channel, and turn auto-update off:
+
+```bash
+git -C <scion-clone> fetch --tags
+git -C <scion-clone> checkout v0.4.0-preview.5
+```
+
+`dev` runs `v0.4.0-preview.5`. Building images on the VM needs at least `v0.3.0-preview.4`, and the release must publish `SHA256SUMS`. Check what is running: the hub's `/healthz` reports `scionVersion` (or run `scion version` on the VM). *(Verified live: `/healthz` reports `v0.4.0-preview.5`. Note: the local changes in 3.2 were made to an installer copy from a newer nightly checkout than the tag; apply them to the `deploy.sh` of the tag you deploy.)*
+
+#### A.1.2 What to change in `deploy.sh` for a Shared VPC
+
+Scion's `scripts/single-node-vm/deploy.sh` assumes a network named `default` **in the target project**, and creates its own Cloud Router, Cloud NAT and firewall rules there. Esmeralda's projects are Shared VPC service projects, and the factory project is created with `auto_create_network = true`, so it **does** have a local `default` VPC: the unchanged script would succeed on the wrong network, create a NAT there, and its sandboxes could neither resolve nor reach `*.<domain>`.
+
+We changed a local copy of the script by hand (it is not published as a fork). The changes, described generically, are:
+
+| Spot in the script | Upstream behavior | Change for a Shared VPC |
+| :--- | :--- | :--- |
+| Network check (before any resource is created) | Requires a `default` network in the project | When a host project is given, check that the factory subnet exists in the host project and region instead, and use the full URIs `projects/<net-host-project-id>/global/networks/<shared-vpc>` and `projects/<net-host-project-id>/regions/<region>/subnetworks/<factory-subnet>` for everything below |
+| Cloud Router / Cloud NAT | Looks for, or creates, a NAT for `default` | Skip it entirely. Esmeralda's NAT covers all subnets of the Shared VPC (`ALL_SUBNETWORKS_ALL_IP_RANGES`), so the VM already has egress for package and image downloads |
+| IAP SSH firewall rule and `tcp:8080` firewall rule | Created in the project's `default` network | Skip both. Firewall rules of a Shared VPC live in the host project, and Terraform owns them: layer 2 creates the `tcp:8080` rule from the factory subnet to `hub.network_tag`, and IAP SSH is already allowed network-wide |
+| `gcloud compute instances create` | `--network=default --subnet=default` | `--network=<network URI> --subnet=<subnet URI>` (keep `--no-address`) |
+| `gcloud beta run deploy` of the IAP proxy | `--network=default --subnet=default` | The same URIs, so the proxy's Direct VPC egress lands on the factory subnet |
+
+In our copy, the switch is three environment variables (host project, network name, subnet name); when they are unset the script behaves as upstream. Keep such a copy **outside** your repository: it is a modified third-party script.
+
+Layer 2 names the factory subnet `sb-esmeralda-factory-<env>`; get the network name from `uv run --frozen esmeralda status --env <env> --unit layer-2-networking`.
+
+*(Done live by hand: the hub VM and the proxy run on the factory subnet with no public IP.)*
+
+#### A.1.3 Installer config and run
+
+A config file (also outside the repo), with placeholders:
+
+```json
+{
+  "hub_name": "<hub-name>",
+  "project_id": "<factory-project-id>",
+  "region": "<region>",
+  "machine_size": "small",
+  "disk_size_gb": 200,
+  "chat_plugins": [],
+  "container_images": { "source": "build", "registry": "", "force_rebuild": false },
+  "admin_email": "<your-org-email>",
+  "hub_sa_minting": false,
+  "update_policy": "disabled",
+  "release_channel": ""
+}
+```
+
+* `machine_size: small` is an `e2-standard-4`; 200 GB is the smallest disk the installer offers.
+* `hub_sa_minting: false` keeps `roles/iam.serviceAccountAdmin` **off** the hub's service account. The factory uses Esmeralda's per-role accounts in **assign** mode instead of letting the hub mint accounts.
+* `update_policy: disabled` keeps the pinned version (the default channel is `nightly`).
+
+```bash
+<patched-scion>/scripts/single-node-vm/deploy.sh --version v0.4.0-preview.5 \
+  --config <config.json> --update-policy disabled
+```
+
+It takes about 15 to 25 minutes (it also builds the default images on the VM). It creates the VM `scion-hub-<hub-name>` (Ubuntu, Shielded VM, no external IP), the service account `scion-hub-<hub-name>@<factory-project-id>.iam.gserviceaccount.com` (logging, monitoring, trace, Artifact Registry writer, Vertex AI user), the hub as the systemd unit `scion-hub.service` with embedded SQLite on the VM disk and a co-located Docker broker, and the Cloud Run service `scion-hub-<hub-name>-iap-proxy` with IAP on, Direct VPC egress, and no unauthenticated access. Open the Hub UI at the proxy's `run.app` URL.
+
+Now set `integrations.scion.hub.service_account_id = "scion-hub-<hub-name>"` and `hub.adopt_existing_service_account = true`, and apply layer 3 (section 2).
+
+---
+
+### A.2 Harness image built on the VM: CA and tag gotchas
+
+The VM build only produces Scion's `core-base`, `scion-base` and the default harness image. Gemini CLI needs its own build, then Esmeralda's derived image ([`apps/harnesses/scion-gemini-cli/`](../../../apps/harnesses/scion-gemini-cli/README.md)) that starts `llm_gateway_proxy.py`. Run these **on the VM** (`gcloud compute ssh scion-hub-<hub-name> --zone=<zone> --project=<factory-project-id> --tunnel-through-iap`):
+
+1. **Build the stock Gemini CLI harness** with the same driver the installer uses:
+   ```bash
+   sudo bash /opt/scion-image-build/build-release-images.sh v0.4.0-preview.5 \
+     --src-dir /opt/scion-image-src/v0.4.0-preview.5 --also-tag latest --force-latest \
+     -- --builder local-docker --registry localhost/scion --target scion-gemini-cli
+   ```
+   This yields `localhost/scion/scion-gemini-cli:v0.4.0-preview.5` and `:latest`. About 10 minutes.
+2. **Build Esmeralda's derived image** from a copy of `apps/harnesses/scion-gemini-cli/` on the VM:
+   ```bash
+   sudo docker build --build-arg BASE_IMAGE=localhost/scion/scion-gemini-cli:latest \
+     -t localhost/scion/scion-gemini-cli-esmeralda:latest <copy-of-apps/harnesses/scion-gemini-cli>
+   ```
+3. **Add the internal Root CA.** Sandboxes call `https://apigee.<domain>`, whose certificate comes from Esmeralda's internal CA. Get the PEM from the layer-3 output (`uv run --frozen esmeralda status --env <env> --unit layer-3-security`, output `internal_ca_cert_pem`), copy it to the VM (`gcloud compute scp ... --tunnel-through-iap`), and bake it in a **local, untracked** build on the VM: a two-line Dockerfile `FROM localhost/scion/scion-gemini-cli-esmeralda:latest` + `COPY internal-ca.pem /etc/esmeralda/internal-ca.pem`, tagged back as `localhost/scion/scion-gemini-cli-esmeralda:latest`. Never commit the PEM. (Mounting it at runtime also works, but the hosted broker's mounts are another manual setting.)
+4. **Point the harness config at the image.** Edit `/home/scion/.scion/harness-configs/gemini-cli/config.yaml` on the VM: set `image: localhost/scion/scion-gemini-cli-esmeralda:latest`, `model: gemini-3.7-flash`, and point the `medium` alias at `gemini-3.7-flash` (upstream maps it to an older model).
+5. **Gotcha: the broker launched the stock versioned tag anyway.** In `dev`, the hosted broker started `localhost/scion/scion-gemini-cli:v0.4.0-preview.5` regardless of the edited `image`. The workaround is to make that tag point at the Esmeralda image:
+   ```bash
+   sudo docker tag localhost/scion/scion-gemini-cli-esmeralda:latest \
+     localhost/scion/scion-gemini-cli:v0.4.0-preview.5
+   ```
+   This overwrites the stock tag. If you rebuild later, rebuild step 1 first (or pin `BASE_IMAGE` to the stock image digest), or the derived image ends up layered on itself.
+6. **Gotcha: a hub restart resets the harness config.** The hub keeps a copy of harness configs in its database and, on `sudo systemctl restart scion-hub.service`, re-syncs it to the upstream defaults (the `medium` alias goes back to the older model). After every restart, re-check **Hub Resources → Harness Configs → `gemini-cli`** in the UI, and keep `model: gemini-3.7-flash` explicit in the role templates (`integrations/scion/templates/*/scion-agent.yaml`) so agents don't depend on the alias.
+
+*(Done live by hand: steps 1 to 6 in `dev`. Verified live: the harness config at `/home/scion/.scion/harness-configs/gemini-cli/config.yaml` with `image`, `model` and the `medium` alias set as in step 4. Cloud Build of the image, `.cloudbuild/scion-gemini-cli.yaml`, is the intended path but was not used for the VM.)*
 
 ---
 

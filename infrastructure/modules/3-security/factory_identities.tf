@@ -6,8 +6,8 @@
 # zero changes. Each role maps to team `factory` (cost centre `cc-platform-factory`) in
 # catalog/teams/factory/ for FinOps chargeback via principal_teams. None of them holds a project
 # role: they only exist to be named, attributable callers (e.g. of the llm-gateway proxy, through
-# allowed_callers + caller_workloads). The factory hub's own service account
-# (var.factory_hub_sa_email) gets roles/iam.serviceAccountTokenCreator on each of them so it can
+# allowed_callers + caller_workloads). The factory hub's own service account (factory_hub.tf, from
+# var.factory_hub_sa_id) gets roles/iam.serviceAccountTokenCreator on each of them so it can
 # mint short-lived tokens for its sandboxes without keys.
 
 locals {
@@ -57,11 +57,12 @@ resource "google_service_account" "factory_role_sa" {
   }
 }
 
-# Optional SA-scoped token-minting binding so the factory hub SA can mint short-lived per-role
-# credentials without static keys. Never granted to Agent Runtime identities.
+# Optional SA-scoped token-minting binding so the factory hub SA (google_service_account.factory_hub,
+# factory_hub.tf) can mint short-lived per-role credentials without static keys. Never granted to
+# Agent Runtime identities.
 resource "google_service_account_iam_member" "factory_hub_token_creator" {
-  for_each           = var.enable_agent_factory && var.factory_hub_sa_email != "" ? local.factory_roles : {}
+  for_each           = var.enable_agent_factory && var.factory_hub_sa_id != "" ? local.factory_roles : {}
   service_account_id = google_service_account.factory_role_sa[each.key].name
   role               = "roles/iam.serviceAccountTokenCreator"
-  member             = "serviceAccount:${var.factory_hub_sa_email}"
+  member             = "serviceAccount:${google_service_account.factory_hub[0].email}"
 }

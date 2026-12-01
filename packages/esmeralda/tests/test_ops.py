@@ -363,6 +363,40 @@ locals {
     assert infra.unit_enabled(checkout, "dev", "layer-5-workloads/apigee/capabilities/token-quota") is False
 
 
+def test_factory_hub_unit_follows_the_integrations_toggle(checkout):
+    """factories/scion-hub is enabled only with scion on, runtime vm and hub.vm.enabled (its exclude block)."""
+    env_yaml = checkout / "infrastructure/live/dev/env.yaml"
+    unit = "layer-5-workloads/factories/scion-hub"
+    block = """
+locals {
+  integrations = {
+    enabled = [%s]
+    scion = {
+      runtime = "%s"
+      hub = {
+        network_tag = "factory-hub" # vm = { enabled = true } in a comment is ignored
+        vm = {
+          enabled = %s
+          name    = "test"
+        }
+      }
+    }
+  }
+}
+"""
+    cases = [
+        (('"scion"', "vm", "true"), True),
+        (("", "vm", "true"), False),
+        (('"scion"', "gke", "true"), False),
+        (('"scion"', "vm", "false"), False),
+    ]
+    for args, expected in cases:
+        env_yaml.write_text(ENV_YAML + block % args)
+        assert infra.unit_enabled(checkout, "dev", unit) is expected, args
+    env_yaml.write_text(ENV_YAML)
+    assert repo.integrations_block(checkout, "dev") == {}
+    assert infra.unit_enabled(checkout, "dev", unit) is False
+
 # ---- Apigee capability units vs the real repository ----------------------------------------
 
 _REAL_LIVE = REPO_ROOT / "infrastructure" / "live"

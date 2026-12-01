@@ -447,6 +447,32 @@ def test_build_dry_run_resolves_layer0_outputs_from_the_state(checkout, monkeypa
     ]
 
 
+def test_build_scion_submits_the_factory_pipelines_and_stays_out_of_images(checkout, monkeypatch):
+    """`build scion`: harness (source = its context) + IAP proxy (--no-source), each with its own pipeline."""
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("dry run must not run anything"))
+    data = build.build_images(checkout, "scion", dry_run=True, tag="t1")
+    assert data["ok"]
+    commands = {i["image"]: i["commands"] for i in data["images"]}
+    assert commands["scion-gemini-cli"] == [
+        "gcloud builds submit apps/harnesses/scion-gemini-cli --config=.cloudbuild/scion-gemini-cli.yaml "
+        "--project=demo-cicd --service-account=projects/demo-cicd/serviceAccounts/builder@demo-cicd.iam.gserviceaccount.com "
+        "--gcs-source-staging-dir=gs://demo-cicd-build-source/source "
+        "--substitutions=_IMAGE=scion-gemini-cli,_REPOSITORY_URL=us-central1-docker.pkg.dev/demo-cicd/containers,"
+        "_TAG=t1,_SHA_TAG=dev-abc1234"
+    ]
+    assert commands["scion-hub-iap-proxy"] == [
+        "gcloud builds submit --no-source --config=.cloudbuild/scion-hub-iap-proxy.yaml "
+        "--project=demo-cicd --service-account=projects/demo-cicd/serviceAccounts/builder@demo-cicd.iam.gserviceaccount.com "
+        "--substitutions=_IMAGE=scion-hub-iap-proxy,_REPOSITORY_URL=us-central1-docker.pkg.dev/demo-cicd/containers,"
+        "_TAG=t1,_SHA_TAG=dev-abc1234"
+    ]
+    repo_root = Path(__file__).resolve().parents[3]
+    for img in build.FACTORY:
+        assert (repo_root / img.config).is_file()
+        assert img.name not in build.image_names()
+    assert [i.name for i in build.select("scion-hub-iap-proxy")[0]] == ["scion-hub-iap-proxy"]
+
+
 def test_build_fails_early_without_layer0_outputs(checkout):
     (checkout / build.CICD_STATE).unlink()
     (checkout / build.CICD_UNIT / "terragrunt.hcl").unlink()

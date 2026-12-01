@@ -1,38 +1,116 @@
 # .cloudbuild/scion-gemini-cli.yaml
-# Env-neutral Cloud Build pipeline for the Scion Gemini CLI coding harness image.
+# Env-neutral Cloud Build pipeline for the agent factory's Gemini CLI harness image (Scion).
 #
-# Builds `apps/harnesses/scion-gemini-cli/Dockerfile` remotely in Cloud Build and
-# pushes to Artifact Registry with both a commit-SHA tag and a mutable tag, then
-# emits the immutable `sha256` repo digest so GKE Autopilot Pods and Terraform
-# pin by digest with no local VM `docker build` required.
+# Builds the whole chain remotely from a pinned Scion release, so no VM ever builds images:
+#   1. clone github.com/GoogleCloudPlatform/scion at _SCION_VERSION (and check it is _SCION_COMMIT);
+#   2. core-base -> scion-base (the release's own scion/sciontool binaries, verified against its
+#      SHA256SUMS by image-build/lib/install-release-binaries.sh) -> harnesses/gemini-cli, pushed as
+#      scion-gemini-cli-base:<_SCION_VERSION>;
+#   3. the Esmeralda layer on top (apps/harnesses/scion-gemini-cli: llm-gateway auth-swap proxy),
+#      pushed as _IMAGE:_TAG and _IMAGE:_SHA_TAG.
+# Deployments pin the digest (layer 5 factories/scion-hub resolves the tag at plan time). No
+# certificate is baked in: the hub VM adds the internal CA at deploy time.
 #
-# Example invocation from the repository root:
-#   gcloud builds submit . \
-#     --config=.cloudbuild/scion-gemini-cli.yaml \
+# Submitted by `uv run esmeralda build scion` (source: apps/harnesses/scion-gemini-cli), or by hand:
+#   gcloud builds submit apps/harnesses/scion-gemini-cli --config=.cloudbuild/scion-gemini-cli.yaml \
 #     --project=<cicd-project-id> \
 #     --substitutions=_REPOSITORY_URL=<region>-docker.pkg.dev/<cicd-project-id>/<repo>,_TAG=dev-latest,_SHA_TAG=dev-<gitsha>
 
 steps:
+  - name: 'gcr.io/cloud-builders/git'
+    id: 'clone-scion'
+    entrypoint: 'bash'
+    args:
+      - '-euo'
+      - 'pipefail'
+      - '-c'
+      - |
+        git clone --quiet --depth 1 --branch "${_SCION_VERSION}" https://github.com/GoogleCloudPlatform/scion.git /scion
+        actual="$$(git -C /scion rev-parse HEAD)"
+        if [ -n "${_SCION_COMMIT}" ] && [ "$$actual" != "${_SCION_COMMIT}" ]; then
+          echo "scion ${_SCION_VERSION} is $$actual, expected ${_SCION_COMMIT}: refusing to build" >&2
+          exit 1
+        fi
+        echo "scion ${_SCION_VERSION} at $$actual"
+    volumes:
+      - name: 'scion'
+        path: '/scion'
+
   - name: 'gcr.io/cloud-builders/docker'
-    id: 'build'
+    id: 'core-base'
+    dir: '/scion/image-build'
+    env: ['DOCKER_BUILDKIT=1']
+    args: ['build', '-f', 'core-base/Dockerfile', '-t', 'scion-core-base:local', '.']
+    volumes:
+      - name: 'scion'
+        path: '/scion'
+
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'scion-base'
+    dir: '/scion'
+    env: ['DOCKER_BUILDKIT=1']
     args:
       - 'build'
-      - '--file'
-      - '${_DOCKERFILE}'
+      - '-f'
+      - 'image-build/scion-base/Dockerfile'
+      - '--build-arg'
+      - 'BASE_IMAGE=scion-core-base:local'
+      - '--build-arg'
+      - 'SCION_BINARIES=release'
+      - '--build-arg'
+      - 'SCION_RELEASE_TAG=${_SCION_VERSION}'
+      - '--build-arg'
+      - 'VERSION=${_SCION_VERSION}'
+      - '--build-arg'
+      - 'GIT_COMMIT=${_SCION_COMMIT}'
+      - '-t'
+      - 'scion-base:local'
+      - '.'
+    volumes:
+      - name: 'scion'
+        path: '/scion'
+
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'gemini-cli-base'
+    dir: '/scion/harnesses/gemini-cli'
+    env: ['DOCKER_BUILDKIT=1']
+    args:
+      - 'build'
+      - '--build-arg'
+      - 'BASE_IMAGE=scion-base:local'
+      - '--label'
+      - 'org.opencontainers.image.version=${_SCION_VERSION}'
+      - '-t'
+      - '${_REPOSITORY_URL}/scion-gemini-cli-base:${_SCION_VERSION}'
+      - '.'
+    volumes:
+      - name: 'scion'
+        path: '/scion'
+
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'esmeralda-layer'
+    env: ['DOCKER_BUILDKIT=1']
+    args:
+      - 'build'
+      - '--build-arg'
+      - 'BASE_IMAGE=${_REPOSITORY_URL}/scion-gemini-cli-base:${_SCION_VERSION}'
       - '--label'
       - 'org.opencontainers.image.revision=${_COMMIT_SHA}'
+      - '--label'
+      - 'dev.esmeralda.scion-version=${_SCION_VERSION}'
       - '-t'
       - '${_REPOSITORY_URL}/${_IMAGE}:${_SHA_TAG}'
       - '-t'
       - '${_REPOSITORY_URL}/${_IMAGE}:${_TAG}'
-      - '${_CONTEXT}'
+      - '.'
+
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'push-base'
+    args: ['push', '${_REPOSITORY_URL}/scion-gemini-cli-base:${_SCION_VERSION}']
 
   - name: 'gcr.io/cloud-builders/docker'
     id: 'push'
-    args:
-      - 'push'
-      - '--all-tags'
-      - '${_REPOSITORY_URL}/${_IMAGE}'
+    args: ['push', '--all-tags', '${_REPOSITORY_URL}/${_IMAGE}']
 
   - name: 'gcr.io/cloud-builders/docker'
     id: 'record-digest'
@@ -42,15 +120,14 @@ steps:
       - 'pipefail'
       - '-c'
       - |
-        DIGEST="$(docker inspect --format='{{index .RepoDigests 0}}' "${_REPOSITORY_URL}/${_IMAGE}:${_SHA_TAG}")"
-        echo "IMAGE_DIGEST=${DIGEST}"
-        printf '%s\n' "${DIGEST}" > /workspace/image_digest.txt
+        DIGEST="$$(docker inspect --format='{{index .RepoDigests 0}}' "${_REPOSITORY_URL}/${_IMAGE}:${_SHA_TAG}")"
+        echo "IMAGE_DIGEST=$${DIGEST}"
 
-# Register pushed tags so Cloud Build records immutable digests in build provenance
-# (`results.images[].digest`).
+# Cloud Build records the pushed digests in the build provenance (results.images[].digest).
 images:
   - '${_REPOSITORY_URL}/${_IMAGE}:${_SHA_TAG}'
   - '${_REPOSITORY_URL}/${_IMAGE}:${_TAG}'
+  - '${_REPOSITORY_URL}/scion-gemini-cli-base:${_SCION_VERSION}'
 
 substitutions:
   _IMAGE: 'scion-gemini-cli'
@@ -58,9 +135,12 @@ substitutions:
   _TAG: 'dev-latest'
   _SHA_TAG: 'sha-${SHORT_SHA}'
   _COMMIT_SHA: '${COMMIT_SHA}'
-  _CONTEXT: 'apps/harnesses/scion-gemini-cli'
-  _DOCKERFILE: 'apps/harnesses/scion-gemini-cli/Dockerfile'
+  # Pinned Scion release (keep in step with integrations.scion.hub.managed.scion_version).
+  _SCION_VERSION: 'v0.4.0-preview.5'
+  _SCION_COMMIT: 'ff5fe2d0ebe24803332d18c27de4ebce52ec0c9b'
 
 options:
   logging: CLOUD_LOGGING_ONLY
   dynamic_substitutions: true
+  machineType: 'E2_HIGHCPU_8'
+timeout: 7200s

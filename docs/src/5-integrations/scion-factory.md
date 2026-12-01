@@ -90,14 +90,26 @@ integrations = {
     subnet_cidr = "<factory-subnet-cidr>"  # free /24 on the Shared VPC for the factory subnet
     hub = {
       network_tag        = "<hub-vm-tag>"     # the Cloud Run IAP proxy reaches the hub VM on tcp:8080
-      service_account_id = "<hub-sa-account>" # gets serviceAccountTokenCreator on each role SA
+      service_account_id = "<hub-sa-account>" # layer 3 creates it; serviceAccountTokenCreator on each role SA
+      vm = {                                  # the Terraform-managed hub VM (layer-5 unit factories/scion-hub)
+        enabled       = true
+        name          = "<hub-name>"          # VM scion-hub-<hub-name>, proxy scion-hub-<hub-name>-iap-proxy
+        zone          = "<zone>"
+        machine_type  = "e2-standard-4"
+        boot_disk_gb  = 50
+        data_disk_gb  = 200                   # /home/scion: hub.db, workspaces (survives a VM replacement)
+        scion_version = "v0.4.0-preview.5"    # pinned release, checked against its SHA256SUMS
+        scion_sha256  = "<sha256 of scion-linux-amd64.tar.gz>"
+        harness_image = "scion-gemini-cli"    # built by `esmeralda build scion`, deployed by digest
+        proxy_image   = "scion-hub-iap-proxy"
+      }
     }
     roles = ["builder", "reviewer", "lead", "dev-tester"]
   }
 }
 ```
 
-With it on, layer 1 creates the factory project (`<prefix>-factory-<suffix>`), layer 2 attaches it to the Shared VPC (subnet, Cloud Run service agent `compute.networkUser`, hub firewall rule), layer 3 creates one service account per role in that project (the hub's service account, `<service_account_id>@<factory-project-id>.iam.gserviceaccount.com`, may mint their tokens), and the Apigee `llm-gateway` unit adds the role accounts to `allowed_callers` and records each as the workload `esmeralda-<role>`. The catalog override above must match the switch (`make test-guards` fails when `scion` is enabled without `factory-llm: { example: false }`, or the reverse). Point the hub's project default service account at a role account (for example the builder's) in **Assign** mode. Apply in order: `layer-1-projects`, `layer-2-networking`, `layer-3-security`, `llm-gateway`, `iap-egress`.
+With it on, layer 1 creates the factory project (`<prefix>-factory-<suffix>`), layer 2 attaches it to the Shared VPC (subnet, Cloud Run service agent `compute.networkUser`, hub firewall rule), layer 3 creates one service account per role in that project **and the hub's own service account** (`service_account_id`, with `serviceAccountTokenCreator` on each role account, logging/monitoring/trace writer and repository-scoped Artifact Registry reader; no Vertex AI or IAM admin role), the Apigee `llm-gateway` unit adds the role accounts to `allowed_callers` and records each as the workload `esmeralda-<role>`, and, with `hub.vm.enabled`, the layer-5 unit `factories/scion-hub` creates the hub VM and its Cloud Run IAP proxy ([`scion-hub-vm`](../../../infrastructure/modules/5-workloads/factories/scion-hub-vm/README.md)). Because the hub account is a Terraform resource, a fresh environment applies `layer-1-projects` → `layer-2-networking` → `layer-3-security` → `llm-gateway` → `iap-egress` → `factories/scion-hub` in one pass. Who may open the hub through IAP (and its admins) comes from `ESMERALDA_FACTORY_HUB_MEMBERS` (`user:<email>,group:<email>`) in the user-local env file, never from the repository. The catalog override above must match the switch (`make test-guards` fails when `scion` is enabled without `factory-llm: { example: false }`, or the reverse). Point the hub's project default service account at a role account (for example the builder's) in **Assign** mode.
 
 ---
 
@@ -105,7 +117,8 @@ With it on, layer 1 creates the factory project (`<prefix>-factory-<suffix>`), l
 
 | Path | What Lives There |
 | :--- | :--- |
-| [`apps/harnesses/scion-gemini-cli/`](../../../apps/harnesses/scion-gemini-cli/README.md) | Custom Scion Gemini CLI container image wrapping `sciontool init --` with an auto-starting localhost auth-swap proxy (`llm_gateway_proxy.py` on `127.0.0.1:8787`) that swaps OAuth2 tokens for cached Google OIDC ID tokens (`format=full`) and streams SSE responses through Apigee `llm-gateway`. Built via `.cloudbuild/scion-gemini-cli.yaml`. |
+| [`apps/harnesses/scion-gemini-cli/`](../../../apps/harnesses/scion-gemini-cli/README.md) | Custom Scion Gemini CLI container image wrapping `sciontool init --` with an auto-starting localhost auth-swap proxy (`llm_gateway_proxy.py` on `127.0.0.1:8787`) that swaps OAuth2 tokens for cached Google OIDC ID tokens (`format=full`) and streams SSE responses through Apigee `llm-gateway`. Built with the pinned Scion release's image chain by `uv run --frozen esmeralda build scion` (`.cloudbuild/scion-gemini-cli.yaml`, plus `.cloudbuild/scion-hub-iap-proxy.yaml` for the hub's proxy). |
+| [`infrastructure/modules/5-workloads/factories/scion-hub-vm/`](../../../infrastructure/modules/5-workloads/factories/scion-hub-vm/README.md) | Terraform module for the single-node hub (`runtime = "vm"`): Shielded VM with no external IP and a separate data disk, checksum-verified pinned Scion release, IAP proxy auth, digest-pinned harness image, and the Cloud Run IAP proxy. Live unit `layer-5-workloads/factories/scion-hub`. |
 | [`integrations/scion/skills/esmeralda-rules/`](../../../integrations/scion/skills/esmeralda-rules/SKILL.md) | Shared engineering and public-repo safety skill published to the Scion Hub Skill Bank. |
 | [`integrations/scion/templates/`](../../../integrations/scion/README.md) | Declarative role templates (`esmeralda-builder`, `esmeralda-reviewer`, `esmeralda-lead`, `esmeralda-dev-tester`), each with `scion-agent.yaml`, `system-prompt.md`, and `agents.md`. |
 | [`integrations/scion/scripts/sync_hub.py`](../../../integrations/scion/scripts/sync_hub.py) | Idempotent Hub sync script (`--dry-run` supported) that syncs project environment variables, the `esmeralda-rules` skill, and role templates without starting agents. |
