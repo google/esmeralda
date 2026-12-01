@@ -50,3 +50,32 @@ output "entrypoint_ssl_certificate_id" {
   description = "Regional SSL certificate (gateway project) for <internal_domain> + *.<internal_domain>, loaded on the layer-5 entry point."
   value       = google_compute_region_ssl_certificate.entrypoint.id
 }
+
+# --------------------------------------------------------------------
+# Scion Agent Factory Per-Role Identities (gated on enable_agent_factory)
+# --------------------------------------------------------------------
+
+output "factory_role_sa_emails" {
+  description = "Map of Scion agent factory role name (builder, reviewer, lead, dev-tester) to service account email; empty when enable_agent_factory is false."
+  value       = { for role, sa in google_service_account.factory_role_sa : role => sa.email }
+}
+
+output "factory_builder_sa_email" {
+  description = "Email of the Scion factory builder service account (layer-3-security:factory_builder_sa_email), or null when enable_agent_factory is false."
+  value       = try(google_service_account.factory_role_sa["builder"].email, null)
+}
+
+output "factory_reviewer_sa_email" {
+  description = "Email of the Scion factory reviewer service account (layer-3-security:factory_reviewer_sa_email), or null when enable_agent_factory is false."
+  value       = try(google_service_account.factory_role_sa["reviewer"].email, null)
+}
+
+output "factory_lead_sa_email" {
+  description = "Email of the Scion factory lead service account (layer-3-security:factory_lead_sa_email), or null when enable_agent_factory is false."
+  value       = try(google_service_account.factory_role_sa["lead"].email, null)
+}
+
+output "factory_dev_tester_sa_email" {
+  description = "Email of the Scion factory dev-tester service account (layer-3-security:factory_dev_tester_sa_email), or null when enable_agent_factory is false."
+  value       = try(google_service_account.factory_role_sa["dev-tester"].email, null)
+}

@@ -24,6 +24,9 @@ Esmeralda mirrors that exact organizational structure in software. Instead of cr
 | **Backend / MCP Tools Team** | Wraps core enterprise systems as standardized **Model Context Protocol (MCP)** microservices on private Cloud Run. | `esm-<env>-mcps-<sfx>` | `services/customers`, `services/orders`, `services/notifications` |
 | **Gateway / PlatformOps Team** | Operates the private front door (**entry point** at `*.esmeralda.internal`), routing traffic via the built-in `direct` backend or optional adapters (`envoy`, `apigee`). | `esm-<env>-gateway-<sfx>` | `entrypoint`, `gateways/direct`, `gateways/envoy` |
 
+> [!NOTE]
+> **Additive sample scenario (Online Store Customer Support):** Alongside the default mortgage workloads above, Esmeralda also includes a synthetic **Online Store Customer Support (Garimpo)** scenario (a curated online secondhand and vintage store) using the same four-track pattern: `support-assistant` (`cx`), `order-ops-specialist` (`ai-coe`), and five Envoy-routed MCP servers (`knowledge-base`, `orders`, `customers`, `refunds`, `notifications`). Mortgage remains the default scenario until switched.
+
 Neither agent team needs network peering or IAM admin rights in the other's project. Every call from an agent leaves through the **Central Agent Gateway** (Layer 4) and arrives at the target through the **private entry point** (`*.esmeralda.internal`):
 
 ```mermaid

@@ -1,0 +1,15 @@
+schema_version: "1"
+description: "Esmeralda offline PR reviewer — reviews diffs against issue acceptance criteria, runs offline test and guard suites, and outputs a structured review draft"
+
+agent_instructions: agents.md
+system_prompt: system-prompt.md
+
+default_harness_config: gemini-cli
+model: gemini-3.7-flash
+
+max_turns: 40
+max_model_calls: 80
+max_duration: "30m"
+
+skills:
+  - uri: esmeralda-rules

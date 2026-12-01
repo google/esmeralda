@@ -32,7 +32,7 @@ flowchart TB
 
     subgraph RuntimeLib["What esmeralda Handles Automatically"]
         R1["Container & Process Lifecycle<br/>• esmeralda run (installs Gateway Root CA)<br/>• esmeralda.prepare() (httpx/aiohttp proxy patches)<br/>• esmeralda serve (ADK API server or A2A server)"]
-        R2["Zero-Trust Auth & Delegation<br/>• esmeralda.mcp & esmeralda.a2a headers<br/>• esmeralda.auth_manager (3LO Auth Manager + SPIFFE)<br/>• esmeralda.mcp_authz (zero-latency JWT verification)"]
+        R2["Zero-Trust Auth & Delegation<br/>• esmeralda.mcp & esmeralda.a2a headers<br/>• esmeralda.auth_manager (3LO Auth Manager + SPIFFE)<br/>• esmeralda.mcp_authz (local JWT verification)"]
         R3["FinOps & Trace Telemetry<br/>• EsmeraldaTelemetryPlugin (token & tool JSON events)<br/>• BaggageSpanProcessor (caller.project_id / agent_name)"]
         R4["Platform Operations CLI & MCP<br/>• esmeralda query (in-process, localhost, or remote engine)<br/>• esmeralda status / doctor / units / plan / apply / verify / logs<br/>• esmeralda contracts / guard / mcp (read-only agent server)"]
     end

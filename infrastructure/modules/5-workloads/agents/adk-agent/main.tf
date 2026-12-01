@@ -48,14 +48,21 @@ resource "google_storage_bucket" "logs" {
   uniform_bucket_level_access = true
 }
 
-# 4. Atomic Telemetry BigQuery Dataset for Agent Event Logs
+# 4. Atomic Telemetry BigQuery Dataset for Agent Event Logs (standalone/legacy fallback only;
+# skipped when central_events_dataset_id routes agent events to the central governance dataset).
 resource "google_bigquery_dataset" "analytics" {
+  count       = var.central_events_dataset_id == "" ? 1 : 0
   dataset_id  = "${replace(local.yaml_name, "-", "_")}_logs_${var.environment}"
   project     = var.project_id
   location    = var.region
   description = "Atomic event logging dataset for this agent's telemetry"
 
   delete_contents_on_destroy = true
+}
+
+moved {
+  from = google_bigquery_dataset.analytics
+  to   = google_bigquery_dataset.analytics[0]
 }
 
 data "google_project" "current" {
@@ -70,8 +77,8 @@ module "trust_domain" {
 }
 
 resource "google_bigquery_dataset_iam_member" "agent_bq_writer" {
-  count      = var.agent_service_account != "" ? 1 : 0
-  dataset_id = google_bigquery_dataset.analytics.dataset_id
+  count      = var.central_events_dataset_id == "" && var.agent_service_account != "" ? 1 : 0
+  dataset_id = google_bigquery_dataset.analytics[0].dataset_id
   project    = var.project_id
   role       = "roles/bigquery.dataEditor"
   member     = "serviceAccount:${var.agent_service_account}"
@@ -108,17 +115,29 @@ resource "google_storage_bucket_iam_member" "agent_identity_storage_user" {
 }
 
 resource "google_bigquery_dataset_iam_member" "vertex_re_bq_writer" {
-  dataset_id = google_bigquery_dataset.analytics.dataset_id
+  count      = var.central_events_dataset_id == "" ? 1 : 0
+  dataset_id = google_bigquery_dataset.analytics[0].dataset_id
   project    = var.project_id
   role       = "roles/bigquery.dataEditor"
   member     = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-aiplatform-re.iam.gserviceaccount.com"
 }
 
+moved {
+  from = google_bigquery_dataset_iam_member.vertex_re_bq_writer
+  to   = google_bigquery_dataset_iam_member.vertex_re_bq_writer[0]
+}
+
 resource "google_bigquery_dataset_iam_member" "vertex_ai_bq_writer" {
-  dataset_id = google_bigquery_dataset.analytics.dataset_id
+  count      = var.central_events_dataset_id == "" ? 1 : 0
+  dataset_id = google_bigquery_dataset.analytics[0].dataset_id
   project    = var.project_id
   role       = "roles/bigquery.dataEditor"
   member     = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-aiplatform.iam.gserviceaccount.com"
+}
+
+moved {
+  from = google_bigquery_dataset_iam_member.vertex_ai_bq_writer
+  to   = google_bigquery_dataset_iam_member.vertex_ai_bq_writer[0]
 }
 
 resource "google_project_iam_member" "agent_bq_admin" {
@@ -200,7 +219,7 @@ locals {
     GATEWAY_MCP_URL                 = try(var.gateway_mcp_url, null)
     A2A_AGENT_URL                   = try(var.a2a_agent_url, null)
     EVENTS_PROJECT_ID               = var.governance_project_id != "" ? var.governance_project_id : var.project_id
-    EVENTS_DATASET_ID               = var.central_events_dataset_id != "" ? var.central_events_dataset_id : google_bigquery_dataset.analytics.dataset_id
+    EVENTS_DATASET_ID               = var.central_events_dataset_id != "" ? var.central_events_dataset_id : try(google_bigquery_dataset.analytics[0].dataset_id, "")
     EVENTS_TABLE_ID                 = "${replace(local.yaml_name, "-", "_")}_events"
     # Outbound identity: the agent's own Agent Identity (no SERVICE_ACCOUNT_EMAIL). The deprecated
     # legacy_shared_invoker fallback makes it impersonate the shared MCP invoker service account.

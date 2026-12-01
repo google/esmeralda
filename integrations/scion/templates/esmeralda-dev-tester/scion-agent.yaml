@@ -1,0 +1,19 @@
+schema_version: "1"
+description: "Esmeralda dev tester — runs read-only dev plans and proposes human-approved dev deploys and verification via Scion approved commands"
+
+agent_instructions: agents.md
+system_prompt: system-prompt.md
+
+default_harness_config: gemini-cli
+model: gemini-3.7-flash
+
+# Tight run limits for a single live dev test cycle (plan -> propose -> wait -> verify/revert)
+max_turns: 30
+max_model_calls: 40
+max_duration: "45m"
+
+persistence: ephemeral
+message_mode: project
+
+env:
+  UV_FROZEN: "1"

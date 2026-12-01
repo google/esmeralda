@@ -67,7 +67,7 @@ Throughout the documentation, we follow a single real-world scenario (**Garimpo'
 
 ---
 
-## 1. Why 90% of Enterprise Agents Stall
+## 1. Why Enterprise Agent Prototypes Stall
 
 In almost every enterprise today, building a compelling AI agent demo takes a single afternoon. A developer wires an LLM prompt to a few Python helper functions on a laptop, runs a sample query, and the prototype works.
 
@@ -201,7 +201,7 @@ sequenceDiagram
 3. **The East–West Trust Boundary Inspects (`Central Agent Gateway`):** Every outbound packet passes through the Google-managed **Central Agent Gateway** (`AGENT_TO_ANYWHERE`), which verifies the caller's **SPIFFE `principal://` identity** against per-target **IAP egress** grants (`roles/iap.egressor`), checks the **Agent Registry**, and, when enabled, runs **Model Armor** on unary MCP tool calls and agent cards ([coverage](./3-agentops-and-lifecycle/01-central-agent-gateway.md#35-model-armor-model-calls-and-optional-content_authz)). Tool arguments are not checked against the Semantic Governance (NLC) manifest: it is [not enforced yet](./3-agentops-and-lifecycle/04-capability-based-governance.md#4-stopping-the-confused-deputy-what-is-enforced-today-and-the-semantic-governance-nlc-manifest).
 4. **The Private Front Door Routes (`Entry Point`):** The gateway forwards the request over Private Service Connect to the internal HTTPS load balancer (**entry point**, `*.esmeralda.internal`), which presents a certificate signed by Esmeralda's internal Root CA and routes straight to the target engine or Cloud Run service (`direct` backend).
 5. **The Specialist Calls MCP Tools (`order-ops-specialist` → `Cloud Run`):** The specialist—using its own SPIFFE identity and **Auth Manager 3LO user delegation**—invokes `orders`, `customers`, `refunds`, and `notifications` over MCP (`https://<svc>.esmeralda.internal/mcp`).
-6. **FinOps Closes the Loop (`BigQuery & Cloud Monitoring`):** OpenTelemetry caller baggage (`caller.project_id`, `caller.agent_name`) and structured token telemetry flow into BigQuery (`vw_monthly_agent_chargeback`), attributing every token to the exact initiating team and agent.
+6. **FinOps Closes the Loop (`BigQuery & Cloud Monitoring`):** OpenTelemetry caller baggage (`caller.project_id`, `caller.agent_name`) and structured token telemetry flow into BigQuery (`vw_monthly_agent_chargeback`), attributing every token to the initiating team and agent.
 
 ---
 

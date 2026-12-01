@@ -1,0 +1,15 @@
+schema_version: "1"
+description: "Esmeralda factory lead — triages the prioritized roadmap in wave order, dispatches builder and reviewer agents, and escalates decisions to maintainers"
+
+agent_instructions: agents.md
+system_prompt: system-prompt.md
+
+default_harness_config: gemini-cli
+model: gemini-3.7-flash
+
+max_turns: 80
+max_model_calls: 150
+max_duration: "2h"
+
+skills:
+  - uri: esmeralda-rules
