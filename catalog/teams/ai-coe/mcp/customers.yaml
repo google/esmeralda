@@ -1,0 +1,20 @@
+# catalog/teams/ai-coe/mcp/customers.yaml
+schema: esmeralda.catalog
+schema_version: 1
+
+name: customers
+kind: mcp
+description: MCP server on Cloud Run serving Solara Market customer profiles with delegated user credential support (synthetic data).
+owner_team: ai-coe
+deploy: { unit: services/customers }
+serving: { token: id, probe: mcp }
+user_credential: { accept: true }
+
+# Customer PII: support-assistant is deliberately absent and must delegate via A2A.
+callers:
+  order-ops-specialist: {}
+  test-vm: {}
+
+observability:
+  usage_sources: [workload]
+  framework: custom

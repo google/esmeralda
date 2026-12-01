@@ -1,0 +1,19 @@
+# catalog/teams/ai-coe/mcp/orders.yaml
+schema: esmeralda.catalog
+schema_version: 1
+
+name: orders
+kind: mcp
+description: MCP server on Cloud Run providing order lookup, history, and shipment tracking (synthetic data).
+owner_team: ai-coe
+deploy: { unit: services/orders }
+serving: { token: id, probe: mcp }
+
+# Operational order data: support-assistant is deliberately absent and must delegate via A2A.
+callers:
+  order-ops-specialist: {}
+  test-vm: {}
+
+observability:
+  usage_sources: [workload]
+  framework: custom

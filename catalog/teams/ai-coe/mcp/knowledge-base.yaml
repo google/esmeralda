@@ -1,0 +1,20 @@
+# catalog/teams/ai-coe/mcp/knowledge-base.yaml
+schema: esmeralda.catalog
+schema_version: 1
+
+name: knowledge-base
+kind: mcp
+description: MCP server on Cloud Run serving Solara Market support policies and FAQs (synthetic data).
+owner_team: ai-coe
+deploy: { unit: services/knowledge-base }
+serving: { token: id, probe: mcp }
+
+# Fast-path read-only policy lookup: reachable directly by support-assistant as well as order-ops-specialist.
+callers:
+  support-assistant: {}
+  order-ops-specialist: {}
+  test-vm: {}
+
+observability:
+  usage_sources: [workload]
+  framework: custom

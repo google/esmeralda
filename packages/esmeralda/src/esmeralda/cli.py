@@ -39,8 +39,8 @@ Repository & platform operations (backed by ``esmeralda.ops``):
 * ``esmeralda lock [PKG...] [--dry-run] | esmeralda lock --check``
 * ``esmeralda lock --terraform | esmeralda lock --terraform --check``
 * ``esmeralda release status|promote [--version vX.Y.Z --source dev-<sha> [--verified DATE] [--dry-run]] [--json]``
-* ``esmeralda verify [--env dev|prd] [--probe <name>] [--skip-query] [--skip-catalog] [--catalog-strict]
-  [--partner] [--model-armor] [--json]``
+* ``esmeralda verify [--env dev|prd] [--scenario mortgage|store|all] [--probe <name>] [--skip-query]
+  [--skip-catalog] [--catalog-strict] [--partner] [--model-armor] [--json]``
 * ``esmeralda logs <target> [--env dev|prd] [--minutes 30] [--severity DEFAULT] [--limit 50] [--json]``
 * ``esmeralda contracts [--section all|entrypoint|gateway_adapter|agent_card|env_yaml] [--json]``
 * ``esmeralda guard [--staged | --diff <range> | --all] [--json]``
@@ -855,6 +855,7 @@ def _ops_dispatch(args: argparse.Namespace) -> int:
                 runtime.verify(
                     root,
                     args.env,
+                    scenario=getattr(args, "scenario", runtime.DEFAULT_VERIFY_SCENARIO),
                     probe=args.probe,
                     skip_query=args.skip_query,
                     partner=getattr(args, "partner", False),
@@ -1144,6 +1145,12 @@ def _parser() -> argparse.ArgumentParser:
     verify = sub.add_parser(
         "verify",
         help="run gateway conformance probes and remote specialist + orchestrator queries (or --partner checks)",
+    )
+    verify.add_argument(
+        "--scenario",
+        choices=["mortgage", "store", "all"],
+        default="mortgage",
+        help="verification scenario: mortgage (default), store (Solara Market), or all",
     )
     verify.add_argument("--probe", help="filter gateway conformance check to a specific host or probe kind")
     verify.add_argument(

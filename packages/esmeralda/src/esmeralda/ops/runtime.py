@@ -31,6 +31,7 @@ import re
 import subprocess
 import time
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -194,6 +195,35 @@ def attribution_vars(root: Path, env: str, routes: list[dict[str, str]]) -> dict
     }
 
 
+def gateway_query_vars(routes: list[dict[str, str]], *, override: str | None = None) -> dict[str, str]:
+    """Build ``QUERY_BODY`` (fallback) and, when hosts differ, per-host ``QUERY_BODIES`` for ``gateway_probes.sh``."""
+    default_message = override or DEFAULT_VERIFY_MESSAGE
+    default_body = {
+        "class_method": "async_stream_query",
+        "input": {"user_id": "test-gateway", "message": default_message},
+    }
+    variables = {"QUERY_BODY": json.dumps(default_body, separators=(",", ":"), ensure_ascii=False)}
+    if override:
+        return variables
+    per_host: dict[str, dict[str, Any]] = {}
+    has_host_specific = False
+    for route in routes:
+        if route.get("probe") != "query":
+            continue
+        host = route["host"]
+        host_label = host.split(".", 1)[0]
+        host_message = HOST_QUERY_MESSAGES.get(host_label, default_message)
+        if host_message != default_message:
+            has_host_specific = True
+        per_host[host] = {
+            "class_method": "async_stream_query",
+            "input": {"user_id": "test-gateway", "message": host_message},
+        }
+    if has_host_specific:
+        variables["QUERY_BODIES"] = json.dumps(per_host, separators=(",", ":"), ensure_ascii=False)
+    return variables
+
+
 def run_gateway_probes(root: Path, env: str, *, timeout: float = 300.0) -> subprocess.CompletedProcess[str]:
     """Resolves the test VM and the catalog routes, then runs ``scripts/vm/gateway_probes.sh`` on the VM.
 
@@ -207,13 +237,11 @@ def run_gateway_probes(root: Path, env: str, *, timeout: float = 300.0) -> subpr
     try:
         vm = testvm.resolve(root, env)
         routes = gateway_routes(root, env)
-        message = os.environ.get(QUERY_ENV_VAR) or DEFAULT_VERIFY_MESSAGE
-        query_body = {"class_method": "async_stream_query", "input": {"user_id": "test-gateway", "message": message}}
         variables = {
             "ENTRY_IP": vm.entry_ip,
             "ROUTES": "\n".join(f"{r['host']} {r['probe']} {r['token']} {r['backend']}" for r in routes),
             "CA_PEM": vm.ca_pem,
-            "QUERY_BODY": json.dumps(query_body, separators=(",", ":"), ensure_ascii=False),
+            **gateway_query_vars(routes, override=os.environ.get(QUERY_ENV_VAR) or None),
             **attribution_vars(root, env, routes),
         }
     except OpsError as exc:
@@ -388,12 +416,62 @@ def test_partner(
     return summary
 
 
-DEFAULT_VERIFY_MESSAGE = "Can you verify Julian Sterling's income?"
-DEFAULT_A2A_FOLLOWUP_MESSAGE = (
-    "Without me repeating the name, which applicant did I just ask about in this conversation? "
-    "Reply with their full name."
-)
-DEFAULT_VERIFY_AGENTS = ("ai-coe-mortgage-specialist", "cx-mortgage-orchestrator")
+@dataclass(frozen=True)
+class VerifyScenario:
+    """Agent query and A2A context-continuity parameters for one ``esmeralda verify`` scenario."""
+
+    name: str
+    agents: tuple[str, ...]
+    a2a_agent: str
+    message: str
+    followup: str
+    expected_terms: tuple[str, ...]
+
+
+VERIFY_SCENARIOS: dict[str, VerifyScenario] = {
+    "mortgage": VerifyScenario(
+        name="mortgage",
+        agents=("ai-coe-mortgage-specialist", "cx-mortgage-orchestrator"),
+        a2a_agent="ai-coe-mortgage-specialist",
+        message="Can you verify Julian Sterling's income?",
+        followup=(
+            "Without me repeating the name, which applicant did I just ask about in this conversation? "
+            "Reply with their full name."
+        ),
+        expected_terms=("julian", "sterling"),
+    ),
+    "store": VerifyScenario(
+        name="store",
+        agents=("order-ops-specialist", "support-assistant"),
+        a2a_agent="order-ops-specialist",
+        message="Can you check order ORD-2026-4102 for Camila Rocha and tell me if it is eligible for a refund?",
+        followup=(
+            "Without me repeating it, which order number did I just ask about in this conversation? "
+            "Reply with the order ID."
+        ),
+        expected_terms=("ord-2026-4102", "4102"),
+    ),
+}
+
+DEFAULT_VERIFY_SCENARIO = "mortgage"
+VERIFY_SCENARIO_CHOICES: tuple[str, ...] = (*VERIFY_SCENARIOS.keys(), "all")
+DEFAULT_VERIFY_MESSAGE = VERIFY_SCENARIOS["mortgage"].message
+DEFAULT_A2A_FOLLOWUP_MESSAGE = VERIFY_SCENARIOS["mortgage"].followup
+DEFAULT_VERIFY_AGENTS = VERIFY_SCENARIOS["mortgage"].agents
+
+HOST_QUERY_MESSAGES: dict[str, str] = {
+    "cx-mortgage-orchestrator": VERIFY_SCENARIOS["mortgage"].message,
+    "support-assistant": VERIFY_SCENARIOS["store"].message,
+}
+
+
+def resolve_verify_scenarios(scenario: str = DEFAULT_VERIFY_SCENARIO) -> tuple[VerifyScenario, ...]:
+    """Return the scenario definitions to execute for ``scenario`` (``mortgage``, ``store``, or ``all``)."""
+    if scenario == "all":
+        return tuple(VERIFY_SCENARIOS.values())
+    if scenario in VERIFY_SCENARIOS:
+        return (VERIFY_SCENARIOS[scenario],)
+    raise OpsError(f"Unknown verify scenario '{scenario}'. Known: {', '.join(VERIFY_SCENARIO_CHOICES)}")
 
 
 async def verify_a2a_context(
@@ -503,13 +581,14 @@ async def verify(
     root: Path,
     env: str,
     *,
+    scenario: str = DEFAULT_VERIFY_SCENARIO,
     probe: str | None = None,
     skip_query: bool = False,
     partner: bool = False,
     model_armor: bool = False,
     skip_catalog: bool = False,
     catalog_strict: bool = False,
-    message: str = DEFAULT_VERIFY_MESSAGE,
+    message: str | None = None,
     timeout: float = 300.0,
 ) -> dict[str, Any]:
     """End-to-end verification: gateway conformance probes + remote queries, or partner conformance (--partner).
@@ -518,6 +597,7 @@ async def verify(
     ``catalog_strict`` or ``policy.verify.catalog_drift: fail``.
     """
     started = time.monotonic()
+    scenarios = resolve_verify_scenarios(scenario)
     if model_armor:
         from esmeralda.ops.model_armor import verify_model_armor
 
@@ -583,46 +663,52 @@ async def verify(
         steps.append(catalog_drift.pop("step"))
     queries: dict[str, dict[str, Any]] = {}
     if not skip_query:
-        for agent_name in DEFAULT_VERIFY_AGENTS:
-            cid = f"verify-{uuid.uuid4()}" if agent_name == "ai-coe-mortgage-specialist" else None
-            try:
-                qres = await query_agent(root, env, agent_name, message, timeout=timeout, session=cid)
-            except OpsError as exc:
-                qres = {"env": env, "agent": agent_name, "passed": False, "errors": [str(exc)], "seconds": 0.0}
-            queries[agent_name] = qres
-            steps.append(
-                {
-                    "step": agent_name,
-                    "passed": bool(qres.get("passed")),
-                    "seconds": qres.get("seconds", 0.0),
-                    "detail": repo.short(qres.get("answer") or (qres.get("errors") or ["failed"])[0], 120),
-                }
-            )
-            if agent_name == "ai-coe-mortgage-specialist":
-                ctx_step = f"{agent_name}:context"
-                ctx_res = await verify_a2a_context(
-                    root,
-                    env,
-                    agent_name,
-                    first_message=message,
-                    context_id=cid,
-                    first_turn=qres,
-                    timeout=timeout,
-                )
-                queries[ctx_step] = ctx_res
+        for sc in scenarios:
+            sc_message = message if message is not None else sc.message
+            for agent_name in sc.agents:
+                is_a2a = agent_name == sc.a2a_agent
+                cid = f"verify-{uuid.uuid4()}" if is_a2a else None
+                try:
+                    qres = await query_agent(root, env, agent_name, sc_message, timeout=timeout, session=cid)
+                except OpsError as exc:
+                    qres = {"env": env, "agent": agent_name, "passed": False, "errors": [str(exc)], "seconds": 0.0}
+                queries[agent_name] = qres
                 steps.append(
                     {
-                        "step": ctx_step,
-                        "passed": bool(ctx_res.get("passed")),
-                        "seconds": ctx_res.get("seconds", 0.0),
-                        "detail": repo.short(
-                            ctx_res.get("answer") or (ctx_res.get("errors") or ["failed"])[0], 120
-                        ),
+                        "step": agent_name,
+                        "passed": bool(qres.get("passed")),
+                        "seconds": qres.get("seconds", 0.0),
+                        "detail": repo.short(qres.get("answer") or (qres.get("errors") or ["failed"])[0], 120),
                     }
                 )
+                if is_a2a:
+                    ctx_step = f"{agent_name}:context"
+                    ctx_res = await verify_a2a_context(
+                        root,
+                        env,
+                        agent_name,
+                        first_message=sc_message,
+                        followup_message=sc.followup,
+                        expected_terms=sc.expected_terms,
+                        context_id=cid,
+                        first_turn=qres,
+                        timeout=timeout,
+                    )
+                    queries[ctx_step] = ctx_res
+                    steps.append(
+                        {
+                            "step": ctx_step,
+                            "passed": bool(ctx_res.get("passed")),
+                            "seconds": ctx_res.get("seconds", 0.0),
+                            "detail": repo.short(
+                                ctx_res.get("answer") or (ctx_res.get("errors") or ["failed"])[0], 120
+                            ),
+                        }
+                    )
     passed = all(s["passed"] for s in steps)
     return {
         "env": env,
+        "scenario": scenario,
         "passed": passed,
         "skip_query": skip_query,
         "probe": probe,

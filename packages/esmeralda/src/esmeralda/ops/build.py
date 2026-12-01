@@ -78,6 +78,11 @@ SERVICES = (
     ),
     Image("corporate-email", "apps/services/corporate-email", "corporate-email", aliases=("service-corporate-email",)),
     Image("legacy-dms", "apps/services/legacy-dms", "legacy-dms", aliases=("service-legacy-dms",)),
+    Image("knowledge-base", "apps/services/knowledge-base", "knowledge-base", aliases=("service-knowledge-base",)),
+    Image("orders", "apps/services/orders", "orders", aliases=("service-orders",)),
+    Image("customers", "apps/services/customers", "customers", aliases=("service-customers",)),
+    Image("refunds", "apps/services/refunds", "refunds", aliases=("service-refunds",)),
+    Image("notifications", "apps/services/notifications", "notifications", aliases=("service-notifications",)),
     Image("envoy-gateway", "apps/services/envoy", aliases=("envoy", "service-envoy")),
 )
 AGENTS = (
@@ -88,6 +93,8 @@ AGENTS = (
         "esmeralda",
     ),
     Image("cx-mortgage-orchestrator", "apps/agents/cx-mortgage-orchestrator", "cx-mortgage-orchestrator", "esmeralda"),
+    Image("order-ops-specialist", "apps/agents/order-ops-specialist", "order-ops-specialist", "esmeralda"),
+    Image("support-assistant", "apps/agents/support-assistant", "support-assistant", "esmeralda"),
 )
 GROUPS = {"services": SERVICES, "agents": AGENTS, "images": SERVICES + AGENTS}
 TARGETS = ("agents", "services", "images", "package")

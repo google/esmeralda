@@ -132,10 +132,10 @@ def test_running_starts_waits_and_stops(fake, tmp_path):
     out = io.StringIO()
     with local_mcp.running(tmp_path, local_mcp.SERVERS, out=out) as started:
         assert [s.name for s in started] == [s.name for s in local_mcp.SERVERS]
-        assert fake["up"] == {8001, 8002, 8003}
+        assert fake["up"] == {s.port for s in local_mcp.SERVERS}
         assert not fake["killed"]
     assert {sig for _, sig in fake["killed"]} == {signal.SIGTERM}
-    assert len(fake["killed"]) == 3 and not fake["up"]
+    assert len(fake["killed"]) == len(local_mcp.SERVERS) and not fake["up"]
     proc = fake["procs"][0]
     assert proc.kwargs["start_new_session"] is True and proc.kwargs["cwd"] == tmp_path
     assert proc.cmd[:4] == ["uv", "run", "--frozen", "--package"]
@@ -146,16 +146,16 @@ def test_running_starts_waits_and_stops(fake, tmp_path):
 def test_running_stops_servers_on_error_and_ctrl_c(fake, tmp_path):
     with pytest.raises(RuntimeError), local_mcp.running(tmp_path, out=io.StringIO()):
         raise RuntimeError("query failed")
-    assert len(fake["killed"]) == 3
+    assert len(fake["killed"]) == len(local_mcp.SERVERS)
 
     fake["killed"].clear()
     with pytest.raises(KeyboardInterrupt), local_mcp.running(tmp_path, out=io.StringIO()):
         raise KeyboardInterrupt
-    assert len(fake["killed"]) == 3 and not fake["up"]
+    assert len(fake["killed"]) == len(local_mcp.SERVERS) and not fake["up"]
 
 
 def test_running_reuses_healthy_servers_and_leaves_them_up(fake, tmp_path):
-    fake["already_up"] = {8001, 8002}
+    fake["already_up"] = {s.port for s in local_mcp.SERVERS if s.name != "legacy-dms"}
     with local_mcp.running(tmp_path, out=io.StringIO()) as started:
         assert [s.name for s in started] == ["legacy-dms"]
     assert len(fake["procs"]) == 1 and len(fake["killed"]) == 1
@@ -175,7 +175,7 @@ def test_running_times_out_and_stops(fake, tmp_path, monkeypatch):
     with pytest.raises(local_mcp.LocalMcpError, match="not ready after 30s"):
         with local_mcp.running(tmp_path, timeout=30, out=io.StringIO()):
             pytest.fail("the block must not run")
-    assert len(fake["killed"]) == 3
+    assert len(fake["killed"]) == len(local_mcp.SERVERS)
 
 
 def test_stop_escalates_to_sigkill(fake, tmp_path, monkeypatch):

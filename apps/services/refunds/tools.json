@@ -1,0 +1,63 @@
+{
+  "tools": [
+    {
+      "name": "check_refund_eligibility",
+      "description": "Check whether an order is eligible for a refund under Solara Market policy.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Order identifier (for example, ORD-2026-4102)."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Customer-provided refund reason (for example, damaged item or changed mind)."
+          },
+          "customer_tier": {
+            "type": "string",
+            "description": "Customer loyalty tier (standard, gold, or platinum).",
+            "default": "standard"
+          }
+        },
+        "required": [
+          "order_id",
+          "reason"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "initiate_refund",
+      "description": "Initiate a refund for an eligible order with idempotency and tier approval checks.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Order identifier (for example, ORD-2026-4102)."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Customer-provided refund reason."
+          },
+          "amount": {
+            "type": "number",
+            "description": "Refund amount in USD."
+          },
+          "customer_tier": {
+            "type": "string",
+            "description": "Customer loyalty tier (standard, gold, or platinum).",
+            "default": "standard"
+          }
+        },
+        "required": [
+          "order_id",
+          "reason",
+          "amount"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

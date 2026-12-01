@@ -88,6 +88,22 @@ dependency "ai_coe_mortgage_specialist" {
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
 }
 
+dependency "support_assistant" {
+  config_path = "../../../agents/support-assistant"
+  mock_outputs = {
+    agent_identity_principal = "principal://agents.global.org-0000000000.system.id.goog/resources/aiplatform/projects/000000000000/locations/us-central1/reasoningEngines/mock-support-assistant"
+  }
+  mock_outputs_allowed_terraform_commands = ["validate", "plan"]
+}
+
+dependency "order_ops_specialist" {
+  config_path = "../../../agents/order-ops-specialist"
+  mock_outputs = {
+    agent_identity_principal = "principal://agents.global.org-0000000000.system.id.goog/resources/aiplatform/projects/000000000000/locations/us-central1/reasoningEngines/mock-order-ops-specialist"
+  }
+  mock_outputs_allowed_terraform_commands = ["validate", "plan"]
+}
+
 inputs = {
   org_id          = dependency.platform.outputs.org_id
   apigee_env_name = dependency.platform.outputs.apigee_env_name
@@ -106,6 +122,8 @@ inputs = {
     trimprefix(split(":", ref)[0], "agents/") => {
       "agents/cx-mortgage-orchestrator:agent_identity_principal"   = dependency.cx_mortgage_orchestrator.outputs.agent_identity_principal
       "agents/ai-coe-mortgage-specialist:agent_identity_principal" = dependency.ai_coe_mortgage_specialist.outputs.agent_identity_principal
+      "agents/support-assistant:agent_identity_principal"          = dependency.support_assistant.outputs.agent_identity_principal
+      "agents/order-ops-specialist:agent_identity_principal"       = dependency.order_ops_specialist.outputs.agent_identity_principal
     }[ref]
   }
   # Service account callers (Google ID tokens): the test VM, for probes.

@@ -1,0 +1,38 @@
+{
+  "tools": [
+    {
+      "name": "get_customer",
+      "description": "Fetch a Solara Market customer profile by customer ID.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "The unique customer identifier (e.g. 'CUST-1001')."
+          }
+        },
+        "required": [
+          "customer_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "lookup_customer_by_email",
+      "description": "Look up a Solara Market customer profile by email address.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Customer email address (e.g. 'camila.rocha@example.com')."
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}
