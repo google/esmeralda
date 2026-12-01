@@ -1,0 +1,32 @@
+# catalog/teams/factory/callers.yaml: per-role Scion agent factory identities.
+# Provisioned by layer-3-security when var.enable_agent_factory = true.
+# Each role maps to team `factory` (cost centre `cc-platform-factory`) for FinOps chargeback.
+# agent_gateway: false because factory roles run outside the Agent Runtime / Agent Gateway
+# boundary; when enabled, a target listing them grants IAM and emits principal_teams rows.
+schema: esmeralda.catalog
+schema_version: 1
+
+callers:
+  esmeralda-builder:
+    team: factory
+    description: Scion factory builder role (code authoring, unit tests, local builds; standard token quota tier).
+    identity: { type: service_account, ref: "layer-3-security:factory_builder_sa_email" }
+    agent_gateway: false
+
+  esmeralda-reviewer:
+    team: factory
+    description: Scion factory reviewer role (PR diff review, guard verification, security checks; low token quota tier).
+    identity: { type: service_account, ref: "layer-3-security:factory_reviewer_sa_email" }
+    agent_gateway: false
+
+  esmeralda-lead:
+    team: factory
+    description: Scion factory lead role (task decomposition, orchestration, release coordination; high token quota tier).
+    identity: { type: service_account, ref: "layer-3-security:factory_lead_sa_email" }
+    agent_gateway: false
+
+  esmeralda-dev-tester:
+    team: factory
+    description: Scion factory dev-tester role (live dev verification and smoke testing; medium token quota tier).
+    identity: { type: service_account, ref: "layer-3-security:factory_dev_tester_sa_email" }
+    agent_gateway: false

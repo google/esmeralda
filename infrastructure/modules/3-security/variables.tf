@@ -124,3 +124,21 @@ variable "enable_unregistered_probe" {
   type        = bool
   default     = false
 }
+
+variable "enable_agent_factory" {
+  description = "When true, provision per-role GCP Service Accounts (builder, reviewer, lead, dev-tester) for the Scion agent factory."
+  type        = bool
+  default     = false
+}
+
+variable "factory_hub_sa_email" {
+  description = "Optional Scion factory hub service account email granted roles/iam.serviceAccountTokenCreator on each factory role SA when enable_agent_factory is true."
+  type        = string
+  default     = ""
+}
+
+variable "factory_project_id" {
+  description = "Optional project ID where factory role service accounts are created when enable_agent_factory is true. Defaults to governance_project_id when empty."
+  type        = string
+  default     = ""
+}
