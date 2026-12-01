@@ -5,7 +5,7 @@ description: "How Esmeralda splits agent governance across Apigee, Agent Identit
 
 # 2.2 Capability-Based & Semantic Governance — Preventing the "Confused Deputy"
 
-In **[2.1 Zero-Trust Egress & The Central Agent Gateway](./01-central-agent-gateway.md)**, we saw how the **Central Agent Gateway** stops Camila Rocha's mortgage agents from connecting to any host not registered in the Agent Registry, and how Identity-Aware Proxy (`roles/iap.egressor`) verifies each agent's cryptographic SPIFFE identity before forwarding a packet.
+In **[2.1 Zero-Trust Egress & The Central Agent Gateway](./01-central-agent-gateway.md)**, we saw how the **Central Agent Gateway** stops Garimpo's support agents from connecting to any host not registered in the Agent Registry, and how Identity-Aware Proxy (`roles/iap.egressor`) verifies each agent's cryptographic SPIFFE identity before forwarding a packet.
 
 But a sharp Chief Information Security Officer (CISO) will immediately ask a follow-up question:
 
@@ -143,7 +143,7 @@ Every capability in `governance.capabilities` accepts one of three provider valu
 
 ## 4. Stopping the "Confused Deputy": What Is Enforced Today, and the Semantic Governance (NLC) Manifest
 
-Let's return to the attack scenario from the start of this section: an indirect prompt injection inside Camila Rocha's order record tries to trick `order-ops-specialist` into emailing his Social Security Number to an external address or dumping another family's mortgage documents.
+Let's return to the attack scenario from the start of this section: an indirect prompt injection inside Camila Rocha's order record tries to trick `order-ops-specialist` into sending her personal data to an external address or dumping another customer's order history.
 
 > [!WARNING]
 > **Semantic governance is a policy manifest only: it is not enforced.** Layer 4 Submodule 7 (`infrastructure/modules/4-governance/modules/7_semantic_governance/`) compiles Natural Language Constraints (NLC) and access bindings into a versioned JSON manifest (`geap.semantic-governance/v1`). It exposes the manifest as a Terraform output and, with `enable_semantic_governance = true`, publishes it to Secret Manager. It configures **nothing** on the Central Agent Gateway or any other component: no tool call is evaluated against these constraints, and no call is blocked because of them. The manifest is a contract for a future or external enforcement point (for example [GEAP semantic governance policies](https://docs.cloud.google.com/gemini-enterprise-agent-platform/govern/policies/semantic-governance-overview) on Agent Gateway, once Esmeralda wires them).

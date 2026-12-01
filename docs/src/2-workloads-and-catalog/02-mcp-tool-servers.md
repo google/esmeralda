@@ -19,18 +19,19 @@ This section explains how Esmeralda wraps enterprise systems as standalone **Mod
 
 The **Model Context Protocol (MCP)** is an open standard that acts like a universal USB-C port for AI tools. Any **MCP server** can advertise the tools it offers (`tools/list`) and execute them (`tools/call`) over standard HTTP/JSON-RPC; **FastMCP** is the lightweight Python framework Esmeralda uses to build those servers in a few dozen lines of code.
 
-### How Garimpo's Order Support Uses Three MCP Servers
+### How Garimpo's Order Support Uses Five MCP Servers
 
-When `order-ops-specialist` evaluates Camila Rocha's application, it calls three decoupled FastMCP microservices owned by the Backend / AppDev Tools track:
+When `support-assistant` and `order-ops-specialist` handle Camila Rocha's order question, they call five decoupled FastMCP microservices owned by the Backend / AppDev Tools track:
 
-| MCP Microservice | Enterprise System It Wraps | Internal Endpoint | Operations Declared in `tools.json` |
+| MCP Microservice | Store System It Wraps (synthetic data) | Internal Endpoint | Operations Declared in `tools.json` |
 | :--- | :--- | :--- | :--- |
-| **`customers`** (`apps/services/customers/`) | Legacy Document Management System (W-2s, tax returns, bank statements) | `https://customers.esmeralda.internal/mcp` | `get_order`, `get_document` |
-| **`orders`** (`apps/services/orders/`) | Payroll & Employment Verification Bureau | `https://orders.esmeralda.internal/mcp` | `get_order` |
-| **`notifications`** (`apps/services/notifications/`) | Support Agent Corporate Mailbox | `https://notifications.esmeralda.internal/mcp` | `send_customer_update`, `read_email` |
+| **`knowledge-base`** (`apps/services/knowledge-base/`) | Store policy documents | `https://knowledge-base.esmeralda.internal/mcp` | `search_policies`, `get_policy` |
+| **`orders`** (`apps/services/orders/`) | Order management and shipping | `https://orders.esmeralda.internal/mcp` | `get_order`, `list_customer_orders`, `get_shipment_status` |
+| **`customers`** (`apps/services/customers/`) | Customer accounts (validates delegated `X-User-Token` headers) | `https://customers.esmeralda.internal/mcp` | `get_customer`, `lookup_customer_by_email` |
+| **`refunds`** (`apps/services/refunds/`) | Refunds (sensitive write actions with approval thresholds) | `https://refunds.esmeralda.internal/mcp` | `check_refund_eligibility`, `initiate_refund` |
+| **`notifications`** (`apps/services/notifications/`) | Customer notifications and support notes (in-memory audit trail) | `https://notifications.esmeralda.internal/mcp` | `send_customer_update`, `create_support_ticket_note`, `list_notifications` |
 
-> [!NOTE]
-> **Additive Online Store Customer Support MCP servers:** Alongside the default mortgage MCP servers above, Esmeralda includes five synthetic **Online Store Customer Support (Garimpo)** MCP servers—`knowledge-base`, `orders`, `customers` (which validates delegated `X-User-Token` headers), `refunds` (sensitive write actions with approval thresholds), and `notifications` (in-memory audit trail)—routed through the **Envoy** gateway adapter on Cloud Run. Mortgage remains the default scenario until switched.
+The sample MCP servers are routed through the **Envoy** gateway adapter on Cloud Run.
 
 Every tool call from the specialist travels out through the **Central Agent Gateway** (which checks that the target URL is registered in the **Agent Registry**) and arrives through the private **entry point** (`*.esmeralda.internal`), which routes the request directly to the Cloud Run service:
 
@@ -81,7 +82,7 @@ flowchart TD
 | :--- | :--- | :--- | :--- |
 | **Backend / Tools Engineer** | Wrapping enterprise APIs in FastMCP, maintaining tool schemas (`tools.json`), and writing unit tests. | `apps/services/<tool>/` (Python/FastMCP code, `Dockerfile`, `tools.json`). | Terraform infrastructure, Shared VPC subnets, or KMS keyrings. |
 | **SecOps / Platform Engineer** | Governing tool authentication (`roles/run.invoker`), private ingress, Agent Registry entries, and `roles/iap.egressor` grants. | `infrastructure/modules/5-workloads/services/<tool>/`, Cloud Run IAM policies, and `catalog` callers in `env.yaml`. | Tool Python business logic or agent prompts. |
-| **AI Reasoning Engineer** (AI CoE Team) | Discovering and invoking MCP tools from the specialist agent. | MCP URLs in `agent.yaml` (`CUSTOMERS_MCP_URL`, `INCOME_VERIFICATION_URL`, `NOTIFICATIONS_MCP_URL`) and ADK toolsets in `agent/tools.py`. | Tool container hosting or backend system credentials. |
+| **AI Reasoning Engineer** (AI CoE Team) | Discovering and invoking MCP tools from the specialist agent. | MCP URLs in `agent.yaml` (`ORDERS_MCP_URL`, `CUSTOMERS_MCP_URL`, `REFUNDS_MCP_URL`, `NOTIFICATIONS_MCP_URL`) and ADK toolsets in `agent/tools.py`. | Tool container hosting or backend system credentials. |
 
 ---
 
@@ -157,7 +158,7 @@ uv run esmeralda verify --env dev
 To inspect raw FastMCP JSON-RPC responses over the Shared VPC entry point (copy the internal Root CA to the VM first, as shown in [1.3 Entry Point → Verification and Runbook](./01-ingress-gateways.md#verification-and-runbook)):
 
 ```bash
-CX_PROJ=$(cd infrastructure/live/dev/layer-1-projects && terragrunt output -raw cx_agents_project_id)
+CX_PROJ="$(uv run esmeralda status --env dev --unit layer-1-projects --output cx_agents_project_id)"
 gcloud compute ssh test-vm-dev --zone=us-central1-f --project=$CX_PROJ --tunnel-through-iap
 
 # Inside the VM: call Legacy DMS through the entry point via FastMCP JSON-RPC

@@ -7,7 +7,7 @@ description: "Why each team's agents get their own Google Cloud project: blast r
 
 ## 1. Why One Project Is Never Enough
 
-When **Camila Rocha** asks about her order `ORD-2026-4102`, a single user interaction triggers work across multiple distinct organizational teams. The **Customer Experience (CX) team** runs `support-assistant`, which greets Julian and coordinates the conversation. Behind the scenes, that orchestrator delegates the heavy underwriting analysis to `order-ops-specialist`—built and maintained by the **AI Center of Excellence (AI CoE) team**—which in turn calls three internal **Model Context Protocol (MCP) tool servers** (`knowledge-base`, `orders`, `customers`, `refunds`, and `notifications`) maintained by the **AppDev Tools team**. Meanwhile, **NetOps** operates the private network, **PlatformOps** runs the ingress load balancer, and **SecOps** guards the encryption keys and audit logs.
+When **Camila Rocha** asks about her order `ORD-2026-4102`, a single user interaction triggers work across multiple distinct organizational teams. The **Customer Experience (CX) team** runs `support-assistant`, which greets Camila and coordinates the conversation. Behind the scenes, that orchestrator delegates order operations to `order-ops-specialist`—built and maintained by the **AI Center of Excellence (AI CoE) team**—and together they call five internal **Model Context Protocol (MCP) tool servers** (`knowledge-base`, `orders`, `customers`, `refunds`, and `notifications`) maintained by the **AppDev Tools team**. Meanwhile, **NetOps** operates the private network, **PlatformOps** runs the ingress load balancer, and **SecOps** guards the encryption keys and audit logs.
 
 What happens if a bank deploys all of those teams into a single Google Cloud project? Three production failures inevitably follow:
 
@@ -196,5 +196,5 @@ gcloud projects list --filter="name:esm-dev-*" --format="table(projectId, projec
 ### Validate Billing Linkage & Cost Labels
 ```bash
 # Inspect billing linkage of the AI CoE agents project
-gcloud beta billing projects describe $(cd infrastructure/live/dev/layer-1-projects && terragrunt output -raw ai_coe_agents_project_id)
+gcloud beta billing projects describe "$(uv run esmeralda status --env dev --unit layer-1-projects --output ai_coe_agents_project_id)"
 ```

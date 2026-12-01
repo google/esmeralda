@@ -61,7 +61,7 @@ In a naive agent deployment, `support-assistant` and `order-ops-specialist` run 
   * **Organization of the trust domain:** for a project whose parent is the organization, `<ORG_ID>` comes from the project itself. For a project under a folder, it comes from `ESMERALDA_ORG_ID` (optional, in the [user-local env file](../4-esmeralda-library/guide.md#terragrunt-variables-user-local-env-file)) when set; otherwise Terraform looks up the folder's organization, which needs `resourcemanager.folders.get` on the folder chain (for example `roles/browser` on the top folder) for the identity running Terraform. Every layer that builds these principals passes the same `org_id`. Details and the error you get without either: [Central Agent Gateway, section 3.2](../3-agentops-and-lifecycle/01-central-agent-gateway.md#32-agent-identity-spiffe).
 * **Three-Identity Delegation Architecture:** Following the Gemini Enterprise Agent Platform (GEAP) security model, Esmeralda separates and coordinates three distinct identity contexts across every request:
   1. **User Identity:** The initiating human end user's identity, authenticated via OAuth 2.0 / OIDC (`user_auth_token`).
-  2. **Agent Identity (`spiffe://` / `principal://`):** Each Reasoning Engine's unique, cryptographically attested workload identity (`adk-agent` and `a2a-agent` export both `spiffe_id` and `agent_identity_principal`, and bind atomic BigQuery datasets and GCS buckets directly to `local.agent_identity_principal`). It is also the identity the agent calls out as: `SERVICE_ACCOUNT_EMAIL` is not set, so the agent mints its outbound tokens as its own Agent Identity, and each callee grants that agent's `principal://` (see [Outbound tokens and the Agent Gateway](#outbound-tokens-and-the-agent-gateway)). The deprecated `legacy_shared_invoker = true` fallback (in `env.yaml`, kept for one release; it replaces the removed `enable_native_spiffe_auth` variable) makes agents impersonate the shared `sa-mcp-invoker-<env>` again.
+  2. **Agent Identity (`spiffe://` / `principal://`):** Each Reasoning Engine's unique, cryptographically attested workload identity (`adk-agent` and `a2a-agent` export both `spiffe_id` and `agent_identity_principal`, and bind atomic GCS buckets—plus the fallback spoke BigQuery dataset when centralized telemetry `central_events_dataset_id` is unset—directly to `local.agent_identity_principal`; when Layer 4 centralized telemetry is enabled, agents skip creating unused spoke datasets and write directly to `esmeralda_telemetry_logs_<env>`). It is also the identity the agent calls out as: `SERVICE_ACCOUNT_EMAIL` is not set, so the agent mints its outbound tokens as its own Agent Identity, and each callee grants that agent's `principal://` (see [Outbound tokens and the Agent Gateway](#outbound-tokens-and-the-agent-gateway)). The deprecated `legacy_shared_invoker = true` fallback (in `env.yaml`, kept for one release; it replaces the removed `enable_native_spiffe_auth` variable) makes agents impersonate the shared `sa-mcp-invoker-<env>` again.
   3. **Delegated Identity:** Scoped 3-legged OAuth (3LO) or brokered tool credentials managed by Agent Identity Auth Manager (`agentidentitycredentials.googleapis.com`), attributing every downstream tool invocation to both the initiating end user and the calling agent's SPIFFE ID.
 * **Delegated user credential rules:** the user's credential (Auth Manager 3LO token when configured, else the user's own token) is forwarded only to targets that opted in (`ESMERALDA_USER_CREDENTIAL_TARGETS`, generated from the catalog's `user_credential` block), in their configured header (default `X-User-Token`), and never enters baggage, spans, logs, usage records or persisted session state. See [Delegated user credential](../4-esmeralda-library/guide.md#delegated-user-credential).
 * **Per-Target Agent Gateway IAP Policies (Narrowing the Confused-Deputy Bypass):**
@@ -81,7 +81,7 @@ In a naive agent deployment, `support-assistant` and `order-ops-specialist` run 
   5. `sa-esmeralda-envoy-<env>`: Envoy adapter runtime (used when `envoy` is in `gateways.enabled`). The former Kong service account (`sa-esmeralda-kong-<env>`) is gone with Kong; the default `direct` backend has no runtime identity.
   6. `sa-esmeralda-test-vm-<env>`: Private test VM identity with scoped invoker permissions.
 
-  The CI/CD identities `sa-esmeralda-builder` and `sa-esmeralda-promoter` are created in the shared Layer 0 project, not here.
+  The CI/CD identities `sa-esmeralda-builder` and `sa-esmeralda-promoter` are created in the shared Layer 0 project, not here. When `enable_agent_factory = true`, Layer 3 ([`factory_identities.tf`](../../../infrastructure/modules/3-security/factory_identities.tf)) also provisions four per-role Scion factory service accounts (`builder`, `reviewer`, `lead`, `dev-tester`) billed under team `factory`; see **[6.1 Governed Agent Factory (Scion)](../5-integrations/scion-factory.md)**.
 
 ### Outbound tokens and the Agent Gateway
 
@@ -166,8 +166,8 @@ Invoke rights on individual MCP services and agents also come from the `callers`
 
 | Identity (`principal://` / `principalSet://`) | Roles in its own project & atomic resources | Project-level `roles/iap.egressor` & `roles/run.invoker` | Agent Registry IAP Egress (`iap-egress`) |
 | :--- | :--- | :--- | :--- |
-| **CX orchestrator** (`support-assistant`) | `aiplatform.user`, `storage.objectAdmin`, `bigquery.dataEditor`, `bigquery.jobUser`, `telemetry.writer`, logging/monitoring/trace writers; direct `principal://` bindings on its atomic BigQuery dataset and GCS buckets | `roles/iap.egressor` **only** on `ai-coe-agents` (never on `mcps`) | Listed on `--agent=order-ops-specialist`; system Google API endpoints through their per-entry policies; not listed on any MCP server entry |
-| **AI CoE specialist** (`order-ops-specialist`) | the above plus `dlp.user`; direct `principal://` bindings on its atomic BigQuery dataset and GCS buckets | `roles/iap.egressor` (no project-level `run.invoker` on `mcps`: MCP invoke rights come per service from the catalog callers) | Listed on `--mcp-server=notifications`, `--mcp-server=orders`, `--mcp-server=customers` (and, in dev, `--endpoint` of the synthetic `external-probe`); system Google API endpoints through their per-entry policies |
+| **CX orchestrator** (`support-assistant`) | `aiplatform.user`, `storage.objectAdmin`, `bigquery.dataEditor`, `bigquery.jobUser`, `telemetry.writer`, logging/monitoring/trace writers; direct `principal://` bindings on its atomic GCS buckets (and fallback BigQuery dataset only when centralized telemetry is unset) | `roles/iap.egressor` **only** on `ai-coe-agents` (never on `mcps`) | Listed on `--agent=order-ops-specialist`; system Google API endpoints through their per-entry policies; not listed on any MCP server entry |
+| **AI CoE specialist** (`order-ops-specialist`) | the above plus `dlp.user`; direct `principal://` bindings on its atomic GCS buckets (and fallback BigQuery dataset only when centralized telemetry is unset) | `roles/iap.egressor` (no project-level `run.invoker` on `mcps`: MCP invoke rights come per service from the catalog callers) | Listed on `--mcp-server=notifications`, `--mcp-server=orders`, `--mcp-server=customers` (and, in dev, `--endpoint` of the synthetic `external-probe`); system Google API endpoints through their per-entry policies |
 
 This separates the two agents at the GCP project layer and at the Central Agent Gateway: the gateway lets the **CX** orchestrator through to the **AI CoE** specialist's entry only, and the **AI CoE** specialist through to the MCP tool server entries. The gap described in the [warning above](#4-three-identity-delegation-per-target-spiffe-governance) (A2A calls through the generic Vertex AI endpoint, no per-engine `aiplatform` IAM yet) still applies.
 
@@ -211,12 +211,12 @@ uv run esmeralda plan layer-3-security --env dev
 gcloud kms keys get-iam-policy key-esmeralda-secrets-dev \
     --keyring=keyring-esmeralda-dev \
     --location=us-central1 \
-    --project=$(cd infrastructure/live/dev/layer-1-projects && terragrunt output -raw governance_project_id)
+    --project="$(uv run esmeralda status --env dev --unit layer-1-projects --output governance_project_id)"
 ```
 
 ### Read the Internal Root CA Certificate
 ```bash
 gcloud secrets versions access latest --secret=esmeralda-internal-root-ca-dev \
-    --project=$(cd infrastructure/live/dev/layer-1-projects && terragrunt output -raw gateway_project_id) \
+    --project="$(uv run esmeralda status --env dev --unit layer-1-projects --output gateway_project_id)" \
   | openssl x509 -noout -subject -enddate
 ```

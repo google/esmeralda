@@ -52,9 +52,13 @@ The running narrative follows a support agent asking *"What is the status of ord
 - [5.4 Bringing an Agent from Another Cloud, End to End](https://google.github.io/esmeralda/5-multi-cloud/04-bringing-an-agent-from-another-cloud/): worked example of a synthetic underwriting agent on another cloud calling `order-ops-specialist`, with catalog entries and usage records.
 - [5.5 Status & Roadmap](https://google.github.io/esmeralda/5-multi-cloud/05-status-and-roadmap/): what is on `main`, in open pull requests, and planned for multi-cloud support.
 
-## 6. Reference & Contributing
+## 6. Integrations & Agent Factory
 
-- [6.1 Make Targets](https://google.github.io/esmeralda/reference/make-targets/): every Make target, generated from the Makefile.
-- [6.2 Contributing Guide](https://google.github.io/esmeralda/contributing/): CLA, local testing, docs build, dependency workflow, and conventions.
+- [6.1 Governed Agent Factory (Scion Integration)](https://google.github.io/esmeralda/5-integrations/scion-factory/): two-plane governance for autonomous coding agents in Scion with Esmeralda per-role factory identities, Apigee `llm-gateway` OIDC proxy, Envoy MCP bridge, GitHub triggers, Approved Commands, and private GKE Autopilot.
+
+## 7. Reference & Contributing
+
+- [7.1 Make Targets](https://google.github.io/esmeralda/reference/make-targets/): every Make target, generated from the Makefile.
+- [7.2 Contributing Guide](https://google.github.io/esmeralda/contributing/): CLA, local testing, docs build, dependency workflow (`uv.lock` and `infrastructure/versions.yaml`), and conventions.
 - [AGENTS.md](https://github.com/google/esmeralda/blob/main/AGENTS.md): rules for AI coding agents working in the repository.
-- [6.3 Code of Conduct](https://google.github.io/esmeralda/code-of-conduct/): community standards.
+- [7.3 Code of Conduct](https://google.github.io/esmeralda/code-of-conduct/): community standards.

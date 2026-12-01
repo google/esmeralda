@@ -124,10 +124,11 @@ The entry point VIP is reserved by Layer 2 in the core subnet: GCP picks a free 
 | **Multi-Track Parallelism** | **Decoupled 6-Layer Architecture** | Modular Terragrunt progression—Shared CI/CD (`L0`), Projects (`L1`), Networking (`L2`), Security & PKI (`L3`), Governance (`L4`), and Workloads (`L5`)—allowing platform, security, tool, AI, and partner API teams to ship independently. |
 | **Cryptographic Identity** | **GEAP SPIFFE Identity & Auth Manager (3LO)** | Every Reasoning Engine runs with an attested SPIFFE identity (`principal://`) bound per target on the Central Agent Gateway (zero shared service accounts or org-wide wildcards), paired with Auth Manager 3LO user delegation and local JWT claims verification (`esmeralda.mcp_authz`). |
 | **Zero-Trust Governance** | **Central Agent Gateway & Per-Target IAP** | Google-managed egress control plane enforcing **Agent Registry** discovery (deny by default), per-target **IAP egress** grants compiled from the catalog, and optional **Model Armor** (unary MCP tool calls and agent cards when enabled). **Semantic Governance (Natural Language Constraints)** is a published policy manifest only, not enforced yet. |
-| **Partner Monetization** | **Removable Apigee X Capability Modules** | Optional Layer 5 capability bundles (`partner-agents`, `partner-mcp`, `token-quota`, `usage-metering`, `cross-cloud`) and tiered API Products (`bronze`, `silver`, `gold`) toggled declaratively via `governance.capabilities` in `env.yaml`. |
-| **Multi-Agent & MCP Ecosystem** | **A2A Protocol & Serverless FastMCP** | The CX orchestrator (`support-assistant`, Google ADK) handles store policies via `knowledge-base` and delegates order operations over **A2A** to the AI CoE specialist (`order-ops-specialist`), which invokes private Cloud Run **FastMCP** servers (`orders`, `customers`, `refunds`, `notifications`) at `https://<svc>.esmeralda.internal/mcp`. |
-| **Observability & FinOps** | **OpenTelemetry Baggage & BigQuery Chargeback** | Cross-project W3C baggage propagation (`BaggageSpanProcessor`), structured token telemetry, hub-and-spoke log sinks, automated BigQuery chargeback SQL views (`vw_monthly_agent_chargeback`), and Cloud Monitoring Golden Signals. |
-| **Unified Developer CLI** | **`esmeralda` CLI & MCP Server** | First-class CLI (`uv run esmeralda ...` from a checkout of this repository; not published on PyPI) and read-only MCP server (`uv run esmeralda mcp`) for local development, guarded Terraform plans/applies, live partner & internal verification (`esmeralda verify --partner`), and AI-assisted operations. |
+| **Partner & LLM Gateway** | **Apigee X (`llm-gateway` & Partner Front Door)** | Optional Layer 5 capability bundles (`partner-agents`, `partner-mcp`, `token-quota`, `usage-metering`, `cross-cloud`) toggled declaratively via `governance.capabilities` in `env.yaml`, Apigee `llm-gateway` for governed Vertex AI model calls with per-caller `<LLMTokenQuota>` (including SSE `alt=sse` streaming), and tiered API Products (`bronze`, `silver`, `gold`). |
+| **Multi-Agent & MCP Ecosystem** | **A2A Protocol, FastMCP & Envoy-for-MCP** | The CX orchestrator (`support-assistant`, Google ADK) handles store policies via `knowledge-base` and delegates order operations over **A2A** to the AI CoE specialist (`order-ops-specialist`), which invokes private Cloud Run **FastMCP** servers (`orders`, `customers`, `refunds`, `notifications`) at `https://<svc>.esmeralda.internal/mcp`—routed `direct` by default or through the lightweight **Envoy** adapter (`token = "none"`, preserving caller OIDC ID tokens and emitting `esmeralda.usage` records with zero Apigee dependency). |
+| **Observability & FinOps** | **OpenTelemetry Baggage & `[START HERE]` BigQuery Views** | Cross-project W3C baggage propagation (`BaggageSpanProcessor`), `esmeralda.usage` records, hub-and-spoke log sinks (skipping unused spoke datasets when centralized telemetry is active), Cloud Monitoring Golden Signals, and curated **`[START HERE]`** BigQuery views (`vw_monthly_agent_chargeback`, `vw_partner_apigee_chargeback`, `vw_request_level_telemetry`, `vw_security_audit_trail`, plus `usage_events`). |
+| **Governed Agent Factory** | **Scion Integration** | Two-plane governance for autonomous coding agents (`apps/harnesses/scion-gemini-cli/`, `integrations/scion/`, `catalog/teams/factory/`, `infrastructure/modules/5-workloads/factories/scion-gke/`): per-role factory identities, Apigee `llm-gateway` OIDC proxy, Envoy MCP bridge, fail-closed GitHub App triggers, human-in-the-loop Approved Commands, and private GKE Autopilot. |
+| **Unified Developer CLI** | **`esmeralda` CLI, Central Provider Pins & MCP Server** | First-class CLI (`uv run esmeralda ...` from a checkout of this repository; not published on PyPI) and read-only MCP server (`uv run esmeralda mcp`) for local development, guarded Terraform plans/applies, central provider pinning (`infrastructure/versions.yaml` + `esmeralda lock --terraform`), catalog resolution (`esmeralda catalog`), and live verification (`esmeralda verify --partner`). |
 
 ---
 
@@ -218,11 +219,13 @@ Run `uv run esmeralda --help` or `make help` for the complete command reference.
   * [1.2 Wrapping Enterprise Systems as MCP Tool Servers](docs/src/2-workloads-and-catalog/02-mcp-tool-servers.md)
   * [1.3 The Private Front Door & Pluggable Gateways](docs/src/2-workloads-and-catalog/01-ingress-gateways.md)
   * [1.4 Partner API Management & Token Monetization with Apigee X](docs/src/2-workloads-and-catalog/04-apigee-partner-gateway.md)
+  * [1.5 One Gateway per Hop](docs/src/2-workloads-and-catalog/05-gateway-per-hop.md)
 * **[2. Governance, Identity & AgentOps (Layer 4)](docs/src/3-agentops-and-lifecycle/index.md)**
   * [2.1 Central Agent Gateway & Private PKI](docs/src/3-agentops-and-lifecycle/01-central-agent-gateway.md)
   * [2.2 Capability-Based & Semantic Governance](docs/src/3-agentops-and-lifecycle/04-capability-based-governance.md)
   * [2.3 FinOps, Telemetry & Cross-Team Chargeback](docs/src/3-agentops-and-lifecycle/03-centralized-monitoring-and-dashboards.md)
   * [2.4 Day-2 Operations with the `esmeralda` CLI & MCP Server](docs/src/3-agentops-and-lifecycle/04-operating-with-agents.md)
+  * [2.5 Usage Telemetry Contract](docs/src/3-agentops-and-lifecycle/05-usage-telemetry-contract.md)
   * [2.6 Service Catalog: Teams, Callers, Targets & Policy](docs/src/3-agentops-and-lifecycle/06-service-catalog.md) & [2.7 Catalog Sources (Agent Registry, Backstage, Project Labels)](docs/src/3-agentops-and-lifecycle/07-catalog-sources.md)
 * **[3. Platform Foundations (Layers 1–3)](docs/src/1-platform-foundations/index.md)**
   * [3.1 Projects, APIs & FinOps Isolation (Layer 1)](docs/src/1-platform-foundations/01-projects-and-finops.md)
@@ -236,7 +239,9 @@ Run `uv run esmeralda --help` or `make help` for the complete command reference.
   * [5.3 Unified Observability & Chargeback](docs/src/5-multi-cloud/03-unified-observability-and-chargeback.md)
   * [5.4 Bringing an Agent from Another Cloud, End to End](docs/src/5-multi-cloud/04-bringing-an-agent-from-another-cloud.md)
   * [5.5 Status & Roadmap](docs/src/5-multi-cloud/05-status-and-roadmap.md)
-* **[6. Reference & Contributing](docs/src/contributing.md)** — [6.1 Make Targets](docs/src/reference/make-targets.md), [6.2 Contributing Guide](docs/src/contributing.md), [AGENTS.md](AGENTS.md), [`llms.txt`](docs/src/llms.txt), and [6.3 Code of Conduct](docs/src/code-of-conduct.md).
+* **[6. Integrations & Agent Factory](docs/src/5-integrations/scion-factory.md)**
+  * [6.1 Governed Agent Factory (Scion Integration)](docs/src/5-integrations/scion-factory.md) — Two-plane governance for autonomous coding agents, Apigee `llm-gateway` OIDC proxy, Envoy MCP bridge, GitHub triggers, Approved Commands, and private GKE Autopilot.
+* **[7. Reference & Contributing](docs/src/contributing.md)** — [7.1 Make Targets](docs/src/reference/make-targets.md), [7.2 Contributing Guide](docs/src/contributing.md), [AGENTS.md](AGENTS.md), [`llms.txt`](docs/src/llms.txt), and [7.3 Code of Conduct](docs/src/code-of-conduct.md).
 
 ---
 

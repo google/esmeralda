@@ -5,7 +5,7 @@ description: "Attribute every Gemini token to the calling team with OpenTelemetr
 
 # 2.3 FinOps, Telemetry & Cross-Team Chargeback
 
-Imagine it is the first Monday of the month. The bank's **Chief Financial Officer (CFO)** and **VP of Engineering** sit down to review the cloud bill for the new AI mortgage platform.
+Imagine it is the first Monday of the month. The store's **Chief Financial Officer (CFO)** and **VP of Engineering** sit down to review the cloud bill for the new AI customer support platform.
 
 In a naive multi-agent deployment, that meeting turns into an argument within five minutes:
 * The **AI Center of Excellence (AI CoE)** owns the project `esm-<env>-ai-coe-agents-<sfx>`, where `order-ops-specialist` runs. Because the specialist performs the heavy order-operations reasoning and calls four MCP tools (`orders`, `customers`, `refunds`, `notifications`), most of the Gemini token spend appears on the AI CoE project's GCP invoice.
@@ -161,7 +161,12 @@ To send this telemetry through an OpenTelemetry Collector instead, deploy the co
 
 **What it is:** BigQuery is Google Cloud's serverless data warehouse. A *view* is a saved SQL query that behaves like a read-only table.
 
-**In Esmeralda:** the dataset `esmeralda_telemetry_logs_<env>` in the governance project hosts the tables and the analytical views below; the usage landing tables live in `esmeralda_usage_<env>`.
+**In Esmeralda:** the dataset `esmeralda_telemetry_logs_<env>` (*"Esmeralda Telemetry & Analytics"*) in the governance project hosts the curated analytical views and sink tables below; the raw unflattened `esmeralda.usage` landing tables live in `esmeralda_usage_<env>` (*"Esmeralda Raw Usage Sinks"*). Every dataset, table, and view carries Terraform-managed descriptions, friendly names, and labels (`managed_by`, `environment`, `layer`, `domain`) so analysts opening BigQuery Studio immediately see which views are **`[START HERE]`** versus `[RAW SINK LANDING]` or `[RAW SINK / LEGACY FINOPS]`.
+
+> [!TIP]
+> **Start with the curated views, not raw landing tables:** For day-to-day FinOps, Ops, and SecOps queries, start with the four **`[START HERE]`** views in `esmeralda_telemetry_logs_<env>` (`vw_monthly_agent_chargeback`, `vw_partner_apigee_chargeback`, `vw_request_level_telemetry`, `vw_security_audit_trail`) or the flattened `usage_events` view. Do not query the raw landing tables in `esmeralda_usage_<env>` directly.
+>
+> **No unused spoke BigQuery datasets:** When centralized telemetry is configured (`central_events_dataset_id` set, the default when Layer 4 is deployed), `adk-agent` and `a2a-agent` skip creating local spoke BigQuery datasets (`<agent>_logs_<env>`) and stream events directly to `esmeralda_telemetry_logs_<env>`.
 
 ### Primary Tables
 
@@ -181,16 +186,16 @@ To send this telemetry through an OpenTelemetry Collector instead, deploy the co
 
 The FinOps views are layered, each one built on the previous:
 
-| View | Grain | What it does |
-| :--- | :--- | :--- |
-| **`usage_events`** | One row per usage record | Unions the landing tables into flat, typed columns (`schema_version`, `event`, `source`, `trace_id`, `workload_name`, `workload_team`, `caller_principal`, `caller_team`, `caller_verified`, `input_tokens`, ..., `tool_name`, `tool_status`, `gateway_product`, `latency_ms`, `dimensions`). |
-| **`vw_principal_teams`** | One row per principal | The effective principal → team mapping: the `principal_teams` table plus the Terraform-declared rows. |
-| **`vw_usage_normalized`** | One row per record, any era | Adds the legacy `genai_token_consumption` rows (stdout and `genai_telemetry_events`) mapped onto the contract's OpenTelemetry semantics (`input_tokens` includes cached, `output_tokens` includes reasoning), casts every token count to `INT64`, maps project numbers to project IDs (`caller_project_id`, `workload_project`), and adds the attribution: `verified`, `billed_team`, `attribution` (`verified`, `principal_table`, `workload`, `declared`, `unattributed`, `legacy`), `declared_team`. |
-| **`vw_usage_billable`** | One **billable unit** per (`trace_id`, agent) | Joins the gateway and workload records of a request on `trace_id`. Tokens come from the gateway when it recorded them, else from the workload's `llm.call` records, else from legacy events (`token_source`). Identity: the verified gateway caller first. `agent.invocation` records are never billed (they roll up the calls), and while agents emit both the legacy and the contract events nothing is counted twice. |
-| **`vw_monthly_agent_chargeback`** | Month × team × agent × model | Monthly cost and context-caching savings (below). |
-| **`vw_request_level_telemetry`** | One row per billable unit | Per-request cost (`request_cost_usd`), token counts (`prompt`, `completion`, `thoughts`, `cached`), session and trace IDs, plus `billed_team`, `verified`, `caller_principal` and `token_source`. |
-| **`vw_partner_apigee_chargeback`** | Month × partner app × caller × proxy × model × team | Partner gateway chargeback (below): Apigee `gateway.request` rows of `vw_usage_normalized` plus the legacy `esmeralda_apigee_interactions` records, billed to the verified partner team. |
-| **`vw_security_audit_trail`** | One row per audit event | SecOps audit (below). |
+| View | Role / Tag | Grain | What it does |
+| :--- | :--- | :--- | :--- |
+| **`vw_monthly_agent_chargeback`** | **`[START HERE - FinOps]`** | Month × team × agent × model | Monthly token usage, estimated USD chargeback, and context-caching savings by `billed_team`, agent, and model (below). |
+| **`vw_partner_apigee_chargeback`** | **`[START HERE - FinOps]`** | Month × partner app × caller × proxy × model × team | Partner gateway chargeback and latency decomposition by verified partner team (below): Apigee `gateway.request` rows of `vw_usage_normalized` plus legacy `esmeralda_apigee_interactions` records. |
+| **`vw_request_level_telemetry`** | **`[START HERE - Ops/FinOps]`** | One row per billable unit | Per-request cost (`request_cost_usd`), token counts (`prompt`, `completion`, `thoughts`, `cached`), session and trace IDs, plus `billed_team`, `verified`, `caller_principal` and `token_source`. |
+| **`vw_security_audit_trail`** | **`[START HERE - Security]`** | One row per audit event | SecOps compliance audit filtered from `cloudaudit_googleapis_com_activity` (below). |
+| **`usage_events`** | Flattened contract view | One row per usage record | Unions the raw `esmeralda_usage_<env>` landing tables into flat, typed columns (`schema_version`, `event`, `source`, `trace_id`, `workload_name`, `workload_team`, `caller_principal`, `caller_team`, `caller_verified`, `input_tokens`, ..., `tool_name`, `tool_status`, `gateway_product`, `latency_ms`, `dimensions`). |
+| **`vw_principal_teams`** | Internal building block | One row per principal | The effective principal → team mapping: the `principal_teams` table plus the Terraform-declared rows. |
+| **`vw_usage_normalized`** | Internal building block | One row per record, any era | Adds the legacy `genai_token_consumption` rows (stdout and `genai_telemetry_events`) mapped onto the contract's OpenTelemetry semantics (`input_tokens` includes cached, `output_tokens` includes reasoning), casts every token count to `INT64`, maps project numbers to project IDs (`caller_project_id`, `workload_project`), and adds the attribution: `verified`, `billed_team`, `attribution` (`verified`, `principal_table`, `workload`, `declared`, `unattributed`, `legacy`), `declared_team`. |
+| **`vw_usage_billable`** | Internal building block | One **billable unit** per (`trace_id`, agent) | Joins the gateway and workload records of a request on `trace_id`. Tokens come from the gateway when it recorded them, else from the workload's `llm.call` records, else from legacy events (`token_source`). Identity: the verified gateway caller first. `agent.invocation` records are never billed (they roll up the calls), and while agents emit both the legacy and the contract events nothing is counted twice. |
 
 > [!NOTE]
 > All views are created by the Layer 4 deploy (`uv run esmeralda deploy --layer 4`), including on a fresh environment: Terraform pre-creates every table they read.
@@ -298,7 +303,7 @@ GROUP BY agent, model_version;
 
 In PromQL a log-based metric is `logging_googleapis_com:user_<name>` with `/` replaced by `_`, and a distribution's total is its `_sum` series, e.g. `sum by (caller_team) (increase(logging_googleapis_com:user_usage_input_tokens_sum[1h]))`.
 
-Two dashboards are provisioned in the governance project. Get their IDs with `terragrunt output golden_signals_dashboard_id` / `finops_dashboard_id` in `infrastructure/live/<env>/layer-4-governance`.
+Two dashboards are provisioned in the governance project. Get their IDs with `uv run esmeralda status --env <env> --unit layer-4-governance --output golden_signals_dashboard_id` (or `finops_dashboard_id`).
 
 ### 1. `[Esmeralda <env>] FinOps - Real-Time Token Budget & Usage`
 All tiles are PromQL over the usage metrics:

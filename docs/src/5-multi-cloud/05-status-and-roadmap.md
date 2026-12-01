@@ -92,4 +92,4 @@ flowchart LR
 
 ---
 
-**Next:** For every Make target and the contribution workflow, continue to **[6.1 Make Targets](../reference/make-targets.md)**.
+**Next:** To see how Esmeralda governs autonomous coding agents with Scion, continue to **[6.1 Governed Agent Factory (Scion)](../5-integrations/scion-factory.md)** (or jump to **[7.1 Make Targets](../reference/make-targets.md)**).
