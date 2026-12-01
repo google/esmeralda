@@ -153,7 +153,7 @@ git -C <scion-clone> fetch --tags
 git -C <scion-clone> checkout v0.4.0-preview.5
 ```
 
-`dev` targets `v0.4.0-preview.5`. Building images on the VM needs at least `v0.3.0-preview.4`, and the release must publish `SHA256SUMS`. Check what is running with `scion version` on the VM. *(Done live by hand. Note: our local copy of the installer was taken from a newer checkout than the tag; apply the changes in 3.2 to the `deploy.sh` of the tag you deploy.)*
+`dev` runs `v0.4.0-preview.5`. Building images on the VM needs at least `v0.3.0-preview.4`, and the release must publish `SHA256SUMS`. Check what is running: the hub's `/healthz` reports `scionVersion` (or run `scion version` on the VM). *(Verified live: `/healthz` reports `v0.4.0-preview.5`. Note: the local changes in 3.2 were made to an installer copy from a newer nightly checkout than the tag; apply them to the `deploy.sh` of the tag you deploy.)*
 
 ### 3.2 What to change in `deploy.sh` for a Shared VPC
 
@@ -236,7 +236,7 @@ The VM build only produces Scion's `core-base`, `scion-base` and the default har
    This overwrites the stock tag. If you rebuild later, rebuild step 1 first (or pin `BASE_IMAGE` to the stock image digest), or the derived image ends up layered on itself.
 6. **Gotcha: a hub restart resets the harness config.** The hub keeps a copy of harness configs in its database and, on `sudo systemctl restart scion-hub.service`, re-syncs it to the upstream defaults (the `medium` alias goes back to the older model). After every restart, re-check **Hub Resources → Harness Configs → `gemini-cli`** in the UI, and keep `model: gemini-3.7-flash` explicit in the role templates (`integrations/scion/templates/*/scion-agent.yaml`) so agents don't depend on the alias.
 
-*(Done live by hand: steps 1 to 6 in `dev`. Cloud Build of the image, `.cloudbuild/scion-gemini-cli.yaml`, is the intended path but was not used for the VM.)*
+*(Done live by hand: steps 1 to 6 in `dev`. Verified live: the harness config at `/home/scion/.scion/harness-configs/gemini-cli/config.yaml` with `image`, `model` and the `medium` alias set as in step 4. Cloud Build of the image, `.cloudbuild/scion-gemini-cli.yaml`, is the intended path but was not used for the VM.)*
 
 ---
 
@@ -322,7 +322,7 @@ gcloud compute ssh scion-hub-<hub-name> --zone=<zone> --project=<factory-project
    WHERE billed_team = 'factory'
    LIMIT 10
    ```
-   Expect a row for workload `esmeralda-builder`, caller verified, attribution `principal_table`, with token counts. *(Verified live.)*
+   Expect `billed_team = factory` with attribution `principal_table`; the matching raw row in `usage_events` has workload `esmeralda-builder` and `caller_verified = true`. *(Verified live, for the builder account.)*
 
 ---
 
