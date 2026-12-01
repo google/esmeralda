@@ -1,0 +1,10 @@
+schema: esmeralda.catalog
+schema_version: 1
+
+name: support-assistant
+kind: adk
+description: Customer-facing ADK support orchestrator on Agent Runtime.
+owner_team: cx
+deploy: { unit: agents/support-assistant }
+serving: { token: access, probe: query, timeout: 600 }
+google_apis: [aiplatform]

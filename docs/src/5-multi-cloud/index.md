@@ -58,7 +58,7 @@ Esmeralda does not add a separate "multi-cloud product." It applies four princip
 ```mermaid
 flowchart LR
     subgraph Other["Another cloud"]
-        UW["Underwriting agent<br/>(any framework)"]
+        UW["Installments agent<br/>(any framework)"]
         IDP["Cloud identity provider<br/>(OIDC issuer)"]
         COL["OpenTelemetry Collector"]
     end

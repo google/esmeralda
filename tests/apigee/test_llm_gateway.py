@@ -354,7 +354,7 @@ def _agent_identity(**overrides: Any) -> dict[str, Any]:
         "jwt.VJ-Verify-Caller-Token.claim.email": None,
         "jwt.VJ-Verify-Caller-Token.claim.email_verified": None,
         "llmgw.allowed_callers": f"{AGENT_PRINCIPAL},{CALLER}",
-        "llmgw.caller_workloads": f"{AGENT_PRINCIPAL}=cx-mortgage-orchestrator,{AGENT_PRINCIPAL[:-1]}9=other-agent",
+        "llmgw.caller_workloads": f"{AGENT_PRINCIPAL}=support-assistant,{AGENT_PRINCIPAL[:-1]}9=other-agent",
     }
     flow.update(overrides)
     return _authorize(**flow)
@@ -366,7 +366,7 @@ def test_authorize_agent_identity_principal_and_workload() -> None:
     assert state["llmgw.denied.reason"] == ""
     assert state["llmgw.caller.principal"] == AGENT_PRINCIPAL
     assert state["consumer.app.name"] == AGENT_PRINCIPAL
-    assert state["llmgw.caller.workload"] == "cx-mortgage-orchestrator"
+    assert state["llmgw.caller.workload"] == "support-assistant"
 
 
 @pytest.mark.parametrize(
@@ -393,7 +393,7 @@ def test_extract_tokens_gemini_generate_content_json() -> None:
         {
             "candidates": [
                 {
-                    "content": {"role": "model", "parts": [{"text": "Julian Sterling qualifies."}]},
+                    "content": {"role": "model", "parts": [{"text": "The refund qualifies."}]},
                     "finishReason": "STOP",
                 }
             ],
@@ -422,9 +422,9 @@ def test_extract_tokens_gemini_generate_content_json() -> None:
 def test_extract_tokens_gemini_stream_generate_content_sse() -> None:
     """streamGenerateContent?alt=sse: one event per chunk; only the final chunk (finishReason) is final."""
     chunks = [
-        'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Income "}]}}],'
+        'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Refund "}]}}],'
         '"usageMetadata":{"promptTokenCount":300},"modelVersion":"gemini-2.5-flash-001"}\r\n\r\n',
-        'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"verified."}]},"finishReason":"STOP"}],'
+        'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"approved."}]},"finishReason":"STOP"}],'
         '"usageMetadata":{"promptTokenCount":300,"candidatesTokenCount":25,"thoughtsTokenCount":12,'
         '"totalTokenCount":337},"modelVersion":"gemini-2.5-flash-001"}\r\n\r\n',
     ]

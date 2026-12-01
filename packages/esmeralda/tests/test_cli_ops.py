@@ -31,7 +31,7 @@ from esmeralda import cli
 from esmeralda.ops import envfile, guard, logs, repo, runtime
 
 ENGINE = "projects/demo-cx/locations/us-central1/reasoningEngines/123"
-DIGEST = "us-central1-docker.pkg.dev/demo/repo/legacy-dms@sha256:" + "ab" * 32
+DIGEST = "us-central1-docker.pkg.dev/demo/repo/knowledge-base@sha256:" + "ab" * 32
 
 
 @pytest.fixture(autouse=True)
@@ -83,8 +83,8 @@ def ops_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     units_hcl = {
         "layer-1-projects": "",
         "layer-2-networking": 'dependency "projects" {\n  config_path = "../layer-1-projects"\n}\n',
-        "layer-5-workloads/agents/ai-coe-mortgage-specialist": "",
-        "layer-5-workloads/agents/cx-mortgage-orchestrator": "",
+        "layer-5-workloads/agents/order-ops-specialist": "",
+        "layer-5-workloads/agents/support-assistant": "",
         "layer-5-workloads/entrypoint": (
             'dependency "projects" {\n  config_path = "../../layer-1-projects"\n}\n'
             'dependency "networking" {\n  config_path = "../../layer-2-networking"\n}\n'
@@ -93,7 +93,7 @@ def ops_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "layer-5-workloads/gateways/envoy": (
             'exclude {\n  if = !contains(local.env_vars.locals.gateways.enabled, "envoy")\n  actions = ["all"]\n}\n'
         ),
-        "layer-5-workloads/services/legacy-dms": "",
+        "layer-5-workloads/services/knowledge-base": "",
     }
     for u, hcl in units_hcl.items():
         udir = live / "dev" / u
@@ -103,18 +103,18 @@ def ops_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     states = {
         "layer-1-projects": _state({"cx_agents_project_id": "demo-cx", "mcps_project_id": "demo-mcps"}, 2),
         "layer-2-networking": _state({"entrypoint_address": "10.0.1.3", "entrypoint_domain": "example.internal"}, 3),
-        "layer-5-workloads/agents/ai-coe-mortgage-specialist": _state({"engine_id": ENGINE}, 1),
-        "layer-5-workloads/agents/cx-mortgage-orchestrator": _state({"engine_id": ENGINE}, 2),
+        "layer-5-workloads/agents/order-ops-specialist": _state({"engine_id": ENGINE}, 1),
+        "layer-5-workloads/agents/support-assistant": _state({"engine_id": ENGINE}, 2),
         "layer-5-workloads/entrypoint": _state({"ip_address": "10.0.1.3", "routing": {"default": "direct"}}, 2),
         "layer-5-workloads/gateways/direct": _state(
             {
                 "backend_service_id": None,
-                "routes": {"legacy-dms": {"host": "legacy-dms.example.internal", "probe": "mcp"}},
+                "routes": {"knowledge-base": {"host": "knowledge-base.example.internal", "probe": "mcp"}},
             },
             4,
         ),
-        "layer-5-workloads/services/legacy-dms": _state(
-            {"service_name": "legacy-dms-dev", "service_uri": "https://legacy-dms.run.app"},
+        "layer-5-workloads/services/knowledge-base": _state(
+            {"service_name": "knowledge-base-dev", "service_uri": "https://knowledge-base.run.app"},
             1,
             image=DIGEST,
         ),
@@ -124,7 +124,7 @@ def ops_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         spath.parent.mkdir(parents=True, exist_ok=True)
         spath.write_text(json.dumps(st))
 
-    for agent_name, fw in (("ai-coe-mortgage-specialist", "a2a"), ("cx-mortgage-orchestrator", "google-adk")):
+    for agent_name, fw in (("order-ops-specialist", "a2a"), ("support-assistant", "google-adk")):
         adir = tmp_path / "apps" / "agents" / agent_name
         adir.mkdir(parents=True)
         extra = "agent_card:\n  name: specialist\n" if fw == "a2a" else ""
@@ -175,13 +175,13 @@ def test_parser_subcommands_and_flags():
     ns = parser.parse_args(["apply", "entrypoint", "--env", "dev", "--allow-destroy", "--json"])
     assert ns.cmd == "apply" and ns.unit == "entrypoint" and ns.allow_destroy is True and ns.json is True
 
-    ns = parser.parse_args(["verify", "--env", "dev", "--probe", "legacy-dms", "--skip-query", "--json"])
-    assert ns.cmd == "verify" and ns.probe == "legacy-dms" and ns.skip_query is True and ns.json is True
+    ns = parser.parse_args(["verify", "--env", "dev", "--probe", "knowledge-base", "--skip-query", "--json"])
+    assert ns.cmd == "verify" and ns.probe == "knowledge-base" and ns.skip_query is True and ns.json is True
 
     ns = parser.parse_args(
-        ["logs", "cx-mortgage-orchestrator", "--env", "dev", "--minutes", "15", "--severity", "ERROR", "--limit", "25"]
+        ["logs", "support-assistant", "--env", "dev", "--minutes", "15", "--severity", "ERROR", "--limit", "25"]
     )
-    assert ns.cmd == "logs" and ns.target == "cx-mortgage-orchestrator"
+    assert ns.cmd == "logs" and ns.target == "support-assistant"
     assert ns.minutes == 15 and ns.severity == "ERROR" and ns.limit == 25
 
     ns = parser.parse_args(["contracts", "--section", "gateway_adapter", "--json"])
@@ -200,7 +200,7 @@ def test_cli_status_human_and_json(ops_checkout, capsys):
     assert cli.main(["status", "--env", "dev"]) == 0
     human = capsys.readouterr().out
     assert "Environment 'dev'" in human
-    assert "legacy-dms" in human
+    assert "knowledge-base" in human
     assert "container_tag" not in human  # human format uses tag=dev-latest
     assert "tag=dev-latest" in human
 
@@ -208,9 +208,9 @@ def test_cli_status_human_and_json(ops_checkout, capsys):
     data = json.loads(capsys.readouterr().out)
     assert data["env"] == "dev"
     assert "git" in data and "worktrees" in data["git"]
-    assert "layer-5-workloads/services/legacy-dms" in data["local_state_units"]
+    assert "layer-5-workloads/services/knowledge-base" in data["local_state_units"]
     assert data["images"]["container_tag"] == "dev-latest"
-    assert data["images"]["digests"]["layer-5-workloads/services/legacy-dms"] == [DIGEST]
+    assert data["images"]["digests"]["layer-5-workloads/services/knowledge-base"] == [DIGEST]
 
 
 def test_cli_units_layer_filter_dependencies_and_enabled(ops_checkout, capsys):
@@ -235,7 +235,7 @@ def test_cli_contracts_sections_human_and_json(ops_checkout, capsys):
     all_data = json.loads(capsys.readouterr().out)
     assert "Entry point wires URL map" in all_data["entrypoint"]
     assert "backend_service_id" in all_data["gateway_adapter"]
-    assert "ai-coe-mortgage-specialist" in all_data["agent_card"]["a2a_agents"]
+    assert "order-ops-specialist" in all_data["agent_card"]["a2a_agents"]
 
     for sec in ("entrypoint", "gateway_adapter", "agent_card", "env_yaml"):
         assert cli.main(["contracts", "--section", sec, "--json"]) == 0
@@ -520,7 +520,7 @@ def test_cli_doctor_exits_nonzero_when_required_check_fails(ops_checkout, monkey
 def test_cli_verify_probe_and_skip_query(ops_checkout, monkeypatch, capsys):
     gw_out = (
         "🔎 Probing 2 host(s) through the entry point 10.0.1.3 (*.example.internal) from test-vm-dev...\n"
-        "  ✅ legacy-dms.example.internal                        mcp   HTTP 200\n"
+        "  ✅ knowledge-base.example.internal                        mcp   HTTP 200\n"
         "  ❌ broken.example.internal                            a2a   HTTP 502\n"
     )
     monkeypatch.setattr(
@@ -528,7 +528,7 @@ def test_cli_verify_probe_and_skip_query(ops_checkout, monkeypatch, capsys):
     )
 
     # Filtering to the healthy probe + --skip-query passes:
-    assert cli.main(["verify", "--env", "dev", "--probe", "legacy-dms", "--skip-query", "--json"]) == 0
+    assert cli.main(["verify", "--env", "dev", "--probe", "knowledge-base", "--skip-query", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["passed"] is True and data["gateway"]["ok"] == 1 and data["gateway"]["failed"] == 0
 
@@ -587,13 +587,13 @@ def test_cli_logs_supports_agent_and_mcp_service(ops_checkout, monkeypatch, caps
     monkeypatch.setattr(logs, "_client_available", lambda: False)
     monkeypatch.setattr(repo, "run", fake_run)
 
-    assert cli.main(["logs", "legacy-dms", "--env", "dev", "--minutes", "15", "--severity", "ERROR", "--json"]) == 0
+    assert cli.main(["logs", "knowledge-base", "--env", "dev", "--minutes", "15", "--severity", "ERROR", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
-    assert data["target"] == "legacy-dms" and data["engine"] == "legacy-dms-dev"
+    assert data["target"] == "knowledge-base" and data["engine"] == "knowledge-base-dev"
     assert data["since"] == "15m" and data["entries"][0]["message"] == "boom"
     assert any('resource.type="cloud_run_revision"' in arg for arg in seen_cmds[-1])
 
-    assert cli.main(["logs", "cx-mortgage-orchestrator", "--env", "dev", "--minutes", "10"]) == 0
+    assert cli.main(["logs", "support-assistant", "--env", "dev", "--minutes", "10"]) == 0
     assert "boom" in capsys.readouterr().out
 
 

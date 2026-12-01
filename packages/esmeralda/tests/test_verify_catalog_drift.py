@@ -112,7 +112,7 @@ def test_findings_warn_by_default_with_counts_top_findings_and_the_command(repo)
     assert step["passed"] is True and step["warning"] is True
     assert result["mode"] == "warn" and result["sources"] == ["inventory"]
     assert result["counts"] == {"discovered": 1} and result["live_checked"] == ["inventory"]
-    assert "1 finding(s): 1 discovered; [discovered] inventory.loan-helper" in step["detail"]
+    assert "1 finding(s): 1 discovered; [discovered] inventory.pricing-helper" in step["detail"]
     assert "esmeralda catalog diff --env dev --live" in step["detail"]
 
 
@@ -124,7 +124,7 @@ def test_strict_flag_or_policy_fail_makes_findings_fail(repo):
 
 
 def test_live_drift_is_reported(repo, live):
-    live["entries"] = [e for e in live["entries"] if e["id"] != "agents/loan-helper"]
+    live["entries"] = [e for e in live["entries"] if e["id"] != "agents/pricing-helper"]
     result = runtime.verify_catalog_drift(repo, "dev")
     assert result["counts"] == {"discovered": 1, "live_drift": 1}
     assert result["step"]["passed"] is True
@@ -181,7 +181,7 @@ def test_verify_includes_the_step_and_skip_catalog_or_probe_drop_it(repo, monkey
     skipped = asyncio.run(runtime.verify(repo, "dev", skip_query=True, skip_catalog=True, catalog_strict=True))
     assert [s["step"] for s in skipped["steps"]] == ["gateway", "registry-egress"] and skipped["passed"] is True
     assert "catalog_drift" not in skipped
-    probed = asyncio.run(runtime.verify(repo, "dev", probe="legacy-dms", skip_query=True))
+    probed = asyncio.run(runtime.verify(repo, "dev", probe="knowledge-base", skip_query=True))
     assert [s["step"] for s in probed["steps"]] == ["gateway"]
 
 

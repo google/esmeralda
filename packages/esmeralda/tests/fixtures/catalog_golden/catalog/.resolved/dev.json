@@ -1,7 +1,7 @@
 {
   "adopted_targets": {
-    "loan-helper": {
-      "description": "Loan helper agent on Agent Runtime (synthetic). Adopted from agent-registry entry urn:agent:projects-{project_number:ai_coe_agents}:projects:{project_number:ai_coe_agents}:locations:{region}:aiplatform:reasoningEngines:5550001. Used by: cx-mortgage-orchestrator.",
+    "pricing-helper": {
+      "description": "Pricing helper agent on Agent Runtime (synthetic). Adopted from agent-registry entry urn:agent:projects-{project_number:ai_coe_agents}:projects:{project_number:ai_coe_agents}:locations:{region}:aiplatform:reasoningEngines:5550001. Used by: support-assistant.",
       "engine": "5550001",
       "location": "{region}",
       "owner_team": "ai-coe",
@@ -25,14 +25,14 @@
   },
   "attribution": {
     "allowlists": {
-      "ai-coe-mortgage-specialist": [
+      "knowledge-base": [
         {
-          "caller": "cx-mortgage-orchestrator",
+          "caller": "order-ops-specialist",
           "cost_centers": [
-            "cc-cx-br"
+            "cc-ai-coe"
           ],
-          "principal": "agents/cx-mortgage-orchestrator:agent_identity_principal",
-          "team": "cx"
+          "principal": "agents/order-ops-specialist:agent_identity_principal",
+          "team": "ai-coe"
         },
         {
           "caller": "test-vm",
@@ -43,14 +43,14 @@
           "team": "platform"
         }
       ],
-      "legacy-dms": [
+      "order-ops-specialist": [
         {
-          "caller": "ai-coe-mortgage-specialist",
+          "caller": "support-assistant",
           "cost_centers": [
-            "cc-ai-coe"
+            "cc-cx-br"
           ],
-          "principal": "agents/ai-coe-mortgage-specialist:agent_identity_principal",
-          "team": "ai-coe"
+          "principal": "agents/support-assistant:agent_identity_principal",
+          "team": "cx"
         },
         {
           "caller": "test-vm",
@@ -68,20 +68,20 @@
     },
     "principal_teams": [
       {
-        "caller": "ai-coe-mortgage-specialist",
+        "caller": "order-ops-specialist",
         "cost_centers": [
           "cc-ai-coe"
         ],
-        "principal": "agents/ai-coe-mortgage-specialist:agent_identity_principal",
+        "principal": "agents/order-ops-specialist:agent_identity_principal",
         "principal_type": "agent_runtime",
         "team": "ai-coe"
       },
       {
-        "caller": "cx-mortgage-orchestrator",
+        "caller": "support-assistant",
         "cost_centers": [
           "cc-cx-br"
         ],
-        "principal": "agents/cx-mortgage-orchestrator:agent_identity_principal",
+        "principal": "agents/support-assistant:agent_identity_principal",
         "principal_type": "agent_runtime",
         "team": "cx"
       },
@@ -112,42 +112,42 @@
     "shared_principals": []
   },
   "catalog": {
-    "ai-coe-mortgage-specialist": {
+    "knowledge-base": {
       "callers": [
-        "cx-mortgage-orchestrator",
+        "order-ops-specialist",
         "test-vm"
       ],
-      "description": "A2A mortgage underwriting specialist on Agent Runtime. Used by: cx-mortgage-orchestrator, test-vm.",
+      "description": "MCP server over the store's support policies and FAQs (synthetic). Used by: order-ops-specialist, test-vm.",
+      "kind": "mcp",
+      "probe": "mcp",
+      "token": "id",
+      "unit": "services/knowledge-base"
+    },
+    "order-ops-specialist": {
+      "callers": [
+        "support-assistant",
+        "test-vm"
+      ],
+      "description": "A2A order operations specialist on Agent Runtime. Used by: support-assistant, test-vm.",
       "kind": "a2a",
       "probe": "a2a",
       "token": "access",
-      "unit": "agents/ai-coe-mortgage-specialist"
+      "unit": "agents/order-ops-specialist"
     },
-    "cx-mortgage-orchestrator": {
-      "description": "Customer-facing ADK mortgage orchestrator on Agent Runtime. Used by: no caller declared.",
+    "support-assistant": {
+      "description": "Customer-facing ADK support orchestrator on Agent Runtime. Used by: no caller declared.",
       "kind": "adk",
       "probe": "query",
       "timeout": 600,
       "token": "access",
-      "unit": "agents/cx-mortgage-orchestrator"
-    },
-    "legacy-dms": {
-      "callers": [
-        "ai-coe-mortgage-specialist",
-        "test-vm"
-      ],
-      "description": "MCP server over the legacy document management system (synthetic). Used by: ai-coe-mortgage-specialist, test-vm.",
-      "kind": "mcp",
-      "probe": "mcp",
-      "token": "id",
-      "unit": "services/legacy-dms"
+      "unit": "agents/support-assistant"
     }
   },
   "comment": "Generated from catalog/ (see catalog/README.md). Do not edit by hand.",
   "environment": "dev",
   "external_targets": {
     "pricing-api": {
-      "description": "Pricing REST API, described for dev. Used by: ai-coe-mortgage-specialist.",
+      "description": "Pricing REST API, described for dev. Used by: order-ops-specialist.",
       "kind": "http",
       "owner_team": "cx",
       "protocol_binding": "HTTP_JSON",
@@ -160,9 +160,9 @@
     "aiplatform": {
       "api": "aiplatform",
       "callers": [
-        "cx-mortgage-orchestrator"
+        "support-assistant"
       ],
-      "description": "Gemini model calls (generateContent) from agents through the Vertex AI global endpoint. Used by: cx-mortgage-orchestrator.",
+      "description": "Gemini model calls (generateContent) from agents through the Vertex AI global endpoint. Used by: support-assistant.",
       "display_name": "Vertex AI Platform",
       "grant": "callers",
       "protocol_binding": "HTTP_JSON",
@@ -171,10 +171,10 @@
     "telemetry": {
       "api": "telemetry",
       "callers": [
-        "ai-coe-mortgage-specialist",
-        "cx-mortgage-orchestrator"
+        "order-ops-specialist",
+        "support-assistant"
       ],
-      "description": "Exports agent traces, logs and metrics (OpenTelemetry, OTLP) to Google Cloud Observability. Used by every agent (baseline): ai-coe-mortgage-specialist, cx-mortgage-orchestrator.",
+      "description": "Exports agent traces, logs and metrics (OpenTelemetry, OTLP) to Google Cloud Observability. Used by every agent (baseline): order-ops-specialist, support-assistant.",
       "display_name": "Telemetry",
       "grant": "baseline",
       "protocol_binding": "HTTP_JSON",
@@ -183,25 +183,25 @@
   },
   "iap_egress": {
     "agents": {
-      "ai-coe-mortgage-specialist": [
-        "agents/cx-mortgage-orchestrator:agent_identity_principal",
+      "order-ops-specialist": [
+        "agents/support-assistant:agent_identity_principal",
         "layer-3-security:test_vm_sa_email"
       ],
-      "loan-helper": [
-        "agents/cx-mortgage-orchestrator:agent_identity_principal"
+      "pricing-helper": [
+        "agents/support-assistant:agent_identity_principal"
       ]
     },
     "endpoints": {
       "aiplatform": [
-        "agents/cx-mortgage-orchestrator:agent_identity_principal"
+        "agents/support-assistant:agent_identity_principal"
       ],
       "pricing-api": [
-        "agents/ai-coe-mortgage-specialist:agent_identity_principal"
+        "agents/order-ops-specialist:agent_identity_principal"
       ]
     },
     "mcp_servers": {
-      "legacy-dms": [
-        "agents/ai-coe-mortgage-specialist:agent_identity_principal",
+      "knowledge-base": [
+        "agents/order-ops-specialist:agent_identity_principal",
         "layer-3-security:test_vm_sa_email"
       ]
     }
@@ -269,70 +269,24 @@
       "source": "backstage",
       "strategy": "first"
     },
-    "targets.ai-coe-mortgage-specialist": {
-      "origin": "catalog/teams/ai-coe/agents/ai-coe-mortgage-specialist.yaml",
+    "targets.order-ops-specialist": {
+      "origin": "catalog/teams/ai-coe/agents/order-ops-specialist.yaml",
       "source": "catalog-files"
     },
-    "targets.ai-coe-mortgage-specialist.description": {
-      "origin": "catalog/teams/ai-coe/agents/ai-coe-mortgage-specialist.yaml",
+    "targets.order-ops-specialist.description": {
+      "origin": "catalog/teams/ai-coe/agents/order-ops-specialist.yaml",
       "shadowed": [
         {
-          "origin": "snapshots/backstage/dev.json#Component:default/ai-coe-mortgage-specialist",
+          "origin": "snapshots/backstage/dev.json#Component:default/order-ops-specialist",
           "source": "backstage",
-          "value_hash": "dc3beb1fd9c0bd3b"
+          "value_hash": "ae488076d51754cd"
         }
       ],
       "source": "catalog-files",
       "strategy": "first"
     },
-    "targets.ai-coe-mortgage-specialist.system": {
-      "origin": "snapshots/backstage/dev.json#Component:default/ai-coe-mortgage-specialist",
-      "source": "backstage",
-      "strategy": "first"
-    },
-    "targets.loan-helper": {
-      "origin": "catalog/teams/ai-coe/agents/loan-helper.yaml",
-      "source": "catalog-files"
-    },
-    "targets.loan-helper.description": {
-      "origin": "snapshots/agent-registry/dev.json#urn:agent:projects-{project_number:ai_coe_agents}:projects:{project_number:ai_coe_agents}:locations:{region}:aiplatform:reasoningEngines:5550001",
-      "shadowed": [
-        {
-          "origin": "snapshots/backstage/dev.json#Component:default/loan-helper",
-          "source": "backstage",
-          "value_hash": "08b0ecd1dfeb8be5"
-        }
-      ],
-      "source": "agent-registry",
-      "strategy": "first"
-    },
-    "targets.loan-helper.registry.id": {
-      "origin": "snapshots/agent-registry/dev.json#urn:agent:projects-{project_number:ai_coe_agents}:projects:{project_number:ai_coe_agents}:locations:{region}:aiplatform:reasoningEngines:5550001",
-      "source": "agent-registry",
-      "strategy": "strict"
-    },
-    "targets.loan-helper.registry.interfaces": {
-      "origin": "snapshots/agent-registry/dev.json#urn:agent:projects-{project_number:ai_coe_agents}:projects:{project_number:ai_coe_agents}:locations:{region}:aiplatform:reasoningEngines:5550001",
-      "source": "agent-registry",
-      "strategy": "strict"
-    },
-    "targets.loan-helper.registry.skills": {
-      "origin": "snapshots/agent-registry/dev.json#urn:agent:projects-{project_number:ai_coe_agents}:projects:{project_number:ai_coe_agents}:locations:{region}:aiplatform:reasoningEngines:5550001",
-      "source": "agent-registry",
-      "strategy": "first"
-    },
-    "targets.loan-helper.runtime": {
-      "origin": "snapshots/agent-registry/dev.json#urn:agent:projects-{project_number:ai_coe_agents}:projects:{project_number:ai_coe_agents}:locations:{region}:aiplatform:reasoningEngines:5550001",
-      "source": "agent-registry",
-      "strategy": "strict"
-    },
-    "targets.loan-helper.runtime_resource": {
-      "origin": "snapshots/agent-registry/dev.json#urn:agent:projects-{project_number:ai_coe_agents}:projects:{project_number:ai_coe_agents}:locations:{region}:aiplatform:reasoningEngines:5550001",
-      "source": "agent-registry",
-      "strategy": "strict"
-    },
-    "targets.loan-helper.system": {
-      "origin": "snapshots/backstage/dev.json#Component:default/loan-helper",
+    "targets.order-ops-specialist.system": {
+      "origin": "snapshots/backstage/dev.json#Component:default/order-ops-specialist",
       "source": "backstage",
       "strategy": "first"
     },
@@ -354,6 +308,52 @@
     },
     "targets.pricing-api.system": {
       "origin": "snapshots/backstage/dev.json#API:default/pricing-api",
+      "source": "backstage",
+      "strategy": "first"
+    },
+    "targets.pricing-helper": {
+      "origin": "catalog/teams/ai-coe/agents/pricing-helper.yaml",
+      "source": "catalog-files"
+    },
+    "targets.pricing-helper.description": {
+      "origin": "snapshots/agent-registry/dev.json#urn:agent:projects-{project_number:ai_coe_agents}:projects:{project_number:ai_coe_agents}:locations:{region}:aiplatform:reasoningEngines:5550001",
+      "shadowed": [
+        {
+          "origin": "snapshots/backstage/dev.json#Component:default/pricing-helper",
+          "source": "backstage",
+          "value_hash": "ca12bf4974fb63be"
+        }
+      ],
+      "source": "agent-registry",
+      "strategy": "first"
+    },
+    "targets.pricing-helper.registry.id": {
+      "origin": "snapshots/agent-registry/dev.json#urn:agent:projects-{project_number:ai_coe_agents}:projects:{project_number:ai_coe_agents}:locations:{region}:aiplatform:reasoningEngines:5550001",
+      "source": "agent-registry",
+      "strategy": "strict"
+    },
+    "targets.pricing-helper.registry.interfaces": {
+      "origin": "snapshots/agent-registry/dev.json#urn:agent:projects-{project_number:ai_coe_agents}:projects:{project_number:ai_coe_agents}:locations:{region}:aiplatform:reasoningEngines:5550001",
+      "source": "agent-registry",
+      "strategy": "strict"
+    },
+    "targets.pricing-helper.registry.skills": {
+      "origin": "snapshots/agent-registry/dev.json#urn:agent:projects-{project_number:ai_coe_agents}:projects:{project_number:ai_coe_agents}:locations:{region}:aiplatform:reasoningEngines:5550001",
+      "source": "agent-registry",
+      "strategy": "first"
+    },
+    "targets.pricing-helper.runtime": {
+      "origin": "snapshots/agent-registry/dev.json#urn:agent:projects-{project_number:ai_coe_agents}:projects:{project_number:ai_coe_agents}:locations:{region}:aiplatform:reasoningEngines:5550001",
+      "source": "agent-registry",
+      "strategy": "strict"
+    },
+    "targets.pricing-helper.runtime_resource": {
+      "origin": "snapshots/agent-registry/dev.json#urn:agent:projects-{project_number:ai_coe_agents}:projects:{project_number:ai_coe_agents}:locations:{region}:aiplatform:reasoningEngines:5550001",
+      "source": "agent-registry",
+      "strategy": "strict"
+    },
+    "targets.pricing-helper.system": {
+      "origin": "snapshots/backstage/dev.json#Component:default/pricing-helper",
       "source": "backstage",
       "strategy": "first"
     },

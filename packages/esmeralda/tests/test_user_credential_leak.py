@@ -49,8 +49,8 @@ from esmeralda.telemetry import BaggageSpanProcessor, TelemetryEmitter
 
 TOKEN = "synthetic-leak-canary-5d2b9e"  # not a real credential; unique so any copy is found
 
-LISTED_MCP = "https://legacy-dms.esmeralda.internal/mcp"
-UNLISTED_MCP = "https://corporate-email.esmeralda.internal/mcp"
+LISTED_MCP = "https://knowledge-base.esmeralda.internal/mcp"
+UNLISTED_MCP = "https://notifications.esmeralda.internal/mcp"
 LISTED_AGENT = "https://specialist.esmeralda.internal"
 UNLISTED_AGENT = "https://other-agent.esmeralda.internal"
 
@@ -63,7 +63,7 @@ class ToolCallingLlm(BaseLlm):
         if answered:
             part = types.Part(text="done")
         else:
-            part = types.Part(function_call=types.FunctionCall(name="fetch_documents", args={"applicant": "Sterling"}))
+            part = types.Part(function_call=types.FunctionCall(name="fetch_orders", args={"customer": "Rocha"}))
         yield LlmResponse(
             content=types.Content(role="model", parts=[part]),
             usage_metadata=types.GenerateContentResponseUsageMetadata(
@@ -89,7 +89,7 @@ def exporter():
 def _run(monkeypatch, exporter, caplog, capsys):
     monkeypatch.setenv(
         "ESMERALDA_USER_CREDENTIAL_TARGETS",
-        json.dumps({"legacy-dms.esmeralda.internal": None, "specialist.esmeralda.internal": None}),
+        json.dumps({"knowledge-base.esmeralda.internal": None, "specialist.esmeralda.internal": None}),
     )
     monkeypatch.setenv("AGENT_NAME", "root")
     monkeypatch.delenv("AGENT_AUTH_PROVIDER", raising=False)
@@ -98,8 +98,8 @@ def _run(monkeypatch, exporter, caplog, capsys):
 
     sent: dict = {}
 
-    def fetch_documents(applicant: str, tool_context: ToolContext) -> dict:
-        """Fetches the applicant's documents."""
+    def fetch_orders(customer: str, tool_context: ToolContext) -> dict:
+        """Fetches the customer's orders."""
         # What McpToolset's header_provider and RemoteA2aAgent's meta provider receive.
         readonly = ReadonlyContext(tool_context._invocation_context)
         sent["mcp_listed"] = mcp.headers_for(LISTED_MCP, readonly)
@@ -108,11 +108,11 @@ def _run(monkeypatch, exporter, caplog, capsys):
         sent["a2a_listed"] = a2a.request_metadata_for(LISTED_AGENT)(ic, None)
         sent["a2a_unlisted"] = a2a.request_metadata_for(UNLISTED_AGENT)(ic, None)
         sent["baggage"] = dict(baggage.get_all())
-        logging.getLogger("esmeralda.test").info("tool ran for %s", applicant)
-        return {"status": "ok", "documents": 2}
+        logging.getLogger("esmeralda.test").info("tool ran for %s", customer)
+        return {"status": "ok", "orders": 2}
 
     usage = io.StringIO()
-    app = esmeralda.create_app(Agent(name="root", model=ToolCallingLlm(model="fake-model"), tools=[fetch_documents]))
+    app = esmeralda.create_app(Agent(name="root", model=ToolCallingLlm(model="fake-model"), tools=[fetch_orders]))
     app.plugins[0] = EsmeraldaTelemetryPlugin(
         agent_name="root", finalize_steps=lifecycle.FINALIZE, emitter=TelemetryEmitter(usage)
     )
@@ -126,7 +126,7 @@ def _run(monkeypatch, exporter, caplog, capsys):
         async for event in runner.run_async(
             user_id="u-1",
             session_id=session.id,
-            new_message=types.Content(role="user", parts=[types.Part(text="fetch Sterling's documents")]),
+            new_message=types.Content(role="user", parts=[types.Part(text="fetch Rocha's orders")]),
             state_delta={
                 "temp:caller_context": {"project_id": "caller-project", "agent_name": "caller_agent"},
                 "temp:user_auth_token": TOKEN,
@@ -173,8 +173,8 @@ def test_user_credential_reaches_only_listed_targets_and_never_telemetry(monkeyp
     assert exporter.get_finished_spans(), "no spans captured"
     assert '"genai_token_consumption"' in sinks["usage_records"]
     assert '"esmeralda.usage"' in sinks["usage_records"] and '"tool.call"' in sinks["usage_records"]
-    assert '"tool_execution"' in sinks["usage_records"] or "fetch_documents" in sinks["spans"]
-    assert "tool ran for Sterling" in sinks["logs"]
+    assert '"tool_execution"' in sinks["usage_records"] or "fetch_orders" in sinks["spans"]
+    assert "tool ran for Rocha" in sinks["logs"]
     assert sinks["stdout"] and sinks["report"]
     assert any(s.attributes.get("caller.project_id") == "caller-project" for s in exporter.get_finished_spans())
 

@@ -1,4 +1,4 @@
-# catalog/external/clouds/example-cloud-underwriter.yaml
+# catalog/external/clouds/example-cloud-payments-installments.yaml
 # EXAMPLE ONLY (example: true): a workload on another cloud, verified at the gateway by its OIDC
 # (issuer, subject) through workload identity federation. Not compiled into enforcement until a
 # non-example target lists it under callers. Owned by platform + security.
@@ -6,19 +6,19 @@ schema: esmeralda.catalog
 schema_version: 1
 
 teams:
-  example-cloud-underwriting:
-    description: Synthetic underwriting team running on another cloud.
-    cost_centers: [cc-underwriting-example]
+  payments-partner:
+    description: Synthetic payments partner offering installment plans at checkout, running on another cloud.
+    cost_centers: [cc-payments-partner-example]
     country: BR
     external: true
     example: true
 
 callers:
-  aws-underwriter:
-    team: example-cloud-underwriting
-    description: Underwriting workload on another cloud (federated identity).
+  aws-installments-agent:
+    team: payments-partner
+    description: Payments partner's installments agent on another cloud (federated identity).
     identity:
       type: federated
       issuer: https://oidc.example.com
-      subject: example-underwriter-role
+      subject: example-installments-role
     example: true

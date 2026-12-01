@@ -42,7 +42,7 @@ Options (``sources.yaml``)::
       options:
         projects: [governance, ai_coe_agents, cx_agents, mcps]   # aliases of layer-1 <alias>_project_id
         location: us-central1           # default: the environment's region
-        names: {"<registry id>": loan-helper}   # catalog name for an entry (default: derived)
+        names: {"<registry id>": pricing-helper}   # catalog name for an entry (default: derived)
         exclude: ["urn:agent:googleapis.com:*"]  # registry id patterns to skip (default: Google's global agents)
         model_hosts: []                 # endpoint hosts reported as kind model instead of http
 """

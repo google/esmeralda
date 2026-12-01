@@ -287,8 +287,8 @@ REGISTRY = {
     "telemetry": ("endpoints", "agentregistry-0001"),
     "aiplatform": ("endpoints", "agentregistry-0002"),
     "external-probe": ("endpoints", "agentregistry-0003"),
-    "legacy-dms": ("mcpServers", "agentregistry-0004"),
-    "ai-coe-mortgage-specialist": ("agents", "agentregistry-0005"),
+    "knowledge-base": ("mcpServers", "agentregistry-0004"),
+    "order-ops-specialist": ("agents", "agentregistry-0005"),
 }
 
 
@@ -448,9 +448,9 @@ def test_per_target_policies_cover_agents_endpoints_and_mcp_servers(tmp_path):
     cloud.run({
         "IAP_MODE": "targets",
         "IAP_TARGET_POLICIES_JSON": json.dumps({
-            "agents": {"ai-coe-mortgage-specialist": [ORCH]},
+            "agents": {"order-ops-specialist": [ORCH]},
             "endpoints": {"external-probe": [SPEC]},
-            "mcp_servers": {"legacy-dms": [SPEC]},
+            "mcp_servers": {"knowledge-base": [SPEC]},
         }),
     })
     by_key = {w["key"]: w["policy"] for w in cloud.writes}
@@ -488,7 +488,7 @@ def test_endpoint_grants_refuse_while_the_root_still_has_a_binding(tmp_path):
     # Agents and MCP servers aren't covered by the old endpoints-only root condition: still granted.
     cloud.run({
         "IAP_MODE": "targets",
-        "IAP_TARGET_POLICIES_JSON": json.dumps({"mcp_servers": {"legacy-dms": [SPEC]}}),
+        "IAP_TARGET_POLICIES_JSON": json.dumps({"mcp_servers": {"knowledge-base": [SPEC]}}),
     })
     assert [w["key"] for w in cloud.writes] == ["--mcp-server=agentregistry-0004"]
 
@@ -497,7 +497,7 @@ def test_target_of_the_wrong_entry_type_fails(tmp_path):
     cloud = FakeCloud(tmp_path)
     res = cloud.run({
         "IAP_MODE": "targets",
-        "IAP_TARGET_POLICIES_JSON": json.dumps({"endpoints": {"legacy-dms": [SPEC]}}),
+        "IAP_TARGET_POLICIES_JSON": json.dumps({"endpoints": {"knowledge-base": [SPEC]}}),
     }, check=False)
     assert res.returncode != 0 and "expected endpoints" in res.stderr
     assert cloud.writes == []

@@ -116,7 +116,7 @@ def mutate(path, change):
         ),
         pytest.param(mutate("llm.call.json", lambda r: r["gen_ai"].update({"usage.input_tokens": -1})), id="neg-count"),
         pytest.param(mutate("llm.call.json", lambda r: r["gen_ai"].update(tokens=5)), id="unknown-gen-ai-field"),
-        pytest.param(mutate("llm.call.json", lambda r: r["dimensions"].update(loan_product=3)), id="non-string-dim"),
+        pytest.param(mutate("llm.call.json", lambda r: r["dimensions"].update(item_category=3)), id="non-string-dim"),
         pytest.param(mutate("llm.call.json", lambda r: r["dimensions"].update({"Bad-Key": "x"})), id="bad-dim-key"),
         pytest.param(mutate("llm.call.json", lambda r: r["caller"].pop("verified")), id="caller-without-verified"),
         pytest.param(mutate("llm.call.json", lambda r: r.update(trace_id="unknown_trace")), id="bad-trace-id"),
@@ -140,7 +140,7 @@ def test_contract_rejects(record, usage_validator):
 def recorder():
     stream = io.StringIO()
     rec = usage.UsageRecorder(
-        usage.StdoutTransport(stream), workload=usage.Workload("loan-agent", team="ai-coe", runtime="cloud_run")
+        usage.StdoutTransport(stream), workload=usage.Workload("appraisal-agent", team="ai-coe", runtime="cloud_run")
     )
     rec.lines = lambda: [json.loads(line) for line in stream.getvalue().splitlines()]
     return rec
@@ -153,13 +153,13 @@ def test_manual_api_records_validate(recorder, assert_valid_usage):
     recorder.record_llm_call(request_model="gemini-flash", status="error", error_type="ResourceExhausted")
     recorder.record_tool_call(name="verify_income", duration_ms=12.5)
     recorder.record_tool_call(name="read_inbox", status="ERROR", error_type="TimeoutError")
-    recorder.record_agent_invocation(agent_name="loan_agent", latency_ms=30, input_tokens=10, output_tokens=2)
+    recorder.record_agent_invocation(agent_name="appraisal_agent", latency_ms=30, input_tokens=10, output_tokens=2)
     recorder.emit(
         recorder.build(
             "gateway.request",
             gateway={"product": "envoy"},
             http={"request.method": "POST", "response.status_code": 200},
-            workload=usage.Workload("loan-agent"),
+            workload=usage.Workload("appraisal-agent"),
         )
         | {"source": "gateway"}
     )
@@ -173,7 +173,7 @@ def test_span_adapter_records_validate(recorder, assert_valid_usage):
     provider = TracerProvider()
     provider.add_span_processor(usage.UsageSpanProcessor(recorder))
     tracer = provider.get_tracer("test")
-    with tracer.start_as_current_span("invoke_agent loan_agent", attributes={"gen_ai.operation.name": "invoke_agent"}):
+    with tracer.start_as_current_span("invoke_agent appraisal_agent", attributes={"gen_ai.operation.name": "invoke_agent"}):
         with tracer.start_as_current_span(
             "generate_content gemini-flash",
             attributes={"gen_ai.operation.name": "generate_content", "gen_ai.request.model": "gemini-flash"},

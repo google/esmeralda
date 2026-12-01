@@ -121,8 +121,8 @@ def test_badges_for_enforced_declared_only_example_and_adopted(tmp_path: Path):
     ext_path = repo / "catalog/external/legacy/pricing-api.yaml"
     ext_path.write_text(
         ext_path.read_text().replace(
-            "  ai-coe-mortgage-specialist: {}\n",
-            "  ai-coe-mortgage-specialist: {}\n  ops-group: {}\n",
+            "  order-ops-specialist: {}\n",
+            "  order-ops-specialist: {}\n  ops-group: {}\n",
         )
     )
     resolved = catalog.resolve(repo, "dev")
@@ -139,7 +139,7 @@ def test_badges_for_enforced_declared_only_example_and_adopted(tmp_path: Path):
 
 def test_color_respects_tty_and_no_color_env(monkeypatch, capsys):
     resolved = catalog.resolve(REPO, "prd")
-    data = catalog.show(resolved, target="example-core-banking")
+    data = catalog.show(resolved, target="example-legacy-warehouse")
 
     # Non-TTY stdout never emits ANSI sequences even when NO_COLOR is unset.
     monkeypatch.delenv("NO_COLOR", raising=False)

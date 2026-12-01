@@ -1,0 +1,12 @@
+schema: esmeralda.catalog
+schema_version: 1
+
+name: knowledge-base
+kind: mcp
+description: MCP server over the store's support policies and FAQs (synthetic).
+owner_team: ai-coe
+deploy: { unit: services/knowledge-base }
+serving: { token: id, probe: mcp }
+callers:
+  order-ops-specialist: {}
+  test-vm: {}

@@ -63,7 +63,7 @@ def capture():
 
 @pytest.fixture
 def recorder(capture):
-    return usage.UsageRecorder(capture, workload=usage.Workload("loan-agent", runtime="cloud_run", framework="custom"))
+    return usage.UsageRecorder(capture, workload=usage.Workload("appraisal-agent", runtime="cloud_run", framework="custom"))
 
 
 # ---- builders --------------------------------------------------------------------------------
@@ -80,11 +80,11 @@ def test_llm_call_record(recorder, capture, assert_valid_usage):
         cached_tokens=100,
         reasoning_tokens=10,
         finish_reasons=["stop"],
-        agent_name="loan_agent",
+        agent_name="appraisal_agent",
         conversation_id="s-1",
         latency_ms=12.3456,
         caller=caller,
-        dimensions={"loan_product": "fixed_30y"},
+        dimensions={"item_category": "vintage_denim"},
         timestamp=datetime(2026, 1, 15, 14, 3, 7, 412000, tzinfo=timezone.utc),
     )
     assert capture.records == [record]
@@ -95,7 +95,7 @@ def test_llm_call_record(recorder, capture, assert_valid_usage):
         "event": "llm.call",
         "timestamp": "2026-01-15T14:03:07.412Z",
         "source": "workload",
-        "workload": {"name": "loan-agent", "runtime": "cloud_run", "framework": "custom"},
+        "workload": {"name": "appraisal-agent", "runtime": "cloud_run", "framework": "custom"},
         "caller": {"verified": False, "declared": {"project_id": "example-cx-project", "agent_name": "cx"}},
         "gen_ai": {
             "system": "gcp.vertex_ai",
@@ -107,11 +107,11 @@ def test_llm_call_record(recorder, capture, assert_valid_usage):
             "usage.output_tokens": 30,
             "usage.cached_tokens": 100,
             "usage.reasoning_tokens": 10,
-            "agent.name": "loan_agent",
+            "agent.name": "appraisal_agent",
             "conversation.id": "s-1",
         },
         "status": "ok",
-        "dimensions": {"loan_product": "fixed_30y"},
+        "dimensions": {"item_category": "vintage_denim"},
         "latency_ms": 12.35,
     }
 
@@ -139,8 +139,8 @@ def test_tool_status_is_normalized(recorder, given, status, assert_valid_usage):
 
 
 def test_agent_invocation_record(recorder, assert_valid_usage):
-    record = recorder.record_agent_invocation(agent_name="loan_agent", latency_ms=99, input_tokens=5)
-    assert record["gen_ai"] == {"operation.name": "invoke_agent", "agent.name": "loan_agent", "usage.input_tokens": 5}
+    record = recorder.record_agent_invocation(agent_name="appraisal_agent", latency_ms=99, input_tokens=5)
+    assert record["gen_ai"] == {"operation.name": "invoke_agent", "agent.name": "appraisal_agent", "usage.input_tokens": 5}
     assert_valid_usage(record)
 
 
@@ -157,8 +157,8 @@ def test_recorder_dimensions_merge(capture, assert_valid_usage):
 
 
 def test_string_map_normalization():
-    values = {"loan_product": 30, "Bad-Key": "x", "empty": " ", "none": None, "long": "y" * 500, "api_key": "k"}
-    assert usage.string_map(values) == {"loan_product": "30", "long": "y" * 256}
+    values = {"item_category": 30, "Bad-Key": "x", "empty": " ", "none": None, "long": "y" * 500, "api_key": "k"}
+    assert usage.string_map(values) == {"item_category": "30", "long": "y" * 256}
     assert len(usage.string_map({f"k{i}": "v" for i in range(50)})) == 32
 
 
@@ -201,21 +201,21 @@ def test_runtime_detection(monkeypatch, env, runtime):
 
 
 def test_workload_from_env(monkeypatch):
-    monkeypatch.setenv("AGENT_NAME", "loan_agent")
+    monkeypatch.setenv("AGENT_NAME", "appraisal_agent")
     monkeypatch.setenv("ESMERALDA_TEAM", "ai-coe")
     monkeypatch.setenv("GOOGLE_CLOUD_AGENT_ENGINE_ID", "123")
     assert usage.Workload.from_env(framework="ADK").to_dict() == {
-        "name": "loan_agent",
+        "name": "appraisal_agent",
         "team": "ai-coe",
         "runtime": "agent_engine",
         "framework": "adk",
         "cloud": "gcp",
     }
-    monkeypatch.setenv("ESMERALDA_WORKLOAD_NAME", "loan-agent")
+    monkeypatch.setenv("ESMERALDA_WORKLOAD_NAME", "appraisal-agent")
     monkeypatch.setenv("ESMERALDA_CLOUD", "mars")
     workload = usage.Workload.from_env(name="explicit")
-    assert (workload.name, workload.cloud) == ("loan-agent", "other")
-    assert usage.Workload.from_env().to_dict()["name"] == "loan-agent"
+    assert (workload.name, workload.cloud) == ("appraisal-agent", "other")
+    assert usage.Workload.from_env().to_dict()["name"] == "appraisal-agent"
 
 
 def test_workload_defaults_when_nothing_is_set():
@@ -260,7 +260,7 @@ def test_secret_keys(key):
 
 @pytest.mark.parametrize(
     "key",
-    ["usage.input_tokens", "usage.cached_tokens", "prompt_tokens", "tokens", "total_tokens", "loan_product", "name"],
+    ["usage.input_tokens", "usage.cached_tokens", "prompt_tokens", "tokens", "total_tokens", "item_category", "name"],
 )
 def test_usage_keys_are_not_secrets(key):
     assert not usage.is_secret_key(key)
@@ -277,14 +277,14 @@ def test_redact_drops_secret_keys_and_masks_secret_values():
     api_key = "AI" + "za" + "SyA1234567890abcdefghijklmnopqrstu"  # split so secret scanners stay quiet
     oauth = "ya29" + "."  # split so secret scanners stay quiet
     value = {
-        "dimensions": {"loan_product": "fixed", "user_auth_token": oauth + "abc"},
+        "dimensions": {"item_category": "denim", "user_auth_token": oauth + "abc"},
         "caller": {"declared": {"note": f"Bearer {jwt}"}},
         "list": [oauth + "a0AfH6SMB-secret", "plain"],
         "error": f"failed with key {api_key}",
         "count": 3,
     }
     assert usage.redact(value) == {
-        "dimensions": {"loan_product": "fixed"},
+        "dimensions": {"item_category": "denim"},
         "caller": {"declared": {"note": usage.REDACTED}},
         "list": [usage.REDACTED, "plain"],
         "error": f"failed with key {usage.REDACTED}",
@@ -310,7 +310,7 @@ def test_redact_masks_given_secrets_wherever_they_appear(recorder, capture):
         "note": "x [REDACTED] y",
         "items": ["[REDACTED]"],
     }
-    recorder.record_tool_call(name="t", dimensions={"loan_product": opaque}, secrets=[opaque])
+    recorder.record_tool_call(name="t", dimensions={"item_category": opaque}, secrets=[opaque])
     assert opaque not in json.dumps(capture.records)
 
 
@@ -396,12 +396,12 @@ def test_adapter_maps_genai_spans(traced, capture, assert_valid_usage):
     token = context.attach_baggage(caller)
     try:
         with traced.start_as_current_span(
-            "invoke_agent loan_agent",
+            "invoke_agent appraisal_agent",
             attributes={
                 "gen_ai.operation.name": "invoke_agent",
-                "gen_ai.agent.name": "loan_agent",
+                "gen_ai.agent.name": "appraisal_agent",
                 "gen_ai.conversation.id": "s-1",
-                "esmeralda.dimension.loan_product": "fixed_30y",
+                "esmeralda.dimension.item_category": "vintage_denim",
             },
         ):
             with traced.start_as_current_span(
@@ -429,7 +429,7 @@ def test_adapter_maps_genai_spans(traced, capture, assert_valid_usage):
                     "gen_ai.operation.name": "execute_tool",
                     "gen_ai.tool.name": "verify_income",
                     "gen_ai.tool.call.id": "call-1",
-                    "server.address": "income-verification.example.internal",
+                    "server.address": "refunds.example.internal",
                     "error.type": "TimeoutError",
                 },
             ) as tool_span:
@@ -461,11 +461,11 @@ def test_adapter_maps_genai_spans(traced, capture, assert_valid_usage):
     assert tool["event"] == "tool.call" and tool["status"] == "error"
     assert tool["tool"]["name"] == "verify_income"
     assert tool["tool"]["status"] == "error" and tool["tool"]["error_type"] == "TimeoutError"
-    assert tool["tool"]["server"] == "income-verification.example.internal"
+    assert tool["tool"]["server"] == "refunds.example.internal"
     assert tool["tool"]["call_id"] == "call-1"
     assert agent["event"] == "agent.invocation"
-    assert agent["gen_ai"]["agent.name"] == "loan_agent" and agent["gen_ai"]["conversation.id"] == "s-1"
-    assert agent["dimensions"] == {"loan_product": "fixed_30y"}
+    assert agent["gen_ai"]["agent.name"] == "appraisal_agent" and agent["gen_ai"]["conversation.id"] == "s-1"
+    assert agent["dimensions"] == {"item_category": "vintage_denim"}
 
 
 def test_adapter_falls_back_to_span_names(traced, capture, assert_valid_usage):

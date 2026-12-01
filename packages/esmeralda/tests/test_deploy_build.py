@@ -52,13 +52,13 @@ UNITS = {
     "layer-2-networking": ["../layer-1-projects"],
     "layer-3-security": ["../../shared/layer-0-cicd", "../layer-2-networking"],
     "layer-4-governance": ["../layer-3-security"],
-    f"{W}/agents/ai-coe-mortgage-specialist": ["../../../layer-4-governance"],
-    f"{W}/agents/cx-mortgage-orchestrator": ["../../../layer-4-governance"],
-    f"{W}/services/legacy-dms": ["../../agents/cx-mortgage-orchestrator"],
-    f"{W}/gateways/direct": ["../../services/legacy-dms", "../../agents/ai-coe-mortgage-specialist"],
-    f"{W}/gateways/envoy": ["../../services/legacy-dms"],
+    f"{W}/agents/order-ops-specialist": ["../../../layer-4-governance"],
+    f"{W}/agents/support-assistant": ["../../../layer-4-governance"],
+    f"{W}/services/knowledge-base": ["../../agents/support-assistant"],
+    f"{W}/gateways/direct": ["../../services/knowledge-base", "../../agents/order-ops-specialist"],
+    f"{W}/gateways/envoy": ["../../services/knowledge-base"],
     f"{W}/entrypoint": ["../gateways/direct", "../gateways/envoy"],
-    f"{W}/iap-egress": ["../services/legacy-dms"],
+    f"{W}/iap-egress": ["../services/knowledge-base"],
     f"{W}/test-vm": ["../../layer-3-security"],
     f"{W}/partner-mcp": [],  # ordering-only dependency on the entry point (below)
 }
@@ -67,10 +67,10 @@ EXTRA_HCL = {
     f"{W}/partner-mcp": 'dependencies {\n  paths = ["../entrypoint"]\n}\n',
 }
 LAYER5_ORDER = [
-    f"{W}/agents/ai-coe-mortgage-specialist",
-    f"{W}/agents/cx-mortgage-orchestrator",
+    f"{W}/agents/order-ops-specialist",
+    f"{W}/agents/support-assistant",
     f"{W}/test-vm",
-    f"{W}/services/legacy-dms",
+    f"{W}/services/knowledge-base",
     f"{W}/gateways/direct",
     f"{W}/entrypoint",
     f"{W}/partner-mcp",
@@ -173,8 +173,8 @@ def test_layer_and_unit_selection(checkout):
     ]
     assert [s.name for s in deploy.plan_steps(checkout, "dev", layers=[0])] == ["shared/layer-0-cicd"]
     # named units are resolved (short names) and sorted into deploy order
-    steps = deploy.plan_steps(checkout, "dev", units=["entrypoint", "agents/cx-mortgage-orchestrator", "entrypoint"])
-    assert [s.name for s in steps] == [f"{W}/agents/cx-mortgage-orchestrator", f"{W}/entrypoint"]
+    steps = deploy.plan_steps(checkout, "dev", units=["entrypoint", "agents/support-assistant", "entrypoint"])
+    assert [s.name for s in steps] == [f"{W}/agents/support-assistant", f"{W}/entrypoint"]
     with pytest.raises(OpsError, match="excluded"):
         deploy.plan_steps(checkout, "dev", units=["gateways/envoy"])
     with pytest.raises(OpsError, match="Choose what to deploy"):
@@ -845,13 +845,13 @@ def test_cli_build_dry_run_and_unknown_target(checkout, capsys):
 
 
 def test_cli_status_output_prints_the_raw_value(checkout, capsys):
-    state = checkout / "infrastructure/live/.local_states/dev" / W / "agents/cx-mortgage-orchestrator/terraform.tfstate"
+    state = checkout / "infrastructure/live/.local_states/dev" / W / "agents/support-assistant/terraform.tfstate"
     state.write_text(_state(1, {"engine_id": "projects/p/locations/l/reasoningEngines/1"}))
     assert (
-        cli.main(["status", "--env", "dev", "--unit", "agents/cx-mortgage-orchestrator", "--output", "engine_id"]) == 0
+        cli.main(["status", "--env", "dev", "--unit", "agents/support-assistant", "--output", "engine_id"]) == 0
     )
     assert capsys.readouterr().out == "projects/p/locations/l/reasoningEngines/1\n"
-    assert cli.main(["status", "--env", "dev", "--unit", "agents/cx-mortgage-orchestrator", "--output", "nope"]) == 1
+    assert cli.main(["status", "--env", "dev", "--unit", "agents/support-assistant", "--output", "nope"]) == 1
     assert cli.main(["status", "--env", "dev", "--output", "engine_id"]) == 2
 
 

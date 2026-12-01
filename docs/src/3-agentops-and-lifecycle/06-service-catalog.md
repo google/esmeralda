@@ -217,7 +217,7 @@ flowchart LR
     - **Callee authentication** is the target's business: the Agent Gateway neither adds nor swaps
       credentials. `serving.token` records what agents send (`id`: a Google ID token for the
       endpoint, as the Apigee model gateway, Cloud Run or API Gateway expect; `access`; or omitted).
-    - **Examples** (`example: true`, such as `external/legacy/example-core-banking.yaml`) stay
+    - **Examples** (`example: true`, such as `external/legacy/example-legacy-warehouse.yaml`) stay
       illustrative: they are never registered.
     - **The Apigee model gateway** is one: with `governance.capabilities.model_gateway = "apigee"`,
       dev's overrides declare `llm-gateway` (`kind: http`, `https://apigee.{domain}/llm`,

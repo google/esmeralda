@@ -23,8 +23,8 @@
 
 from fakes import FakeMetadataServer, bearer, jwt_claims
 
-MCP_HOST = "legacy-dms.esmeralda.internal"
-EMAIL_HOST = "corporate-email.esmeralda.internal"
+MCP_HOST = "knowledge-base.esmeralda.internal"
+EMAIL_HOST = "notifications.esmeralda.internal"
 
 
 def test_mcp_upstream_receives_the_caller_token_unchanged(gateway, mcp_upstream, metadata):
@@ -56,7 +56,7 @@ def test_mcp_upstream_without_caller_token_gets_none(gateway, mcp_upstream):
     assert mcp_upstream.last.header_values("authorization") == []
 
 
-SPECIALIST_HOST = "ai-coe-mortgage-specialist.esmeralda.internal"
+SPECIALIST_HOST = "order-ops-specialist.esmeralda.internal"
 
 
 def test_specialist_upstream_receives_access_token(gateway, specialist_upstream):
@@ -105,7 +105,7 @@ def test_audience_target_receives_id_token_for_its_audience(id_token_gateway, mc
 
 
 def test_each_audience_target_gets_a_token_for_its_own_audience(id_token_gateway, mcp_upstream, upstreams):
-    email = upstreams["corporate-email"]
+    email = upstreams["notifications"]
     email.reset()
 
     id_token_gateway.post(MCP_HOST, "/mcp", json={})

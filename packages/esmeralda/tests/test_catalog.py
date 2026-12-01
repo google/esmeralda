@@ -28,8 +28,8 @@ from esmeralda.catalog import CatalogError
 REPO = Path(__file__).resolve().parents[3]
 
 # The inline env.yaml `catalog` map before it moved to catalog/ (dev and prd were identical), minus
-# cx-mortgage-orchestrator on the MCP servers: it only calls the specialist (A2A), so the catalog
-# no longer lists it there (it was never on their Agent Gateway lists either).
+# the front-door agent on the MCP servers it must not reach directly: it calls the specialist (A2A)
+# instead, so the catalog does not list it there.
 LEGACY_MAP = {
     "knowledge-base": {"kind": "mcp", "unit": "services/knowledge-base", "token": "id", "probe": "mcp",
                        "callers": ["support-assistant", "order-ops-specialist", "test-vm"]},
@@ -173,10 +173,10 @@ def test_repo_catalog_resolved_files_are_up_to_date():
 
 def test_examples_are_resolved_but_not_compiled():
     resolved = catalog.resolve(REPO, "dev")
-    assert resolved.targets["example-core-banking"]["example"] is True
-    assert resolved.callers["aws-underwriter"]["identity"]["type"] == "federated"
+    assert resolved.targets["example-legacy-warehouse"]["example"] is True
+    assert resolved.callers["aws-installments-agent"]["identity"]["type"] == "federated"
     assert resolved.teams["example-partner"]["external"] is True
-    assert "example-core-banking" not in catalog.compile_terraform(resolved)
+    assert "example-legacy-warehouse" not in catalog.compile_terraform(resolved)
     assert "gemini-flash" not in catalog.compile_terraform(resolved)
 
 
@@ -336,7 +336,7 @@ def test_iap_lists_cover_only_registry_targets():
     # of their own.
     assert "support-assistant" not in iap["agents"]
     for group in iap.values():
-        assert "example-core-banking" not in group and "gemini-flash" not in group
+        assert "example-legacy-warehouse" not in group and "gemini-flash" not in group
 
 
 # ------------------------------------------------------------------------------------------
@@ -716,7 +716,7 @@ def test_principal_teams_maps_every_verified_identity_to_its_team():
     # Agents call out with their own Agent Identity: no shared invoker, no agent service account rows.
     assert "layer-3-security:mcp_invoker_sa_email" not in rows
     # Examples never become attribution rows.
-    assert not any(r["caller"] == "aws-underwriter" for r in rows.values())
+    assert not any(r["caller"] == "aws-installments-agent" for r in rows.values())
     # A unit-output identity no target of the environment lists is left out (it may not exist there).
     assert "layer-5-workloads/apigee/platform:proxy_runtime_sa_email" in rows
     prd = {r["principal"] for r in catalog.compile_principal_teams(catalog.resolve(REPO, "prd"))}
@@ -858,7 +858,7 @@ def test_external_targets_are_in_the_committed_resolved_files():
 def test_examples_and_google_api_hosts_are_never_registered():
     resolved = catalog.resolve(REPO, "dev")
     external = catalog.compile_external_targets(resolved)
-    assert "example-core-banking" not in external  # example: true wins
+    assert "example-legacy-warehouse" not in external  # example: true wins
     assert "gemini-flash" not in external  # aiplatform.googleapis.com: a layer-4 Google API entry
     rows = {r["target"]: r for r in catalog.show(resolved)["targets"]}
     assert rows["gemini-flash"]["registry"].startswith("Google API entry")

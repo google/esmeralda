@@ -33,14 +33,14 @@ UNITS = [
     "layer-2-networking",
     "layer-3-security",
     "layer-5-workloads/entrypoint",
-    "layer-5-workloads/services/legacy-dms",
-    "layer-5-workloads/services/corporate-email",
+    "layer-5-workloads/services/knowledge-base",
+    "layer-5-workloads/services/notifications",
     "layer-5-workloads/test-vm",
 ]
 
 ROUTES = {
-    "corporate-email": {"host": "corporate-email.example.internal", "probe": "mcp", "token": "id", "backend": "direct"},
-    "legacy-dms": {"host": "legacy-dms.example.internal", "probe": "mcp", "token": "id", "backend": "direct"},
+    "notifications": {"host": "notifications.example.internal", "probe": "mcp", "token": "id", "backend": "direct"},
+    "knowledge-base": {"host": "knowledge-base.example.internal", "probe": "mcp", "token": "id", "backend": "direct"},
     "orchestrator": {"host": "orchestrator.example.internal", "probe": "query", "token": "access", "backend": "direct"},
 }
 
@@ -48,8 +48,8 @@ STATES = {
     "layer-2-networking": {"entrypoint_address": "10.0.1.3", "entrypoint_domain": "example.internal"},
     "layer-3-security": {"internal_ca_secret_id": CA_SECRET, "probe_unregistered_sa_email": "probe@demo.iam"},
     "layer-5-workloads/entrypoint": {"routes": ROUTES},
-    "layer-5-workloads/services/legacy-dms": {"caller_guard": True},
-    "layer-5-workloads/services/corporate-email": {"caller_guard": False},
+    "layer-5-workloads/services/knowledge-base": {"caller_guard": True},
+    "layer-5-workloads/services/notifications": {"caller_guard": False},
     "layer-5-workloads/test-vm": {"instance_name": "test-vm-dev", "instance_zone": "zone-a", "project_id": "demo-gw"},
 }
 
@@ -186,7 +186,7 @@ def test_run_gateway_probes_builds_the_vm_inputs(checkout, monkeypatch):
 
     def fake_run(vm, script, *, vars, timeout, **_):
         seen.update(vm=vm, script=script, vars=vars)
-        return subprocess.CompletedProcess([], 0, "  ✅ legacy-dms.example.internal mcp id direct HTTP 200\n", "")
+        return subprocess.CompletedProcess([], 0, "  ✅ knowledge-base.example.internal mcp id direct HTTP 200\n", "")
 
     monkeypatch.setattr(testvm, "run", fake_run)
     result = runtime.run_gateway_probes(checkout, "dev")
@@ -194,8 +194,8 @@ def test_run_gateway_probes_builds_the_vm_inputs(checkout, monkeypatch):
     query = {"user_id": "test-gateway", "message": runtime.DEFAULT_VERIFY_MESSAGE}
     assert seen["vars"] == {
         "ENTRY_IP": "10.0.1.3",
-        "ROUTES": "corporate-email.example.internal mcp id direct\n"
-        "legacy-dms.example.internal mcp id direct\n"
+        "ROUTES": "notifications.example.internal mcp id direct\n"
+        "knowledge-base.example.internal mcp id direct\n"
         "orchestrator.example.internal query access direct",
         "CA_PEM": PEM,
         "QUERY_BODY": json.dumps({"class_method": "async_stream_query", "input": query}, separators=(",", ":")),
@@ -204,7 +204,7 @@ def test_run_gateway_probes_builds_the_vm_inputs(checkout, monkeypatch):
         "UNMAPPED_MODE": "flag",
         "VM_TEAM": "platform",
         "FOREIGN_CC": "cc-cx",
-        "GUARDED_HOSTS": " legacy-dms.example.internal",
+        "GUARDED_HOSTS": " knowledge-base.example.internal",
     }
     assert result.returncode == 0
     assert result.stdout.splitlines()[0] == (
@@ -213,14 +213,14 @@ def test_run_gateway_probes_builds_the_vm_inputs(checkout, monkeypatch):
     assert result.stdout.splitlines()[-1] == "✅ Every route answered through the entry point."
     parsed = runtime.parse_gateway_output(result.stdout)
     assert parsed["entry_point"] == {"ip": "10.0.1.3", "domain": "example.internal"}
-    assert parsed["hosts"] == [{"host": "legacy-dms.example.internal", "probe": "mcp", "ok": True, "http": 200}]
+    assert parsed["hosts"] == [{"host": "knowledge-base.example.internal", "probe": "mcp", "ok": True, "http": 200}]
 
 
 def test_run_gateway_probes_defaults_without_attribution(checkout, monkeypatch):
     (checkout / "catalog" / ".resolved" / "dev.json").unlink()
     security = {"internal_ca_secret_id": CA_SECRET, "probe_unregistered_sa_email": None}
     _write_state(checkout, "layer-3-security", security)
-    monkeypatch.setenv(runtime.QUERY_ENV_VAR, "Who is Julian?")
+    monkeypatch.setenv(runtime.QUERY_ENV_VAR, "Where is order ORD-2026-4102?")
     seen = {}
     monkeypatch.setattr(
         testvm, "run", lambda vm, script, *, vars, **_: seen.update(vars) or subprocess.CompletedProcess([], 1, "", "")
@@ -230,7 +230,7 @@ def test_run_gateway_probes_defaults_without_attribution(checkout, monkeypatch):
     assert result.stderr.endswith("❌ Some routes failed through the entry point (see above).\n")
     assert seen["PROBE_SA"] == "" and seen["MISMATCH_MODE"] == "reject" and seen["UNMAPPED_MODE"] == "deny"
     assert seen["VM_TEAM"] == "" and seen["FOREIGN_CC"] == ""
-    assert json.loads(seen["QUERY_BODY"])["input"]["message"] == "Who is Julian?"
+    assert json.loads(seen["QUERY_BODY"])["input"]["message"] == "Where is order ORD-2026-4102?"
 
 
 def test_run_gateway_probes_reports_resolution_errors(checkout, monkeypatch):

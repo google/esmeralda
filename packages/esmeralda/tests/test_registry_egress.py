@@ -44,19 +44,19 @@ def _policy(*members: str) -> dict:
 SERVICES = [
     _service("telemetry", "endpoints", "u1", "https://telemetry.googleapis.com"),
     _service("external-probe", "endpoints", "u2", "https://external-probe.example.internal"),
-    _service("legacy-dms", "mcpServers", "u3", "https://legacy-dms.example.internal/mcp"),
-    _service("ai-coe-mortgage-specialist", "agents", "u4", card_url="https://ai-coe-mortgage-specialist.example.internal"),
+    _service("knowledge-base", "mcpServers", "u3", "https://knowledge-base.example.internal/mcp"),
+    _service("order-ops-specialist", "agents", "u4", card_url="https://order-ops-specialist.example.internal"),
 ]
 GOOD = {
     "telemetry": _policy(AGENT_SET),
     "external-probe": _policy(SPEC),
-    "legacy-dms": _policy(SPEC),
-    "ai-coe-mortgage-specialist": _policy(ORCH),
+    "knowledge-base": _policy(SPEC),
+    "order-ops-specialist": _policy(ORCH),
 }
 TARGETS = {
-    "agents": {"ai-coe-mortgage-specialist": [ORCH]},
+    "agents": {"order-ops-specialist": [ORCH]},
     "endpoints": {"external-probe": [SPEC]},
-    "mcp_servers": {"legacy-dms": [SPEC]},
+    "mcp_servers": {"knowledge-base": [SPEC]},
 }
 EXTERNAL = {"external-probe": {"registry": "endpoint", "url": "https://external-probe.example.internal"}}
 
@@ -80,7 +80,7 @@ def test_everything_as_compiled_passes():
     assert all(c["ok"] for c in checks.values()), checks
     assert set(checks) == {
         "registry root", "external external-probe", "entry telemetry", "entry external-probe",
-        "entry legacy-dms", "entry ai-coe-mortgage-specialist",
+        "entry knowledge-base", "entry order-ops-specialist",
     }
 
 
@@ -162,43 +162,43 @@ def test_agent_card_urls_are_read():
 
 ENGINE_BASE = "https://r-aiplatform.googleapis.com/v1/projects/3/locations/r/reasoningEngines/77"
 ADOPTED_URLS = [f"{ENGINE_BASE}/", f"{ENGINE_BASE}:query", f"{ENGINE_BASE}:streamQuery"]
-ADOPTED = {"loan-pricing": {"registry": "agent", "urls": ADOPTED_URLS, "registry_id": "urn:agent:example:77"}}
+ADOPTED = {"vintage-pricing": {"registry": "agent", "urls": ADOPTED_URLS, "registry_id": "urn:agent:example:77"}}
 
 
 def _adopted_service(urls: list[str]) -> dict:
-    service = _service("loan-pricing", "agents", "u6")
+    service = _service("vintage-pricing", "agents", "u6")
     service["agentSpec"] = {"content": {"supportedInterfaces": [{"url": u} for u in urls]}}
     return service
 
 
 def test_adopted_entry_is_checked_like_a_target_and_on_its_exact_engine_urls():
     services = [*SERVICES, _adopted_service(ADOPTED_URLS)]
-    targets = {**TARGETS, "agents": {**TARGETS["agents"], "loan-pricing": [ORCH]}}
+    targets = {**TARGETS, "agents": {**TARGETS["agents"], "vintage-pricing": [ORCH]}}
     kwargs = {"services": services, "target_members": targets, "adopted_entries": ADOPTED,
               "google_api_ids": ["telemetry"]}
-    ok = _evaluate(policies={**GOOD, "loan-pricing": _policy(ORCH)}, **kwargs)
-    assert ok["adopted loan-pricing"]["ok"] and ok["entry loan-pricing"]["ok"]
+    ok = _evaluate(policies={**GOOD, "vintage-pricing": _policy(ORCH)}, **kwargs)
+    assert ok["adopted vintage-pricing"]["ok"] and ok["entry vintage-pricing"]["ok"]
     # On the Vertex AI host, yet not a stray Google API entry.
     assert ok["google api entries"]["ok"], ok["google api entries"]
     # A non-listed caller on the adopted entry fails, so does a missing one.
-    assert not _evaluate(policies={**GOOD, "loan-pricing": _policy(ORCH, SPEC)}, **kwargs)["entry loan-pricing"]["ok"]
-    assert not _evaluate(policies={**GOOD, "loan-pricing": _policy()}, **kwargs)["entry loan-pricing"]["ok"]
+    assert not _evaluate(policies={**GOOD, "vintage-pricing": _policy(ORCH, SPEC)}, **kwargs)["entry vintage-pricing"]["ok"]
+    assert not _evaluate(policies={**GOOD, "vintage-pricing": _policy()}, **kwargs)["entry vintage-pricing"]["ok"]
 
 
 def test_adopted_entry_with_other_urls_or_missing_fails():
-    targets = {**TARGETS, "agents": {**TARGETS["agents"], "loan-pricing": [ORCH]}}
-    policies = {**GOOD, "loan-pricing": _policy(ORCH)}
+    targets = {**TARGETS, "agents": {**TARGETS["agents"], "vintage-pricing": [ORCH]}}
+    policies = {**GOOD, "vintage-pricing": _policy(ORCH)}
     wrong = [*SERVICES, _adopted_service(ADOPTED_URLS[:1] + ["https://r-aiplatform.googleapis.com"])]
     checks = _evaluate(services=wrong, target_members=targets, policies=policies, adopted_entries=ADOPTED)
-    assert not checks["adopted loan-pricing"]["ok"]
+    assert not checks["adopted vintage-pricing"]["ok"]
     checks = _evaluate(target_members=targets, policies=policies, adopted_entries=ADOPTED)
-    assert not checks["adopted loan-pricing"]["ok"] and not checks["entry loan-pricing"]["ok"]
+    assert not checks["adopted vintage-pricing"]["ok"] and not checks["entry vintage-pricing"]["ok"]
 
 
 def test_without_adoption_any_other_entry_still_holds_no_policy():
     services = [*SERVICES, _adopted_service(ADOPTED_URLS)]
-    left_over = _evaluate(services=services, policies={**GOOD, "loan-pricing": _policy(ORCH)})
-    assert not left_over["entry loan-pricing"]["ok"], "a removed adoption must not leave its grant behind"
+    left_over = _evaluate(services=services, policies={**GOOD, "vintage-pricing": _policy(ORCH)})
+    assert not left_over["entry vintage-pricing"]["ok"], "a removed adoption must not leave its grant behind"
 
 
 def test_check_reads_outputs_and_queries_each_entry(monkeypatch, tmp_path):
@@ -213,7 +213,7 @@ def test_check_reads_outputs_and_queries_each_entry(monkeypatch, tmp_path):
     }
     monkeypatch.setattr(repo, "output", lambda root, env, unit, name: outputs.get((unit, name)))
     monkeypatch.setattr(repo, "env_locals", lambda root, env: 'region = "us-central1"\n')
-    by_uid = {"u1": "telemetry", "u2": "external-probe", "u3": "legacy-dms", "u4": "ai-coe-mortgage-specialist"}
+    by_uid = {"u1": "telemetry", "u2": "external-probe", "u3": "knowledge-base", "u4": "order-ops-specialist"}
     calls = []
 
     def fake(root, args, what):
@@ -246,5 +246,5 @@ def test_verify_step_reports_a_failed_registry_check(monkeypatch, tmp_path):
     assert not result["passed"] and not steps["registry-egress"]["passed"]
     assert "apply layer 4" in steps["registry-egress"]["detail"]
     # --probe narrows verify to gateway routes: no registry step.
-    probed = asyncio.run(runtime.verify(tmp_path, "dev", probe="legacy-dms", skip_query=True))
+    probed = asyncio.run(runtime.verify(tmp_path, "dev", probe="knowledge-base", skip_query=True))
     assert [s["step"] for s in probed["steps"]] == ["gateway"]

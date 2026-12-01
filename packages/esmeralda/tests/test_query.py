@@ -255,7 +255,7 @@ def test_adk_url_target_sends_caller_as_state(monkeypatch, tmp_path):
 
 # A remote --url is a server behind the ingress gateway (Cloud Run IAM): it needs an ID token
 # for the gateway hostname, the same audience the agents use when they call through it.
-GATEWAY_URL = "https://cx-mortgage-orchestrator.esmeralda.internal"
+GATEWAY_URL = "https://support-assistant.esmeralda.internal"
 
 
 def _adk_config(tmp_path):
@@ -286,9 +286,9 @@ def _run_url(config, url, r=None):
         (f"{GATEWAY_URL}/", GATEWAY_URL, f"{GATEWAY_URL}/api/stream_reasoning_engine"),
         # Apex path form: the audience is the origin, not the whole URL.
         (
-            "https://esmeralda.internal/agents/cx-mortgage-orchestrator",
+            "https://esmeralda.internal/agents/support-assistant",
             "https://esmeralda.internal",
-            "https://esmeralda.internal/agents/cx-mortgage-orchestrator/api/stream_reasoning_engine",
+            "https://esmeralda.internal/agents/support-assistant/api/stream_reasoning_engine",
         ),
     ],
 )
@@ -339,7 +339,7 @@ def test_a2a_url_target_sends_id_token_for_remote_urls(monkeypatch, tmp_path):
         seen.update(base_url=base_url, headers=dict(headers))
 
     monkeypatch.setattr(q, "query_a2a_http", fake_a2a)
-    specialist = "https://ai-coe-mortgage-specialist.esmeralda.internal"
+    specialist = "https://order-ops-specialist.esmeralda.internal"
 
     _run_url(AgentConfig(directory=tmp_path, name="x", framework="a2a"), specialist)
 
