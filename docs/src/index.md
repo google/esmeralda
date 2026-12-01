@@ -58,7 +58,7 @@ Throughout the documentation, we follow a single real-world scenario (**Garimpo'
     * **[5.1 Identity Across Clouds](./5-multi-cloud/01-identity-across-clouds.md)** — Workload identity federation, OIDC `iss#sub` verified at the gateway (the Apigee cross-cloud shared flow), SPIFFE federation, mTLS, `federated` callers in the catalog, and fail-closed enforcement.
     * **[5.2 Cross-Cloud Connectivity & Protocols](./5-multi-cloud/02-cross-cloud-connectivity.md)** — The gateway per hop (Apigee best path, Envoy and `direct` alternatives, Agent Gateway for egress), public endpoints vs. HA VPN vs. Cross-Cloud Interconnect, and A2A and MCP as the interoperable protocols.
     * **[5.3 Unified Observability & Chargeback](./5-multi-cloud/03-unified-observability-and-chargeback.md)** — The `esmeralda.usage` record as the normalized schema, producers on other clouds (OTel GenAI span adapter, OpenTelemetry Collector), landing in BigQuery, and chargeback by verified team.
-    * **[5.4 Bringing an Agent from Another Cloud, End to End](./5-multi-cloud/04-bringing-an-agent-from-another-cloud.md)** — A worked example: a synthetic underwriting agent on another cloud calls `order-ops-specialist`, with its catalog entries, request flow, and usage records.
+    * **[5.4 Bringing an Agent from Another Cloud, End to End](./5-multi-cloud/04-bringing-an-agent-from-another-cloud.md)** — A worked example: a synthetic payments partner's agent on another cloud calls `order-ops-specialist`, with its catalog entries, request flow, and usage records.
     * **[5.5 Status & Roadmap](./5-multi-cloud/05-status-and-roadmap.md)** — What is available on `main`, what is in open pull requests, and what is planned.
 
 ??? abstract "6. Integrations & Agent Factory"
@@ -83,7 +83,7 @@ Then the team tries to take that prototype to production—and hits a wall:
 
 * **Security & Egress Risk:** How do we guarantee an autonomous agent can only call approved internal tools and partner APIs, without opening broad firewall holes or embedding static API keys?
 * **Cross-Team Bottlenecks:** If the Customer Experience (CX) team wants to reuse an order operations capability built by the AI Center of Excellence (AI CoE), how do they call it across GCP project boundaries without sharing databases or service accounts?
-* **Coupled Release Cycles:** If a backend team updates a payroll or document-management connector, why does the AI team have to re-evaluate and redeploy their entire reasoning engine?
+* **Coupled Release Cycles:** If a backend team updates an order-management or refunds connector, why does the AI team have to re-evaluate and redeploy their entire reasoning engine?
 * **Cost & Audit Blindness:** When ten departments share foundation models and tools, how does FinOps attribute token spend and latency back to the exact business unit that triggered a request?
 
 Most prototypes stall because teams try to solve application reasoning, tool integration, private networking, identity, and governance inside a single monolithic codebase or a single cloud project.
@@ -141,9 +141,11 @@ flowchart LR
 
     subgraph EastWest["4. Private Entry Point & MCP Tools (Layer 5)"]
         EP["Internal HTTPS Entry Point<br/>(*.esmeralda.internal • reserved VIP)<br/>Built-in direct routing (optional Envoy)"]
-        DMS["customers<br/>(Cloud Run FastMCP)"]
-        Inc["orders<br/>(Cloud Run FastMCP)"]
-        Email["notifications<br/>(Cloud Run FastMCP)"]
+        KB["knowledge-base<br/>(Cloud Run FastMCP)"]
+        Ord["orders<br/>(Cloud Run FastMCP)"]
+        Cust["customers<br/>(Cloud Run FastMCP)"]
+        Ref["refunds<br/>(Cloud Run FastMCP)"]
+        Notify["notifications<br/>(Cloud Run FastMCP)"]
     end
 
     Partner -->|"HTTPS + x-api-key"| Apigee
@@ -157,7 +159,7 @@ flowchart LR
     AGW -->|"Per-target IAP verified"| EP
 
     EP -->|"A2A (PSC NEG)"| Spec
-    EP -->|"MCP + 3LO Claims"| DMS & Inc & Email
+    EP -->|"MCP + 3LO Claims"| KB & Ord & Cust & Ref & Notify
     Spec -->|"IAM DB Auth"| SQL
 
     Orch -.->|"Log sink + caller baggage"| FinOps

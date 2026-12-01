@@ -20,7 +20,7 @@ Esmeralda solves this in **Layer 4 (`infrastructure/modules/4-governance`)** wit
 
 ## Tracing Camila Rocha's Order Support Query Across Two Teams' Budgets
 
-When Camila Rocha asks `support-assistant` to check his loan status, here is how Esmeralda tracks both the technical latency and the financial cost across project boundaries:
+When Camila Rocha asks `support-assistant` to check her order status, here is how Esmeralda tracks both the technical latency and the financial cost across project boundaries:
 
 1. **Caller Context Propagation (`caller.project_id`, `caller.agent_name`):**
    When `support-assistant` (in `esm-<env>-cx-agents-<sfx>`) calls `order-ops-specialist` (in `esm-<env>-ai-coe-agents-<sfx>`) over A2A, the `esmeralda` library attaches W3C OpenTelemetry baggage carrying `caller.project_id` and `caller.agent_name`. Inside the specialist container, `BaggageSpanProcessor` ([`telemetry.py`](../../../packages/esmeralda/src/esmeralda/telemetry.py)) automatically copies those attributes onto every child Cloud Trace span—including the specialist's Gemini model calls and MCP tool calls.

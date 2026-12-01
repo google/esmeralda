@@ -7,7 +7,7 @@ description: "Add the esmeralda library to an agent: serve ADK and A2A agents, c
 
 ## From Local Workstation to Zero-Trust Production Without Changing a Line of Code
 
-When a developer on the CX or AI CoE team builds a order support agent for applicants like **Camila Rocha**, they need two seemingly contradictory things:
+When a developer on the CX or AI CoE team builds an order support agent for Garimpo customers like **Camila Rocha**, they need two seemingly contradictory things:
 1. **Frictionless local inner-loop speed:** Running `esmeralda query` or `esmeralda serve --local` on a laptop against local MCP servers (`http://localhost:8001/mcp`) with zero certificates, proxies, or load balancers in the way.
 2. **Zero-trust enterprise production rigor:** Running the exact same code inside Vertex AI Agent Runtime behind the Central Agent Gateway, authenticating to `https://customers.esmeralda.internal/mcp` with internal Root CAs, SPIFFE identities (`X-Agent-Spiffe-Id`), 3LO user tokens (`User-Auth-Token`), and structured FinOps telemetry.
 
@@ -171,9 +171,9 @@ import os
 
 from esmeralda import mcp
 
-dms_toolset = mcp.toolset(os.environ.get("CUSTOMERS_MCP_URL", "https://customers.esmeralda.internal/mcp"), prefix="dms")
+customers_toolset = mcp.toolset(os.environ.get("CUSTOMERS_MCP_URL", "https://customers.esmeralda.internal/mcp"), prefix="customers")
 
-root_agent = Agent(..., tools=[dms_toolset])
+root_agent = Agent(..., tools=[customers_toolset])
 ```
 
 Each request carries:
@@ -254,9 +254,9 @@ In Gemini Enterprise Agent Platform (GEAP), **Agent Identity Auth Manager** (`ag
    ```python
    from esmeralda import mcp
 
-   dms_toolset = mcp.toolset(
+   customers_toolset = mcp.toolset(
        os.environ["CUSTOMERS_MCP_URL"],
-       prefix="dms",
+       prefix="customers",
        auth_provider=os.environ.get("AGENT_AUTH_PROVIDER"),
    )
    ```

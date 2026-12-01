@@ -9,7 +9,7 @@ In **[2.3 FinOps, Telemetry & Cross-Team Chargeback](../3-agentops-and-lifecycle
 
 Multi-cloud breaks that assumption three ways at once:
 
-* The underwriting agent on another cloud is written in a **different framework**, maybe a different language.
+* The payments partner's underwriting agent on another cloud is written in a **different framework**, maybe a different language.
 * Its telemetry lands in a **different cloud's** logging and tracing stack.
 * Its token usage is billed by a **different model provider**.
 

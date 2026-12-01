@@ -1,13 +1,15 @@
 ---
 title: "Bringing an agent from another cloud: an end-to-end A2A example"
-description: "Worked example: a synthetic underwriting agent on another cloud calls an A2A specialist on Agent Runtime, with its catalog entries, request flow and usage records."
+description: "Worked example: a synthetic payments partner's agent on another cloud calls an A2A specialist on Agent Runtime, with its catalog entries, request flow and usage records."
 ---
 
 # 5.4 Bringing an Agent from Another Cloud, End to End
 
 The previous three subsections introduced the pieces one at a time. Now let's watch them work together on a single, concrete onboarding.
 
-**The scenario (synthetic):** a risk team called **Example Cloud Underwriting** runs an underwriting agent, `aws-underwriter`, on another cloud. It is built with LangGraph and calls its own cloud's models. For risky orders like Camila Rocha's, it wants a second opinion from the AI CoE's `order-ops-specialist` before it issues a recommendation.
+**The scenario (synthetic):** a payments partner offers installment plans at Garimpo's checkout. Its risk team, **Example Cloud Underwriting**, runs an agent that decides whether to approve an installment plan, `aws-underwriter`, on another cloud. It is built with LangGraph and calls its own cloud's models. Before it approves a plan for a returning customer like Camila Rocha (`CUST-1001`), it asks the AI CoE's `order-ops-specialist` for a summary of her order and refund history.
+
+The catalog names in this example (`aws-underwriter`, `example-cloud-underwriting`) are the ones in the repository's example catalog file, `catalog/external/clouds/example-cloud-underwriter.yaml`.
 
 By the end of this walkthrough:
 
@@ -42,10 +44,10 @@ sequenceDiagram
     UW->>AX: POST /partner/v1/agents/order-ops-specialist/v1/message:send<br/>x-api-key + x-cross-cloud-issuer + x-cross-cloud-token + traceparent
     Note over AX: Strip x-verified-* → VerifyAPIKey → verify JWT via JWKS<br/>→ caller.identity = iss#sub → owner_identity match<br/>→ product allows specialist → LLMTokenQuota
     AX->>Spec: A2A message (Apigee credential, verified identity header, traceparent)
-    Spec->>AGW: MCP tool calls (verify income, search documents)
+    Spec->>AGW: MCP tool calls (list_customer_orders, get_order)
     AGW->>MCP: Registry + per-target IAP check passed
-    MCP-->>Spec: Synthetic income & W-2 data
-    Spec-->>AX: Structured underwriting assessment
+    MCP-->>Spec: Synthetic order & refund history
+    Spec-->>AX: Structured order history summary
     AX-->>UW: Response
     AX-)BQ: gateway.request record (caller verified: iss#sub → example-cloud-underwriting)
     Spec-)BQ: llm.call / tool.call records (same trace_id)
@@ -185,7 +187,7 @@ curl -sS https://partner.esmeralda.internal/partner/v1/agents/order-ops-speciali
   -H "x-cross-cloud-token: ${WORKLOAD_OIDC_TOKEN}" \
   -H "traceparent: 00-7d3f0a9c41e24b6f8a1c5e2d9b0f4a37-a1b2c3d4e5f60718-01" \
   -H "content-type: application/json" \
-  -d '{"message": {"messageId": "msg-example-001", "role": "user", "parts": [{"text": "Assess the income documents for applicant Camila Rocha."}]}}'
+  -d '{"message": {"messageId": "msg-example-001", "role": "user", "parts": [{"text": "Summarize the order and refund history of customer CUST-1001."}]}}'
 ```
 
 ### Step 8: Verify

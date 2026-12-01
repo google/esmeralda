@@ -11,7 +11,7 @@ Suppose an AI engineer on the CX team wants to add a new skill to `support-assis
 
 Ideally, the engineer writes **~30 lines of pure domain logic**: an `agent/agent.py` file declaring the ADK `Agent`, its system instructions, and its tools or sub-agents, alongside a concise `agent.yaml` manifest.
 
-In reality, running an enterprise agent inside a zero-trust bank environment requires solving half a dozen thorny operational problems on every single container startup and request:
+In reality, running an enterprise agent inside a zero-trust enterprise environment requires solving half a dozen thorny operational problems on every single container startup and request:
 * Installing the Layer 3 internal Root CA (`AGENT_GATEWAY_ROOT_CERTIFICATES`) into the Linux system trust store and Python's `certifi` bundle before any TLS connection opens.
 * Patching `google-genai` onto `httpx` and configuring `aiohttp` so every outbound call honors the Central Agent Gateway's HTTPS egress proxy.
 * Minting and caching Google ID tokens or OAuth2 access tokens, forwarding end-user OAuth tokens (`User-Auth-Token`), attaching the engine's SPIFFE identity (`X-Agent-Spiffe-Id`), and brokering 3-legged OAuth (3LO) credentials through Agent Identity Auth Manager (`esmeralda.auth_manager`).

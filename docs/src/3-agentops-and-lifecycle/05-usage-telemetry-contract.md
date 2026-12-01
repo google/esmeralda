@@ -163,7 +163,7 @@ the workload or default dimensions:
 ```python
 recorder = usage.UsageRecorder(
     usage.OTelLogsTransport(),
-    workload=usage.Workload("loan-scoring", team="risk", runtime="external", framework="custom", cloud="aws"),
+    workload=usage.Workload("fraud-scoring", team="risk", runtime="external", framework="custom", cloud="aws"),
     dimensions={"country": "us"},
 )
 recorder.record_llm_call(request_model="gemini-flash", input_tokens=10, output_tokens=2)

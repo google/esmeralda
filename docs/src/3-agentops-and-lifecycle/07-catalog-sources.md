@@ -71,9 +71,9 @@ Pins, never names:
 ```yaml
 deploy:
   managed: false
-  endpoint: https://loan-helper.{domain}/a2a
+  endpoint: https://pricing-helper.{domain}/a2a
   registry: { source: agent-registry, id: "<registry id>" }     # Agent Registry (or any source)
-backstage: { source: backstage, ref: Component:default/loan-helper }   # a Backstage entity
+backstage: { source: backstage, ref: Component:default/pricing-helper }   # a Backstage entity
 ```
 
 One catalog entry may carry both pins: that is how two sources describing the same thing are

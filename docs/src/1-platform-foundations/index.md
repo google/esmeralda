@@ -7,10 +7,10 @@ description: "How the projects, networking and security layers bootstrap a green
 
 ## 1. How Layered Contracts Unlock Parallel Teams
 
-Imagine a bank preparing to launch its AI-assisted customer support platform for **Garimpo** customers like **Camila Rocha**. Before the Customer Experience (CX) team's orchestrator agent can answer a single question—or delegate a task to the AI Center of Excellence (AI CoE) specialist agent to inspect Camila's W-2s and tax returns—dozens of foundational questions must be answered:
+Imagine **Garimpo**, a curated online secondhand and vintage store, preparing to launch an AI-assisted customer support platform for customers like **Camila Rocha**. Before the Customer Experience (CX) team's orchestrator agent can answer a single question—or delegate a task to the AI Center of Excellence (AI CoE) specialist agent to look up Camila's order and check whether it is eligible for a refund—dozens of foundational questions must be answered:
 
 * *Which department pays for the Gemini tokens consumed during Camila's order support request?*
-* *How does an AI agent running inside Google's managed runtime reach the bank's private document management system (`customers.esmeralda.internal`) without exposing a single public IP address to the internet?*
+* *How does an AI agent running inside Google's managed runtime reach the store's private customer profile service (`customers.esmeralda.internal`) without exposing a single public IP address to the internet?*
 * *Who holds the encryption keys and TLS certificates, and how do we guarantee that an application developer can never accidentally weaken a firewall rule or read another team's secrets?*
 
 In many organizations, answering these questions turns into a months-long serialization bottleneck: the AI developers wait on the Security team, the Security team waits on Network Operations, and Network Operations waits on Cloud Landing Zone engineers.
