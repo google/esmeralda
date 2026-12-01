@@ -1,0 +1,17 @@
+# catalog/teams/architecture/factory/esmeralda-architect.yaml: a factory agent maintained by team architecture.
+schema: esmeralda.catalog
+schema_version: 1
+
+kind: factory_agent
+name: esmeralda-architect
+description: >-
+  Writes the solution design for an issue and checks it against the Esmeralda contracts (catalog,
+  gateway adapters, layers) before builders start; writes drafts only.
+owner_team: architecture
+# Agent code in service account ids: each team that runs the factory gets
+# fa-<team code>-arch-<env> for this agent (billed to that team).
+short: arch
+quota: { tokens_per_minute: 80000, requests_per_minute: 40 }
+runtime:
+  scion:
+    template: apps/factory/agents/esmeralda-architect

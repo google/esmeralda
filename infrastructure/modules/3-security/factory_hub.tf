@@ -1,7 +1,7 @@
 # infrastructure/modules/3-security/factory_hub.tf
 #
 # Identity of the agent factory hub (env.yaml integrations.scion.hub): the service account the hub
-# VM runs as. Created here, in the same layer as the per-role service accounts and the
+# VM runs as. Created here, in the same layer as the per-agent service accounts and the
 # token-creator bindings on them (factory_identities.tf), so a fresh environment applies layer 1 ->
 # layer 5 in one pass: the bindings reference this resource, and the layer-5 unit
 # factories/scion-hub only consumes its email.
@@ -19,10 +19,10 @@
 #   - artifactregistry.writer: dropped. Upstream only pushes the IAP proxy image it builds on the VM;
 #     here Cloud Build builds every image and the hub only pulls (repository-scoped reader below).
 #   - aiplatform.user: dropped. Upstream needs it for the passthrough identity mode (agents calling
-#     Vertex AI as the VM). Here agents run as their role service account (assign mode) and call
-#     models through the llm-gateway, which checks the role account; the hub's default mode is block.
+#     Vertex AI as the VM). Here agents run as their own service account (assign mode) and call
+#     models through the llm-gateway, which checks the agent account; the hub's default mode is block.
 #   - iam.serviceAccountAdmin (hub-minted service accounts): never granted. Assign mode only needs
-#     roles/iam.serviceAccountTokenCreator on each role service account, granted per account.
+#     roles/iam.serviceAccountTokenCreator on each agent service account, granted per account.
 # These roles are granted here (identity layer), not next to the VM, so the layer-5 unit holds no IAM
 # on layer-3 identities and the grants exist before any VM boots.
 
@@ -61,7 +61,7 @@ resource "google_service_account" "factory_hub" {
   count        = local.factory_hub_enabled ? 1 : 0
   account_id   = var.factory_hub_sa_id
   display_name = "Esmeralda agent factory hub (${var.environment})"
-  description  = "Runs the agent factory hub VM. Mints short-lived tokens for the factory role service accounts; holds no model or IAM admin role."
+  description  = "Runs the agent factory hub VM. Mints short-lived tokens for the factory agent service accounts; holds no model or IAM admin role."
   project      = local.factory_project_id
 
   lifecycle {
@@ -96,8 +96,15 @@ resource "google_project_iam_member" "factory_hub" {
 
 # Assign mode for the second hub (the hub account's bindings are factory_hub_token_creator).
 resource "google_service_account_iam_member" "factory_hub_vm_token_creator" {
-  for_each           = local.factory_hub_vm_separate ? local.factory_roles : {}
-  service_account_id = google_service_account.factory_role_sa[each.key].name
+  for_each           = local.factory_hub_vm_separate ? local.factory_agents : {}
+  service_account_id = google_service_account.factory_agent[each.key].name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = "serviceAccount:${google_service_account.factory_hub_vm[0].email}"
+}
+
+resource "google_service_account_iam_member" "factory_identity_hub_vm_token_creator" {
+  for_each           = local.factory_hub_vm_separate ? local.factory_identities : {}
+  service_account_id = google_service_account.factory_identity[each.key].name
   role               = "roles/iam.serviceAccountTokenCreator"
   member             = "serviceAccount:${google_service_account.factory_hub_vm[0].email}"
 }

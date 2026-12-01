@@ -166,6 +166,11 @@ inputs = {
   identity_refs = merge(
     # layer-3-security:<name>_sa_email: the service accounts layer 3 creates.
     { for k, v in dependency.security.outputs : "layer-3-security:${k}" => v if can(regex("_sa_email$", k)) && v != null },
+    # layer-3-security:factory_<agent>_sa_email: the agent factory's legacy per-agent service accounts
+    # (catalog factory_agents; the dashes of the agent name become underscores).
+    { for name, email in try(dependency.security.outputs.factory_agent_emails, {}) : "layer-3-security:factory_${replace(name, "-", "_")}_sa_email" => email },
+    # layer-3-security:factory_<team>_<agent>_sa_email: the (paying team x agent) service accounts.
+    { for key, email in try(dependency.security.outputs.factory_identity_emails, {}) : "layer-3-security:factory_${replace(replace(key, "/", "_"), "-", "_")}_sa_email" => email },
     # agents/<name>:agent_identity_principal: each agent's Agent Identity principal (principal://).
     {
       "agents/support-assistant:agent_identity_principal"    = dependency.support_assistant.outputs.agent_identity_principal
@@ -199,6 +204,13 @@ inputs = {
   environment           = local.env_vars.locals.environment
   attribution_enabled   = local.attribution_enabled && try(dependency.governance.outputs.principal_teams_table_id, "") != ""
   principal_teams_rows  = try(local.env_vars.locals.catalog_attribution.principal_teams, [])
+  # Agent factory: agent -> owner team, loaded next to principal_teams so reports join the usage
+  # records' workload (agent name) to the team that maintains the agent.
+  factory_agent_owners = [
+    for name, agent in try(local.env_vars.locals.catalog_factory_agents, {}) : {
+      agent = name, owner_team = agent.owner_team, cost_centers = agent.cost_centers
+    }
+  ]
   principal_teams_table = "${dependency.projects.outputs.governance_project_id}.${try(dependency.governance.outputs.governance_dataset_id, "")}.${try(dependency.governance.outputs.principal_teams_table_id, "")}"
   notification_channels = try(dependency.governance.outputs.alert_notification_channels, [])
   alert_on_unattributed = try(dependency.governance.outputs.alert_on_unattributed_usage, false)

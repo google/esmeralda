@@ -19,14 +19,6 @@
    caller                identity          via            pays (team / cost centers)  extras
    order-ops-specialist  workload (agent)  agent_gateway  ai-coe / cc-ai-coe          [enforced]
 
-🎯 factory-llm · model · owner factory
-   https://aiplatform.googleapis.com · route: apigee · registry: Google API entry (agents opt in via google_apis)
-   caller                identity         via     pays (team / cost centers)     extras
-   esmeralda-builder     service_account  apigee  factory / cc-platform-factory  quota=120000tpm,60rpm [declared only]
-   esmeralda-reviewer    service_account  apigee  factory / cc-platform-factory  quota=60000tpm,30rpm [declared only]
-   esmeralda-lead        service_account  apigee  factory / cc-platform-factory  quota=200000tpm,90rpm [declared only]
-   esmeralda-dev-tester  service_account  apigee  factory / cc-platform-factory  quota=80000tpm,40rpm [declared only]
-
 🎯 gemini-flash · model · owner platform
    https://aiplatform.googleapis.com · route: direct · registry: Google API entry (agents opt in via google_apis)
    caller                identity          via     pays (team / cost centers)  extras
@@ -76,7 +68,7 @@
    agents/support-assistant · route: direct
    (no callers)
 
-Summary: 12 targets · 26 grants · 1 example · ⚠️ 5 route mismatches
+Summary: 11 targets · 22 grants · 1 example · ⚠️ 5 route mismatches
 
 Legend:
   route / via   direct = entry point directly to Cloud Run / Agent Runtime; apigee = Apigee gateway;

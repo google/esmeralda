@@ -75,14 +75,32 @@ inputs = {
   governance_secrets_service_agent = dependency.projects.outputs.governance_secrets_service_agent
 
   # Agent factory identities (env.yaml integrations.enabled contains "scion"), in the factory project:
-  # one service account per role, and the hub's own account (integrations.scion.hub.service_account_id)
-  # with roles/iam.serviceAccountTokenCreator on each role account. Off until layer 1 has created the
-  # project, so this unit plans before layer 1 applies and a fresh env applies layers 1-5 in one pass.
+  # one service account per (paying team x catalog factory agent) (env.yaml catalog_factory_identities),
+  # the legacy per-agent accounts, and the hub's own account
+  # (integrations.scion.hub.service_account_id) with roles/iam.serviceAccountTokenCreator on each agent
+  # account. Off until layer 1 has created the project, so this unit plans before layer 1 applies and a
+  # fresh env applies layers 1-5 in one pass.
   enable_agent_factory = local.factory_enabled && try(dependency.projects.outputs.factory_project_id, "") != ""
   factory_runtime      = try(local.env_vars.locals.integrations.scion.runtime, "vm")
   factory_project_id   = try(dependency.projects.outputs.factory_project_id, "")
-  factory_roles        = try(local.env_vars.locals.integrations.scion.roles, ["builder", "reviewer", "lead", "dev-tester"])
-  factory_hub_sa_id    = try(local.factory_hub.service_account_id, "")
+  # Legacy per-agent accounts of the first-release agents (kept until the hub cutover).
+  factory_agents = {
+    for name, agent in try(local.env_vars.locals.catalog_factory_agents, {}) : name => {
+      account_id  = agent.legacy_service_account_id
+      owner_team  = agent.owner_team
+      description = agent.description
+    } if try(agent.legacy_service_account_id, "") != ""
+  }
+  # One account per (paying team x agent), billed to the team (catalog factory_identities).
+  factory_identities = {
+    for key, identity in try(local.env_vars.locals.catalog_factory_identities, {}) : key => {
+      account_id = identity.service_account_id
+      team       = identity.team
+      agent      = identity.agent
+      owner_team = identity.owner_team
+    }
+  }
+  factory_hub_sa_id = try(local.factory_hub.service_account_id, "")
   # One-time import of a hub account an out-of-band install created (integrations.scion.hub.adopt_existing_service_account).
   factory_hub_adopt_existing_sa = try(local.factory_hub.adopt_existing_service_account, false)
   # A second hub account for the Terraform-managed hub VM, when hub.vm.service_account_id differs (test or

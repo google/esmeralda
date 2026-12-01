@@ -23,9 +23,12 @@ catalog/
 ├── teams.yaml                   # team registry: cost centres, country, external flag
 ├── policy.yaml                  # attribution rules, defaults, registered dimensions
 ├── teams/
-│   ├── ai-coe/{team.yaml, agents/…, mcp/…}
+│   ├── ai-coe/{team.yaml, agents/…, mcp/…, factory/…}
+│   ├── architecture/{team.yaml, factory/…}
 │   ├── cx/{agents/…}
-│   └── platform/{callers.yaml, models/…}
+│   ├── esmeralda-contributors/{team.yaml}   # pays for its factory runs
+│   ├── platform/{callers.yaml, models/…, factory/…}
+│   └── security/{team.yaml, factory/…}
 ├── external/
 │   ├── partners/…               # Apigee apps -> partner teams (example)
 │   ├── clouds/…                 # federated (issuer, subject) callers (example)
@@ -37,10 +40,23 @@ catalog/
 | Document | Where | Shape |
 |---|---|---|
 | Target | one per file: `teams/<team>/{agents,mcp,models}/<name>.yaml`, `external/legacy/<name>.yaml` | `name`, `kind` (`mcp`, `a2a`, `adk`, `model`, `http`), `owner_team`, `deploy` (`unit`, or `managed: false` + `endpoint`), `serving` (`token`, `probe`, `timeout`), `gateway`, `callers`, `user_credential`, `models`, `observability` |
+| Factory agent | one per file: `teams/<team>/factory/<agent>.yaml` | `kind: factory_agent`, `name`, `owner_team`, `short`, `quota`, `allowed_payers`, `runtime.scion.template`, `description`, `legacy_service_account_id` (first-release agents only) |
 | Collection | `teams.yaml`, `policy.yaml`, `teams/<team>/callers.yaml`, `external/**` | maps under `teams`, `callers`, `targets` and/or `policy` |
-| Team profile | `teams/<team>/team.yaml` | `profile: {team, description, oncall, contacts, repository_paths}` |
+| Team profile | `teams/<team>/team.yaml` | `profile: {team, description, oncall, contacts, repository_paths, factory: {scion_project, short}}` |
 | Sources | `sources.yaml` | ordered `sources` list |
 | Environment | `environments/<env>.yaml` | `environment`, `overrides` |
+
+**Factory agents.** The agents of the agent factory integration (Scion today) are declared by the
+team that maintains them (the **owner team**) under `teams/<team>/factory/` and implemented in
+`apps/factory/agents/<agent>/`. The team that runs the factory (the **paying team**) pays for the
+whole run tree: each such team declares its own Scion project and a team code
+(`factory: {scion_project, short}` in its `team.yaml`), and layer 3 creates one service account per
+(paying team x agent), `fa-<team code>-<agent code>-<env>`, whose `principal_teams` row maps it to
+the paying team. `allowed_payers` limits which teams get an account for an agent (default: every
+internal team). Reports find the owner team by agent name (`factory_agent_owners`). They compile
+into `.resolved/<env>.json` `factory_agents`, `factory_identities` and `factory_projects` only where
+`policy.factory.enabled` is true (`environments/<env>.yaml`, matching `integrations.enabled` in
+`env.yaml`). Only catalog files may declare them.
 
 **Callers.** Agents call as themselves: a target of kind `a2a` or `adk` can be listed under
 another target's `callers` directly. Agent targets don't declare an `identity`: an agent calls out

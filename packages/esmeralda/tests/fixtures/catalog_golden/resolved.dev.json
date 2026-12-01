@@ -246,6 +246,7 @@
       }
     }
   },
+  "factory_agents": {},
   "policy": {
     "attribution": {
       "unmapped_caller": "deny",

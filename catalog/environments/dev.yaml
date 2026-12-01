@@ -68,11 +68,13 @@ overrides:
         order-ops-specialist: {}
       observability:
         usage_sources: [gateway]
-    # Agent factory (env.yaml integrations.enabled contains "scion"): clear `example` so the factory
-    # role service accounts compile into attribution.principal_teams under team `factory` (cost centre
-    # cc-platform-factory). Must match env.yaml (make test-guards checks it).
-    factory-llm:
-      example: false
+  # Agent factory (env.yaml integrations.enabled contains "scion"): compile the factory agents
+  # (teams/<team>/factory/<agent>.yaml) into one service account per (paying team x agent),
+  # llm-gateway callers and attribution.principal_teams rows under the paying team. Must match
+  # env.yaml (make test-guards checks it).
+  policy:
+    factory:
+      enabled: true
 # Examples:
 # overrides:
 #   targets:

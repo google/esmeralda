@@ -20,6 +20,13 @@ policy:
   verify:
     catalog_drift: warn
 
+  # Agent factory (factory agents declared in teams/<team>/factory/<agent>.yaml): off by default, so
+  # their service accounts, llm-gateway callers and principal_teams rows compile only in the
+  # environments that turn it on (environments/<env>.yaml `policy: { factory: { enabled: true } }`,
+  # exactly when infrastructure/live/<env>/env.yaml integrations.enabled contains "scion").
+  factory:
+    enabled: false
+
   # Applied to every target that leaves the field unset (resolved view only; the Terraform
   # catalog map only carries what targets set explicitly).
   defaults:

@@ -1,0 +1,20 @@
+schema_version: "1"
+description: "Esmeralda security reviewer — reviews a PR for IAM least privilege, catalog callers and grants, gateway and data exposure, threat model, and public-repo hygiene; writes a security review draft, never approves or merges"
+
+agent_instructions: agents.md
+system_prompt: system-prompt.md
+
+default_harness_config: gemini-cli
+model: gemini-3.7-flash
+
+max_turns: 40
+max_model_calls: 80
+max_duration: "30m"
+
+# Public upstream repository the linked issues are read from (read-only).
+# Override per project with a Hub env var of the same name.
+env:
+  ESMERALDA_UPSTREAM_REPO: "google/esmeralda"
+
+skills:
+  - uri: esmeralda-rules

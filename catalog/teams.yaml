@@ -5,7 +5,7 @@ schema_version: 1
 
 teams:
   ai-coe:
-    description: AI Center of Excellence. Owns the order operations specialist agent and its MCP servers.
+    description: AI Center of Excellence. Owns the order operations specialist agent, its MCP servers, and the factory lead and MCP builder agents.
     cost_centers: [cc-ai-coe]
     country: BR
   cx:
@@ -13,10 +13,18 @@ teams:
     cost_centers: [cc-cx-br, cc-cx-mx]
     country: BR
   platform:
-    description: Platform team. Owns shared models, ops identities and the test VM.
+    description: Platform team. Owns shared models, ops identities, the test VM and the factory builder, reviewer and dev-tester agents.
     cost_centers: [cc-platform]
     country: BR
-  factory:
-    description: Autonomous agent factory. Owns per-role Scion coding, review, lead and dev-testing identities.
-    cost_centers: [cc-platform-factory]
+  architecture:
+    description: Architecture team. Owns solution design and the Esmeralda contracts; maintains the factory architect agent.
+    cost_centers: [cc-architecture]
+    country: BR
+  security:
+    description: Security team. Owns IAM least privilege, threat models and public-repository hygiene; maintains the factory security reviewer agent.
+    cost_centers: [cc-security]
+    country: BR
+  esmeralda-contributors:
+    description: Maintainers using the agent factory to develop Esmeralda itself (pays for the factory runs started in its Scion project).
+    cost_centers: [cc-esmeralda-contributors]
     country: BR

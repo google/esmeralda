@@ -155,6 +155,9 @@
       "url": "https://pricing.example.com"
     }
   },
+  "factory_agents": {},
+  "factory_identities": {},
+  "factory_projects": {},
   "generated_by": "esmeralda catalog resolve --env dev --write",
   "google_apis": {
     "aiplatform": {

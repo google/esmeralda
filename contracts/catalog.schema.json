@@ -5,6 +5,7 @@
   "description": "Shape of the Esmeralda catalog: every source document (catalog/ files or any other source adapter) and the resolved catalog that `esmeralda catalog resolve` produces. Each document carries `schema: esmeralda.catalog` and an integer `schema_version`. Changes are additive only; only a breaking change bumps `schema_version`.",
   "oneOf": [
     {"$ref": "#/$defs/target_document"},
+    {"$ref": "#/$defs/factory_agent_document"},
     {"$ref": "#/$defs/collection_document"},
     {"$ref": "#/$defs/team_profile_document"},
     {"$ref": "#/$defs/sources_document"},
@@ -61,7 +62,17 @@
         "description": {"type": "string"},
         "oncall": {"type": "string"},
         "contacts": {"$ref": "#/$defs/strings"},
-        "repository_paths": {"$ref": "#/$defs/strings"}
+        "repository_paths": {"$ref": "#/$defs/strings"},
+        "factory": {
+          "description": "The team's place in the agent factory integration. Authorization data: catalog files only.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "scion_project": {"$ref": "#/$defs/name", "description": "The team's own Scion project (slug): the billing boundary of factory runs. Runs started in it are billed to this team (its first cost centre by default), each agent running as the team's own service account for that agent."},
+            "short": {"type": "string", "pattern": "^[a-z][a-z0-9]{0,5}$", "description": "Team code in the team's factory service account ids (fa-<team code>-<agent code>-<env>, at most 30 characters)."}
+          },
+          "dependentRequired": {"scion_project": ["short"]}
+        }
       }
     },
     "example": {
@@ -233,6 +244,69 @@
       "description": "Where the target runs. Inventory data: an external source may fill it on a target adopted through deploy.registry.",
       "enum": ["agent_runtime", "cloud_run", "gke", "external_k8s"]
     },
+    "factory_agent": {
+      "description": "An agent of the agent factory integration (teams/<team>/factory/<agent>.yaml), maintained by its owner team. Every team that runs the factory (a team profile with factory.scion_project) and may pay for this agent (allowed_payers) gets its own service account for it, fa-<team code>-<agent code>-<env>, created by layer 3 in the factory project when policy.factory.enabled and billed to that team; the owner team comes from this declaration. Authorization data: catalog files only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["owner_team", "short", "runtime"],
+      "properties": {
+        "description": {"type": "string", "minLength": 1, "maxLength": 1024},
+        "owner_team": {"$ref": "#/$defs/name", "description": "Team that maintains the agent; reports join the agent name to it (factory_agent_owners)."},
+        "short": {"type": "string", "pattern": "^[a-z][a-z0-9]{0,7}$", "description": "Agent code in service account ids (fa-<team code>-<agent code>-<env>, at most 30 characters, checked per environment)."},
+        "legacy_service_account_id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{4,24}[a-z0-9]$",
+          "description": "Transitional: a first-release per-agent service account (<id>-<env>) kept until the hub cutover, billed to the owner team."
+        },
+        "quota": {
+          "description": "Model quota declared for the agent's service account at the llm-gateway (declared and compiled; the llm-gateway still enforces one quota per verified caller).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tokens_per_minute": {"type": "integer", "minimum": 1},
+            "requests_per_minute": {"type": "integer", "minimum": 1}
+          }
+        },
+        "allowed_payers": {"$ref": "#/$defs/names", "description": "Teams that may pay for runs of this agent: each of them that runs the factory gets its own service account for it. Default: every internal (not external), non-example team in teams.yaml."},
+        "runtime": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "scion": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["template"],
+              "properties": {
+                "template": {"type": "string", "pattern": "^apps/factory/agents/[a-z][a-z0-9-]*$", "description": "Repository path of the agent's Scion template (scion-agent.yaml, system-prompt.md, agents.md), published to the Hub by integrations/scion/scripts/sync_hub.py."}
+              }
+            }
+          }
+        },
+        "example": {"$ref": "#/$defs/example"}
+      }
+    },
+    "factory_agents_map": {"type": "object", "propertyNames": {"$ref": "#/$defs/name"}, "additionalProperties": {"$ref": "#/$defs/factory_agent"}},
+    "factory_agent_document": {
+      "description": "One factory agent per file (teams/<team>/factory/<agent>.yaml).",
+      "allOf": [{"$ref": "#/$defs/header"}],
+      "required": ["kind", "name"],
+      "properties": {
+        "schema": true,
+        "schema_version": true,
+        "kind": {"const": "factory_agent"},
+        "name": {"$ref": "#/$defs/name"},
+        "description": true,
+        "owner_team": true,
+        "short": true,
+        "legacy_service_account_id": true,
+        "quota": true,
+        "allowed_payers": true,
+        "runtime": true,
+        "example": true
+      },
+      "additionalProperties": false
+    },
     "runtime_resource": {
       "description": "Full resource name of the runtime resource, with placeholders for environment-specific ids.",
       "type": "string",
@@ -351,6 +425,14 @@
             "catalog_drift": {"enum": ["warn", "fail"], "description": "The catalog-drift step (catalog diff findings, and live drift of the enabled snapshot sources): warn (default: reported, verify still passes) or fail (any finding fails verify). Unreachable sources are never a failure."}
           }
         },
+        "factory": {
+          "description": "The agent factory integration (factory_agents).",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {"type": "boolean", "default": false, "description": "Compile the factory agents of this environment (service accounts, llm-gateway callers, principal_teams rows). Must match infrastructure/live/<env>/env.yaml integrations.enabled containing \"scion\"."}
+          }
+        },
         "defaults": {
           "type": "object",
           "additionalProperties": false,
@@ -467,6 +549,7 @@
             "teams": {"type": ["object", "null"]},
             "callers": {"type": ["object", "null"]},
             "targets": {"type": ["object", "null"]},
+            "factory_agents": {"type": ["object", "null"]},
             "policy": {"type": ["object", "null"]}
           }
         }
@@ -505,6 +588,7 @@
         "profiles": {"type": "object", "additionalProperties": {"$ref": "#/$defs/team_profile"}},
         "callers": {"$ref": "#/$defs/callers_map"},
         "targets": {"$ref": "#/$defs/targets_map"},
+        "factory_agents": {"$ref": "#/$defs/factory_agents_map"},
         "policy": {"$ref": "#/$defs/policy"},
         "inventory": {
           "description": "Discovered entries (external, not adopted by a catalog file): never compiled.",

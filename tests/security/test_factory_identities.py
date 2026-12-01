@@ -12,7 +12,13 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Offline unit and guard tests for Scion agent factory identities and FinOps chargeback."""
+"""Offline unit and guard tests for the agent factory: team-owned agents, identities and chargeback.
+
+Each factory agent is declared by its owner team in catalog/teams/<team>/factory/<agent>.yaml and
+implemented in apps/factory/agents/<agent>/ (Scion template). Layer 3 creates one service account
+per agent (catalog factory_agents), the llm-gateway lists them as callers and principal_teams maps
+each one to its owner team.
+"""
 
 from __future__ import annotations
 
@@ -22,6 +28,7 @@ import pathlib
 import re
 
 import pytest
+import yaml
 
 from esmeralda import catalog
 from esmeralda.catalog import resolver
@@ -31,12 +38,26 @@ SECURITY_DIR = REPO_ROOT / "infrastructure/modules/3-security"
 FACTORY_TF = SECURITY_DIR / "factory_identities.tf"
 VARIABLES_TF = SECURITY_DIR / "variables.tf"
 OUTPUTS_TF = SECURITY_DIR / "outputs.tf"
+AGENTS_DIR = REPO_ROOT / "apps/factory/agents"
+CATALOG_TEAMS = REPO_ROOT / "catalog/teams"
 
-FACTORY_ROLES = {
-    "builder": ("esmeralda-builder", "sa-factory-builder", "factory_builder_sa_email"),
-    "reviewer": ("esmeralda-reviewer", "sa-factory-reviewer", "factory_reviewer_sa_email"),
-    "lead": ("esmeralda-lead", "sa-factory-lead", "factory_lead_sa_email"),
-    "dev-tester": ("esmeralda-dev-tester", "sa-factory-dev-tester", "factory_dev_tester_sa_email"),
+# The first wave of factory agents and their owner teams (the user-facing contract of this release).
+EXPECTED_OWNERS = {
+    "esmeralda-lead": "ai-coe",
+    "esmeralda-architect": "architecture",
+    "esmeralda-builder": "platform",
+    "esmeralda-reviewer": "platform",
+    "esmeralda-security-reviewer": "security",
+    "esmeralda-dev-tester": "platform",
+    "esmeralda-mcp-builder": "ai-coe",
+}
+# The service accounts that existed before agents were team-owned keep their account ids (no
+# recreation in live environments): role key of the old address -> (agent, account id prefix).
+LEGACY_ROLE_SAS = {
+    "builder": ("esmeralda-builder", "sa-factory-builder"),
+    "reviewer": ("esmeralda-reviewer", "sa-factory-reviewer"),
+    "lead": ("esmeralda-lead", "sa-factory-lead"),
+    "dev-tester": ("esmeralda-dev-tester", "sa-factory-dev-tester"),
 }
 ENVS = ("dev", "prd")
 
@@ -65,6 +86,193 @@ def _tf_blocks(text: str, kind: str) -> list[tuple[str, str, str]]:
     return found
 
 
+def _agent_dirs() -> set[str]:
+    return {p.name for p in AGENTS_DIR.iterdir() if p.is_dir() and not p.name.startswith("_")}
+
+
+def _catalog_declarations() -> dict[str, tuple[str, pathlib.Path, dict]]:
+    """Every factory agent declaration: name -> (team folder, path, document)."""
+    out: dict[str, tuple[str, pathlib.Path, dict]] = {}
+    for path in sorted(CATALOG_TEAMS.glob("*/factory/*.yaml")):
+        doc = yaml.safe_load(path.read_text())
+        assert doc.get("kind") == "factory_agent", f"{path}: catalog/teams/<team>/factory/ holds factory agents only"
+        assert doc["name"] not in out, f"{path}: factory agent {doc['name']} declared twice"
+        out[doc["name"]] = (path.parent.parent.name, path, doc)
+    return out
+
+
+# ── catalog declarations <-> apps/factory/agents ──────────────────────────────
+
+
+def test_every_agent_dir_has_a_catalog_declaration_and_vice_versa():
+    """apps/factory/agents/<agent>/ (except _shared) <=> catalog/teams/<team>/factory/<agent>.yaml."""
+    declared = _catalog_declarations()
+    dirs = _agent_dirs()
+    assert dirs == set(declared), (
+        f"agents without a catalog declaration: {sorted(dirs - set(declared))}; "
+        f"declarations without an agent directory: {sorted(set(declared) - dirs)}"
+    )
+    for name, (team_dir, path, doc) in declared.items():
+        assert doc["owner_team"] == team_dir, f"{path}: owner_team must be the team folder it lives in ({team_dir})"
+        assert doc["runtime"]["scion"]["template"] == f"apps/factory/agents/{name}", path
+        tpl = AGENTS_DIR / name
+        for required in ("scion-agent.yaml", "system-prompt.md", "agents.md"):
+            assert (tpl / required).is_file(), f"{tpl}/{required} missing"
+
+
+def test_first_wave_agents_and_owner_teams():
+    """The agents of this release keep their owner teams (owner team = who maintains the agent)."""
+    declared = _catalog_declarations()
+    assert {name: doc["owner_team"] for name, (_, _, doc) in declared.items()} == EXPECTED_OWNERS
+
+
+def test_shared_skill_lives_under_shared():
+    assert (AGENTS_DIR / "_shared/skills/esmeralda-rules/SKILL.md").is_file()
+    assert not (REPO_ROOT / "integrations/scion/templates").exists(), "templates moved to apps/factory/agents/"
+    assert not (REPO_ROOT / "integrations/scion/skills").exists(), "the skill moved to apps/factory/agents/_shared/"
+
+
+@pytest.mark.parametrize("env", ENVS)
+def test_factory_agents_resolve_with_valid_codes(env: str):
+    """Owner teams exist, agent codes are unique, no name clash with callers or targets."""
+    resolved = catalog.resolve(REPO_ROOT, env)
+    assert set(resolved.factory_agents) == set(EXPECTED_OWNERS)
+    codes = [agent["short"] for agent in resolved.factory_agents.values()]
+    assert len(codes) == len(set(codes))
+    for name, agent in resolved.factory_agents.items():
+        assert agent["owner_team"] in resolved.teams
+        assert name not in resolved.callers and name not in resolved.targets
+        for payer in agent.get("allowed_payers") or []:
+            assert payer in resolved.teams
+
+
+def _enabled(env: str) -> resolver.Resolved:
+    base = catalog.resolve(REPO_ROOT, env)
+    doc = copy.deepcopy(base.document)
+    doc["policy"].setdefault("factory", {})["enabled"] = True
+    return resolver.Resolved(env=env, document=doc, origins=base.origins)
+
+
+@pytest.mark.parametrize("env", ENVS)
+def test_every_team_agent_pair_has_a_valid_unique_service_account(env: str):
+    """One account per (team with a Scion project x agent it may pay for): fa-<team>-<agent>-<env>,
+    a valid GCP id (<= 30 characters) and unique, legacy accounts included."""
+    resolved = _enabled(env)
+    identities = resolver.compile_factory_identities(resolved)
+    teams = [t for t, p in resolved.document["profiles"].items() if (p.get("factory") or {}).get("scion_project")]
+    assert teams == ["esmeralda-contributors"]
+    expected = {f"{t}/{a}" for t in teams for a, agent in resolved.factory_agents.items()
+                if t in (agent.get("allowed_payers") or resolver._internal_teams(resolved.teams))}
+    assert set(identities) == expected
+    ids = [i["service_account_id"] for i in identities.values()]
+    ids += [a["legacy_service_account_id"] for a in resolver.compile_factory_agents(resolved).values()
+            if a.get("legacy_service_account_id")]
+    assert len(ids) == len(set(ids)), "service account ids must be unique"
+    for account_id in ids:
+        assert re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", account_id), account_id
+    for key, identity in identities.items():
+        team, agent = key.split("/")
+        assert identity["service_account_id"].startswith(f"fa-ec-{resolved.factory_agents[agent]['short']}-")
+        assert identity["owner_team"] == EXPECTED_OWNERS[agent]
+        assert identity["principal"] == catalog.factory_identity_ref(team, agent)
+
+
+def test_legacy_role_service_accounts_keep_their_ids():
+    """The 4 first-release SAs keep their account ids, so live environments never recreate them."""
+    declared = _catalog_declarations()
+    for _, (agent, prefix) in LEGACY_ROLE_SAS.items():
+        assert declared[agent][2]["legacy_service_account_id"] == prefix
+    legacy = {n for n, (_, _, d) in declared.items() if d.get("legacy_service_account_id")}
+    assert legacy == {agent for agent, _ in LEGACY_ROLE_SAS.values()}, "only the first-release agents keep one"
+
+
+def test_teams_registry_retires_factory_and_adds_architecture_security_and_contributors():
+    resolved = catalog.resolve(REPO_ROOT, "dev")
+    assert "factory" not in resolved.teams, "factory is the integration name, not a team"
+    assert resolved.teams["architecture"]["cost_centers"] == ["cc-architecture"]
+    assert resolved.teams["security"]["cost_centers"] == ["cc-security"]
+    assert resolved.teams["esmeralda-contributors"]["cost_centers"] == ["cc-esmeralda-contributors"]
+    assert resolved.document["profiles"]["esmeralda-contributors"]["factory"] == {
+        "scion_project": "esmeralda-contributors", "short": "ec"}
+    assert "factory" not in (resolved.document["profiles"].get("cx") or {}), "cx is only a docs example"
+    assert not (CATALOG_TEAMS / "factory").exists()
+    assert "factory-llm" not in resolved.targets
+
+
+def test_resolver_rejects_bad_factory_agents():
+    """Unknown owner or payer team, duplicate agent codes, an account id over 30 characters: errors."""
+    base = catalog.resolve(REPO_ROOT, "dev")
+    doc = copy.deepcopy(base.document)
+    doc["factory_agents"]["esmeralda-architect"]["owner_team"] = "nobody"
+    doc["factory_agents"]["esmeralda-architect"]["allowed_payers"] = ["ghost", "esmeralda-contributors"]
+    doc["factory_agents"]["esmeralda-reviewer"]["short"] = "bld"
+    doc["factory_agents"]["esmeralda-lead"]["short"] = "leadlong"
+    doc["profiles"]["esmeralda-contributors"]["factory"]["short"] = "ec1234"
+    # fa-ec1234-leadlong-<env> exceeds 30 characters for a long environment name.
+    problems = resolver._check_factory_agents(doc, base.origins, "longerenvname")
+    text = "\n".join(problems)
+    assert "unknown owner_team 'nobody'" in text
+    assert "unknown team 'ghost' in allowed_payers" in text
+    assert "agent code 'bld' is also the code of" in text
+    assert "is also the id of" in text  # reviewer and builder now share fa-ec1234-bld-<env>
+    assert "'fa-ec1234-leadlong-longerenvname'" in text and "is not a valid GCP account id" in text
+
+
+def test_external_sources_may_not_declare_factory_agents():
+    from esmeralda.catalog import merge
+
+    assert "factory_agents" in merge.AUTHORIZATION_SECTIONS
+    assert "factory" in merge.AUTHORIZATION_FIELDS["profiles"]
+
+
+# ── compiled catalog (.resolved) ───────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("env", ENVS)
+def test_team_agent_accounts_bill_the_paying_team_and_legacy_ones_the_owner(env: str):
+    """principal_teams: each (team x agent) SA -> the paying team; legacy SAs -> the owner team."""
+    resolved = _enabled(env)
+    rows = {row["principal"]: row for row in resolver.compile_attribution(resolved)["principal_teams"]}
+    for key, identity in resolver.compile_factory_identities(resolved).items():
+        team, agent = key.split("/")
+        assert rows[identity["principal"]] == {
+            "principal": identity["principal"],
+            "principal_type": "service_account",
+            "caller": agent,
+            "team": team,
+            "cost_centers": list(resolved.teams[team]["cost_centers"]),
+        }
+    for name, agent in resolver.compile_factory_agents(resolved).items():
+        assert agent["quota"]["tokens_per_minute"] > 0
+        internal = resolver._internal_teams(resolved.teams)
+        assert agent["allowed_payers"] == internal
+        if agent.get("legacy_principal"):
+            assert rows[agent["legacy_principal"]]["team"] == EXPECTED_OWNERS[name]
+            assert agent["legacy_service_account_id"].endswith(f"-{env}")
+
+
+def test_factory_refs_match_the_iap_egress_mapping():
+    """The principal references are what the iap-egress units build from the L3 map outputs."""
+    assert catalog.factory_agent_ref("esmeralda-builder") == "layer-3-security:factory_esmeralda_builder_sa_email"
+    assert catalog.factory_identity_ref("esmeralda-contributors", "esmeralda-security-reviewer") == (
+        "layer-3-security:factory_esmeralda_contributors_esmeralda_security_reviewer_sa_email"
+    )
+    pattern = re.compile(r"^[a-z0-9_./-]+:[a-z0-9_]+$")  # iap-egress ref_pattern: unresolved refs fail the plan
+    for name in EXPECTED_OWNERS:
+        assert pattern.match(catalog.factory_agent_ref(name))
+        assert pattern.match(catalog.factory_identity_ref("esmeralda-contributors", name))
+    legacy = '"layer-3-security:factory_${replace(name, "-", "_")}_sa_email" => email'
+    pairs = '"layer-3-security:factory_${replace(replace(key, "/", "_"), "-", "_")}_sa_email" => email'
+    for env in LIVE_ENVS:
+        code = (LIVE / env / "layer-5-workloads/iap-egress/terragrunt.hcl").read_text()
+        assert legacy in code and pairs in code, env
+        assert "dependency.security.outputs.factory_identity_emails" in code, env
+        assert "factory_agent_owners = [" in code, env
+
+
+# ── Terraform: layer 3 ─────────────────────────────────────────────────────────
+
+
 def test_enable_agent_factory_defaults_to_false_and_gates_every_resource():
     """enable_agent_factory = false must produce zero resources in 3-security."""
     variables = {name: body for _, name, body in _tf_blocks(VARIABLES_TF.read_text(), "variable")}
@@ -74,10 +282,13 @@ def test_enable_agent_factory_defaults_to_false_and_gates_every_resource():
     assert re.search(r'\bdefault\s*=\s*""', variables["factory_hub_sa_id"])
     assert "factory_project_id" in variables
     assert re.search(r'\bdefault\s*=\s*""', variables["factory_project_id"])
+    assert "factory_agents" in variables and "factory_roles" not in variables
 
     resources = _tf_blocks(FACTORY_TF.read_text(), "resource")
     assert {(rtype, name) for rtype, name, _ in resources} == {
-        ("google_service_account", "factory_role_sa"),
+        ("google_service_account", "factory_identity"),
+        ("google_service_account_iam_member", "factory_identity_hub_token_creator"),
+        ("google_service_account", "factory_agent"),
         ("google_service_account_iam_member", "factory_hub_token_creator"),
     }
 
@@ -88,84 +299,40 @@ def test_enable_agent_factory_defaults_to_false_and_gates_every_resource():
             body,
         ), f"{rtype}.{name} is not gated on var.enable_agent_factory ? ... : {{}}"
 
-    (_, _, binding_body), = [r for r in resources if r[0] == "google_service_account_iam_member"]
-    assert 'var.factory_hub_sa_id != ""' in binding_body
-    assert 'role               = "roles/iam.serviceAccountTokenCreator"' in binding_body
-    assert "google_service_account.factory_role_sa[each.key].name" in binding_body
-    # The member is the Terraform-managed hub account (factory_hub.tf), never a hand-built email string.
-    assert 'member             = "serviceAccount:${google_service_account.factory_hub[0].email}"' in binding_body
+    bindings = {name: body for rtype, name, body in resources if rtype == "google_service_account_iam_member"}
+    for name, target in (("factory_hub_token_creator", "factory_agent"),
+                         ("factory_identity_hub_token_creator", "factory_identity")):
+        body = bindings[name]
+        assert 'var.factory_hub_sa_id != ""' in body
+        assert 'role               = "roles/iam.serviceAccountTokenCreator"' in body
+        assert f"google_service_account.{target}[each.key].name" in body
+        # The member is the Terraform-managed hub account (factory_hub.tf), never a hand-built email string.
+        assert 'member             = "serviceAccount:${google_service_account.factory_hub[0].email}"' in body
+    assert "factory_identities" in variables
 
 
-def test_factory_role_account_ids_and_outputs_match_contract():
-    """All 4 factory roles have valid GCP account IDs (<= 30 chars) and clean outputs."""
-    tf_text = _strip_comments(FACTORY_TF.read_text())
+def test_legacy_role_addresses_move_instead_of_being_destroyed():
+    """moved blocks carry the role-keyed addresses to the agent-keyed ones (no destroy in live envs)."""
+    code = _strip_comments(FACTORY_TF.read_text())
+    for role, (agent, _) in LEGACY_ROLE_SAS.items():
+        for resource, old in (
+            ("google_service_account.factory_agent", "google_service_account.factory_role_sa"),
+            ("google_service_account_iam_member.factory_hub_token_creator",
+             "google_service_account_iam_member.factory_hub_token_creator"),
+        ):
+            assert re.search(
+                rf'moved\s*\{{\s*from\s*=\s*{re.escape(old)}\["{role}"\]\s*to\s*=\s*{re.escape(resource)}\["{agent}"\]',
+                code,
+            ), f"missing moved block {old}[{role!r}] -> {resource}[{agent!r}]"
+
+
+def test_factory_outputs_match_contract():
     outputs = {name: body for _, name, body in _tf_blocks(OUTPUTS_TF.read_text(), "output")}
-
-    assert "factory_role_sa_emails" in outputs
-    assert "google_service_account.factory_role_sa" in outputs["factory_role_sa_emails"]
-
-    for role, (_, account_prefix, output_name) in FACTORY_ROLES.items():
-        assert f'account_id   = "{account_prefix}-${{var.environment}}"' in tf_text
-        for env in ("dev", "prd", "prod"):
-            assert len(f"{account_prefix}-{env}") <= 30, f"{account_prefix}-{env} exceeds GCP 30-char limit"
-        assert output_name in outputs, f"missing layer-3-security output {output_name}"
-        assert f'try(google_service_account.factory_role_sa["{role}"].email, null)' in outputs[output_name]
-
-
-@pytest.mark.parametrize("env", ENVS)
-def test_factory_catalog_parses_cleanly_and_follows_the_env_toggle(env: str):
-    """catalog/teams/factory/ parses cleanly, declares per-role quotas; factory-llm is live only with scion on."""
-    resolved = catalog.resolve(REPO_ROOT, env)
-
-    assert "factory" in resolved.teams
-    assert resolved.teams["factory"]["cost_centers"] == ["cc-platform-factory"]
-    assert "factory" in resolved.document["profiles"]
-    assert resolved.document["profiles"]["factory"]["team"] == "factory"
-
-    security_outputs = {name for _, name, _ in _tf_blocks(OUTPUTS_TF.read_text(), "output")}
-    for _, (caller_name, _, output_name) in FACTORY_ROLES.items():
-        assert caller_name in resolved.callers, f"missing factory caller {caller_name}"
-        caller = resolved.callers[caller_name]
-        assert caller["team"] == "factory"
-        assert caller["agent_gateway"] is False
-        assert caller["identity"] == {
-            "type": "service_account",
-            "ref": f"layer-3-security:{output_name}",
-        }
-        assert output_name in security_outputs
-
-    assert "factory-llm" in resolved.targets
-    target = resolved.targets["factory-llm"]
-    assert target["owner_team"] == "factory"
-    assert target["example"] is (not _scion_enabled(env))
-    for _, (caller_name, _, _) in FACTORY_ROLES.items():
-        grant = target["callers"][caller_name]
-        assert grant["cost_centers"] == ["cc-platform-factory"]
-        assert grant["quota"]["tokens_per_minute"] > 0
-        assert grant["quota"]["requests_per_minute"] > 0
-
-
-@pytest.mark.parametrize("env", ENVS)
-def test_factory_callers_map_to_principal_teams_chargeback_when_enabled(env: str):
-    """Enabling factory-llm compiles all 4 factory role SAs into principal_teams under team factory."""
-    base = catalog.resolve(REPO_ROOT, env)
-    doc = copy.deepcopy(base.document)
-    doc["targets"]["factory-llm"]["example"] = False
-    enabled = resolver.Resolved(env=env, document=doc, origins=base.origins)
-
-    attribution = resolver.compile_attribution(enabled)
-    by_caller = {row["caller"]: row for row in attribution["principal_teams"]}
-
-    for _, (caller_name, _, output_name) in FACTORY_ROLES.items():
-        assert caller_name in by_caller, f"{caller_name} missing from compiled principal_teams"
-        row = by_caller[caller_name]
-        assert row == {
-            "principal": f"layer-3-security:{output_name}",
-            "principal_type": "service_account",
-            "caller": caller_name,
-            "team": "factory",
-            "cost_centers": ["cc-platform-factory"],
-        }
+    assert "factory_agent_emails" in outputs
+    assert "google_service_account.factory_agent" in outputs["factory_agent_emails"]
+    assert "google_service_account.factory_identity" in outputs["factory_identity_emails"]
+    for retired in ("factory_role_sa_emails", "factory_builder_sa_email", "factory_lead_sa_email"):
+        assert retired not in outputs
 
 
 # ── integrations.scion toggle contract ────────────────────────────────────────
@@ -203,63 +370,62 @@ def _scion_enabled(env: str) -> bool:
     return "scion" in _enabled_integrations(env)
 
 
-def _factory_llm_enabled_in_catalog_override(env: str) -> bool:
-    """True when catalog/environments/<env>.yaml clears `example` on the factory-llm target."""
-    override = catalog.resolve(REPO_ROOT, env).targets["factory-llm"]
-    return override["example"] is False
-
-
 @pytest.mark.parametrize("env", LIVE_ENVS)
 def test_integrations_block_shape_and_known_values(env: str):
-    """integrations = { enabled = [...], scion = { runtime, subnet_cidr, hub, roles } } in every env."""
+    """integrations = { enabled = [...], scion = { runtime, subnet_cidr, hub } } in every env."""
     block = _integrations_block(env)
     for name in _enabled_integrations(env):
         assert name in {"scion"}, f"{env}: unknown integration {name!r} in integrations.enabled"
-    for key in ("runtime", "subnet_cidr", "hub", "roles", "network_tag", "service_account_id"):
+    for key in ("runtime", "subnet_cidr", "hub", "network_tag", "service_account_id"):
         assert re.search(rf"\b{key}\s*=", block), f"{env}: integrations.scion.{key} missing"
+    assert not re.search(r"\broles\s*=", block), f"{env}: agents come from the catalog, not integrations.scion.roles"
     runtime = re.search(r'\bruntime\s*=\s*"([a-z]+)"', block).group(1)
     assert runtime in {"vm", "gke"}, f"{env}: integrations.scion.runtime must be vm or gke"
-    roles = re.findall(r'"([a-z-]+)"', re.search(r"\broles\s*=\s*\[([^\]]*)\]", block).group(1))
-    assert set(roles) <= set(FACTORY_ROLES), f"{env}: unknown factory roles {set(roles) - set(FACTORY_ROLES)}"
     if _scion_enabled(env):
         assert runtime == "vm", f"{env}: only runtime = vm is wired for the scion integration"
         hub_sa = re.search(r'\bservice_account_id\s*=\s*"([^"]*)"', block).group(1)
         assert hub_sa, f"{env}: scion needs integrations.scion.hub.service_account_id (hub SA account ID)"
         assert "@" not in hub_sa, f"{env}: hub.service_account_id is an account ID, not an email"
+    env_yaml = (LIVE / env / "env.yaml").read_text()
+    assert f'catalog/.resolved/{env}.json")), "factory_agents", {{}})' in env_yaml, env
 
 
 @pytest.mark.parametrize("env", LIVE_ENVS)
-def test_scion_integration_matches_catalog_factory_llm(env: str):
-    """scion in integrations.enabled <=> catalog/environments/<env>.yaml enables factory-llm (example: false)."""
-    assert _scion_enabled(env) == _factory_llm_enabled_in_catalog_override(env), (
-        f"{env}: integrations.enabled has scion={_scion_enabled(env)} but the catalog factory-llm target has "
-        f"example={not _factory_llm_enabled_in_catalog_override(env)}; set `factory-llm: {{ example: false }}` "
-        f"in catalog/environments/{env}.yaml exactly when scion is enabled"
+def test_scion_integration_matches_catalog_factory_policy(env: str):
+    """scion in integrations.enabled <=> catalog policy.factory.enabled for the environment."""
+    enabled = resolver.factory_enabled(catalog.resolve(REPO_ROOT, env).policy)
+    assert _scion_enabled(env) == enabled, (
+        f"{env}: integrations.enabled has scion={_scion_enabled(env)} but the catalog has policy.factory.enabled="
+        f"{enabled}; set `policy: {{ factory: {{ enabled: true }} }}` in catalog/environments/{env}.yaml exactly "
+        "when scion is enabled"
     )
 
 
 def test_prd_has_no_integrations_enabled():
     """prd keeps every integration off: zero factory resources, callers and principal_teams rows."""
     assert _enabled_integrations("prd") == []
+    committed = json.loads((REPO_ROOT / "catalog/.resolved/prd.json").read_text())
+    assert committed["factory_agents"] == {}
+    assert committed["factory_identities"] == {} and committed["factory_projects"] == {}
+    callers = {row["caller"] for row in committed["attribution"]["principal_teams"]}
+    assert not callers & set(EXPECTED_OWNERS)
 
 
 @pytest.mark.parametrize("env", LIVE_ENVS)
-def test_committed_principal_teams_follow_the_scion_toggle(env: str):
-    """Factory role SAs are principal_teams rows (team factory) exactly when scion is enabled."""
+def test_committed_factory_agents_follow_the_scion_toggle(env: str):
+    """Factory agents are compiled (and principal_teams rows) exactly when scion is enabled."""
     committed = json.loads((REPO_ROOT / f"catalog/.resolved/{env}.json").read_text())
-    by_caller = {row["caller"]: row for row in committed["attribution"]["principal_teams"]}
-    assert "factory-llm" not in committed.get("external_targets", {}), "factory-llm registers no Agent Registry entry"
-    for _, (caller_name, _, output_name) in FACTORY_ROLES.items():
+    rows = {row["principal"]: row for row in committed["attribution"]["principal_teams"]}
+    callers = {row["caller"] for row in rows.values()}
+    for name, team in EXPECTED_OWNERS.items():
         if _scion_enabled(env):
-            assert by_caller.get(caller_name) == {
-                "principal": f"layer-3-security:{output_name}",
-                "principal_type": "service_account",
-                "caller": caller_name,
-                "team": "factory",
-                "cost_centers": ["cc-platform-factory"],
-            }
+            assert committed["factory_agents"][name]["owner_team"] == team
+            identity = committed["factory_identities"][f"esmeralda-contributors/{name}"]
+            assert rows[identity["principal"]]["team"] == "esmeralda-contributors", "the paying team"
+            assert identity["owner_team"] == team
         else:
-            assert caller_name not in by_caller
+            assert name not in committed["factory_agents"]
+            assert name not in callers
 
 
 @pytest.mark.parametrize("env", LIVE_ENVS)
@@ -275,20 +441,20 @@ def test_factory_units_derive_the_toggle_from_integrations(env: str):
 
     sec = _strip_comments((LIVE / env / "layer-3-security/terragrunt.hcl").read_text())
     assert "try(local.env_vars.locals.integrations.scion.hub, {})" in sec
-    assert 'factory_hub_sa_id    = try(local.factory_hub.service_account_id, "")' in sec
+    assert 'factory_hub_sa_id = try(local.factory_hub.service_account_id, "")' in sec
     assert ".iam.gserviceaccount.com" not in sec, "layer 3 creates the hub account; never hand-build its email"
-    assert "integrations.scion.roles" in sec and "integrations.scion.runtime" in sec
+    assert "integrations.scion.runtime" in sec and "integrations.scion.roles" not in sec
+    assert "local.env_vars.locals.catalog_factory_agents" in sec
+    assert "local.env_vars.locals.catalog_factory_identities" in sec
 
     gw = _strip_comments((LIVE / env / "layer-5-workloads/apigee/capabilities/llm-gateway/terragrunt.hcl").read_text())
-    assert "local.factory_enabled ? sort(values(try(dependency.security.outputs.factory_role_sa_emails, {}))) : []" in gw
-    assert 'email => "esmeralda-${role}"' in gw
-    assert "factory_role_sa_emails = {}" in gw, "mock factory_role_sa_emails so fresh envs plan"
-
-
-def test_role_workload_names_are_the_catalog_callers():
-    """llm-gateway records esmeralda-<role> as the workload: it must be the role's catalog caller name."""
-    for role, (caller_name, _, _) in FACTORY_ROLES.items():
-        assert caller_name == f"esmeralda-{role}"
+    assert "local.factory_enabled ? sort(values(try(dependency.security.outputs.factory_agent_emails, {}))) : []" in gw
+    assert "for agent, email in try(dependency.security.outputs.factory_agent_emails, {}) : email => agent" in gw
+    identities = "try(dependency.security.outputs.factory_identity_emails, {})"
+    assert f"local.factory_enabled ? sort(values({identities})) : []" in gw
+    assert f'for key, email in {identities} : email => split("/", key)[1]' in gw
+    assert "factory_agent_emails    = {}" in gw, "mock the outputs so fresh envs plan"
+    assert "factory_identity_emails = {}" in gw, "mock the outputs so fresh envs plan"
 
 
 def test_retired_sandbox_identity_is_gone_and_runtime_is_validated():
@@ -315,3 +481,81 @@ def test_llm_gateway_module_merges_caller_workloads():
     main = (mod / "main.tf").read_text()
     assert "[for principal, name in var.caller_workloads : \"${principal}=${name}\"]" in main
     assert "join(\",\", sort(local.caller_workload_pairs))" in main
+
+
+# ── Scion Hub sync (integrations/scion/scripts/sync_hub.py) ───────────────────
+
+
+def _sync_hub():
+    import importlib.util
+
+    path = REPO_ROOT / "integrations/scion/scripts/sync_hub.py"
+    spec = importlib.util.spec_from_file_location("sync_hub", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_sync_hub_discovers_agents_from_the_catalog_and_maps_their_service_accounts():
+    """sync_hub publishes one template and one FACTORY_SA_<AGENT> per catalog factory agent."""
+    hub = _sync_hub()
+    agents = hub.load_factory_agents("dev")
+    assert set(agents) == set(EXPECTED_OWNERS)
+    assert hub.SKILL_DIR == AGENTS_DIR / "_shared/skills/esmeralda-rules"
+    for name, agent in agents.items():
+        assert hub.template_dir(agent) == AGENTS_DIR / name
+    projects = hub.load_factory_projects("dev")
+    # A team project: every agent runs as that team's own account for it.
+    team_accounts = hub.project_service_accounts("esmeralda-contributors", projects, agents)
+    mapping = hub.agent_sa_mapping(team_accounts, "esm-dev-factory-mock")
+    assert mapping["FACTORY_SA_ESMERALDA_SECURITY_REVIEWER"] == (
+        "fa-ec-secrev-dev@esm-dev-factory-mock.iam.gserviceaccount.com"
+    )
+    assert len(mapping) == len(EXPECTED_OWNERS)
+    # Any other project: only the legacy per-agent accounts.
+    assert hub.project_service_accounts("esmeralda", projects, agents) == {
+        agent: f"{prefix}-dev" for agent, prefix in LEGACY_ROLE_SAS.values()}
+    with pytest.raises(ValueError, match="policy.factory.enabled"):
+        hub.load_factory_agents("prd")
+
+
+def test_lead_dispatches_children_with_their_own_service_account():
+    """The lead knows every agent and passes each child's FACTORY_SA_<AGENT>, never --role full."""
+    hub = _sync_hub()
+    playbook = (AGENTS_DIR / "esmeralda-lead/agents.md").read_text()
+    for name in EXPECTED_OWNERS:
+        if name == "esmeralda-lead":
+            continue
+        assert name in playbook, f"the lead playbook doesn't mention {name}"
+        assert hub.agent_env_var(name) in playbook, f"the lead playbook doesn't use {hub.agent_env_var(name)}"
+    assert "--role baseline" in playbook
+    assert "ESMERALDA_BUILDER_SA" not in playbook and "ESMERALDA_REVIEWER_SA" not in playbook
+
+
+def test_team_scion_projects_are_the_billing_boundary():
+    """A team declares its Scion project; it compiles to factory_projects and sync_hub bills it to the team."""
+    committed = json.loads((REPO_ROOT / "catalog/.resolved/dev.json").read_text())
+    project = committed["factory_projects"]["esmeralda-contributors"]
+    assert {k: project[k] for k in ("team", "cost_centers", "default_cost_center")} == {
+        "team": "esmeralda-contributors",
+        "cost_centers": ["cc-esmeralda-contributors"],
+        "default_cost_center": "cc-esmeralda-contributors",
+    }
+    assert set(project["agents"]) == set(EXPECTED_OWNERS)
+    assert list(committed["factory_projects"]) == ["esmeralda-contributors"], "cx is only a docs example"
+    assert json.loads((REPO_ROOT / "catalog/.resolved/prd.json").read_text())["factory_projects"] == {}
+    hub = _sync_hub()
+    projects = hub.load_factory_projects("dev")
+    assert hub.billing_env("esmeralda-contributors", projects) == {
+        "ESMERALDA_BILLED_TEAM": "esmeralda-contributors",
+        "ESMERALDA_BILLED_COST_CENTER": "cc-esmeralda-contributors",
+    }
+    assert hub.billing_env("some-other-project", projects) == {}
+
+
+def test_two_teams_may_not_share_a_scion_project():
+    base = catalog.resolve(REPO_ROOT, "dev")
+    doc = copy.deepcopy(base.document)
+    doc["profiles"]["ai-coe"]["factory"] = {"scion_project": "esmeralda-contributors", "short": "ai"}
+    problems = resolver._check_factory_agents(doc, base.origins, "dev")
+    assert any("also the Scion project of team" in p for p in problems)

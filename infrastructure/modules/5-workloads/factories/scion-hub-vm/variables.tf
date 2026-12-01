@@ -41,7 +41,7 @@ variable "network_tag" {
 }
 
 variable "hub_service_account_email" {
-  description = "Service account the hub VM runs as (layer-3 output factory_hub_vm_sa_email: tokenCreator on each factory role SA, repository-scoped Artifact Registry reader, logging/monitoring/trace writer, no model or IAM admin role)."
+  description = "Service account the hub VM runs as (layer-3 output factory_hub_vm_sa_email: tokenCreator on each factory agent SA, repository-scoped Artifact Registry reader, logging/monitoring/trace writer, no model or IAM admin role)."
   type        = string
 }
 
@@ -119,7 +119,7 @@ variable "model_location" {
 }
 
 variable "default_identity_mode" {
-  description = "Hub-wide default GCP identity mode for new agents: block (default; projects assign a factory role SA), assign or passthrough (agents act as the VM: not recommended)."
+  description = "Hub-wide default GCP identity mode for new agents: block (default; projects assign a factory agent SA), assign or passthrough (agents act as the VM: not recommended)."
   type        = string
   default     = "block"
 
