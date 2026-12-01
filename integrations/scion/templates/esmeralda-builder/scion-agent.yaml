@@ -1,5 +1,5 @@
 schema_version: "1"
-description: "Esmeralda issue builder — implements one GitHub issue in an isolated clone, runs offline verification, and produces a review-ready branch or patch"
+description: "Esmeralda issue builder — reads one upstream GitHub issue, implements it in the project's clone (a fork), runs offline verification, and opens a pull request on that fork"
 
 agent_instructions: agents.md
 system_prompt: system-prompt.md
@@ -10,6 +10,12 @@ model: gemini-3.7-flash
 max_turns: 60
 max_model_calls: 120
 max_duration: "45m"
+
+# Public upstream repository the issues are read from (read-only). Override per
+# project with a Hub env var of the same name. The fork the PR goes to is the
+# project's own repository (the clone's `origin`), never hardcoded here.
+env:
+  ESMERALDA_UPSTREAM_REPO: "google/esmeralda"
 
 skills:
   - uri: esmeralda-rules

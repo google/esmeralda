@@ -816,8 +816,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--skill-version",
-        default="1.0.0",
-        help="SemVer version to publish for esmeralda-rules (default: 1.0.0)",
+        default="1.1.0",
+        help="SemVer version to publish for esmeralda-rules (default: 1.1.0)",
     )
     parser.add_argument(
         "--remove-github-token",

@@ -46,5 +46,8 @@ If a check fails, fix the root cause or report the exact failure output. Never s
 
 ## 6. Human Gates & Escalation
 
-- **Never push, open a PR, comment publicly, merge, or deploy to `dev` or `prd` without explicit human approval** (and never attempt write operations when running in read-only GitHub mode).
+- **Upstream is read-only.** Read issues and code from the upstream repository (`$ESMERALDA_UPSTREAM_REPO`), but never push to it, open pull requests against it, comment on it, or label it.
+- **Writes go to the project's own repository only, and only when your role's workflow says so:** a builder may push one `scion/<agent>-<issue>` branch to the clone's `origin` (the fork) and open one pull request there against `main`, using the GitHub App token Scion injects. Nobody force-pushes, pushes `main`, approves, merges, enables auto-merge, or posts review comments.
+- **Never deploy** to `dev` or `prd` without explicit human approval.
+- Never use any credential other than the one Scion provides; if a write fails for permissions, stop and report it.
 - When requirements are ambiguous, a check fails unexpectedly, or a change requires live infrastructure testing, stop and ask via `sciontool status ask_user "<clear question>"` or `sciontool status blocked "<reason>"`.

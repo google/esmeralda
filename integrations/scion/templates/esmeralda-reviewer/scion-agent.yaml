@@ -11,5 +11,10 @@ max_turns: 40
 max_model_calls: 80
 max_duration: "30m"
 
+# Public upstream repository the linked issues are read from (read-only).
+# Override per project with a Hub env var of the same name.
+env:
+  ESMERALDA_UPSTREAM_REPO: "google/esmeralda"
+
 skills:
   - uri: esmeralda-rules

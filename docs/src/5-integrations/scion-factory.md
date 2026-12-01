@@ -157,6 +157,17 @@ For a single-node Scion Hub (`v0.4.0-preview.5+`) running inside or connected to
 
 For every step from an empty environment to a working hub (apply order, Shared VPC changes to the installer, image and Hub UI gotchas, verification and teardown), follow the **[6.2 Scion-on-VM Bootstrap Runbook](scion-bootstrap-runbook.md)**.
 
+### Issue-driven loop (upstream issue → fork PR)
+
+Once the GitHub App is installed on your fork and bound to a Scion project created from that fork, a human can run the first end-to-end loop by hand from the Hub UI, with no webhooks or schedules:
+
+1. Pick an issue on the public upstream repository (`ESMERALDA_UPSTREAM_REPO`, default `google/esmeralda` in the templates).
+2. Start **`esmeralda-builder`** for a small issue (task: `Implement upstream issue #<N> ...`) or **`esmeralda-lead`** for a bigger one. The builder reads the issue read-only, implements it in its clone of the fork, runs the offline checks, pushes `scion/<agent>-<N>` to the fork with the short-lived GitHub App installation token, and opens a PR on the fork against `main` that links the upstream issue. The lead plans the issue and starts one builder per slice with `scion start -t esmeralda-builder --role baseline` from inside its container; this needs the lead to run with agent role `full` (Scion `v0.4.0-preview.5`, no experiment flag), otherwise it prints ready-to-paste builder tasks instead.
+3. Optionally start **`esmeralda-reviewer`** on the fork PR for a review draft (it never posts, approves, or merges).
+4. Merging on the fork and opening the upstream PR stay human steps. Per-role cost shows up in BigQuery under team `factory` (`vw_monthly_agent_chargeback`) when each role runs with its own service account.
+
+The Hub UI steps (project creation, installation binding, per-role service accounts, agent roles) and ready-made task texts are in [`integrations/scion/README.md`](../../../integrations/scion/README.md).
+
 ---
 
 ## 5. Target Production Architecture: Private GKE Autopilot + Agent Engine
