@@ -7,7 +7,7 @@ Every agent runs inside an isolated Scion container with:
 - **Explicit GCP identity (`assign` mode):** agents impersonate a dedicated factory service account via Scion's metadata server emulation — no static keys, no host-VM passthrough.
 - **Governed model traffic:** Gemini CLI routes Vertex AI requests through Esmeralda's Apigee `llm-gateway` (`GOOGLE_VERTEX_BASE_URL`), enforcing caller identity, per-role token quotas, and chargeback attribution.
 - **Shared engineering guardrails:** the `esmeralda-rules` skill is published to the Hub Skill Bank and attached to every role template.
-- **Human-in-the-loop gates:** agents default to read-only GitHub access (no write token required) and never push, merge, or deploy to live environments without human approval.
+- **Human-in-the-loop gates:** upstream is read-only; a builder writes only a `scion/<agent>-<issue>` branch and a pull request on the project's own repository (a fork) with the GitHub App installation token, and nothing is merged or deployed to live environments without human approval.
 
 ## Directory Layout
 
@@ -90,4 +90,50 @@ Running `sync_hub.py` only registers configuration (project env vars, GCP servic
 | `GOOGLE_CLOUD_LOCATION` | `global` (`--vertex-location`) | Vertex AI location |
 | `NODE_EXTRA_CA_CERTS` | `/etc/esmeralda/internal-ca.pem` (`--extra-ca-certs`) | Internal CA bundle for TLS verification when applicable |
 
-Pass `--remove-github-token` if you want `sync_hub.py` to also verify that no project-level `GITHUB_TOKEN` secret is stored (enforcing the read-only GitHub default).
+Pass `--remove-github-token` if you want `sync_hub.py` to also verify that no project-level `GITHUB_TOKEN` secret is stored (so agents only ever get the short-lived GitHub App installation token, or no GitHub write access at all).
+
+## Issue-Driven Loop (Upstream Issue → Fork PR)
+
+The first loop is started by hand: a human picks an issue on the public upstream repository and starts an agent in the Hub UI. No webhooks or schedules are involved.
+
+```mermaid
+flowchart LR
+    Human["Human picks upstream issue #N"] --> UI["Hub UI: start agent<br/>(template + task)"]
+    UI --> Builder["esmeralda-builder"]
+    UI --> Lead["esmeralda-lead"]
+    Lead -->|"scion start -t esmeralda-builder"| Builder
+    Builder -->|"read-only"| Up["upstream issue #N"]
+    Builder -->|"push scion/agent-N + gh pr create"| Fork["PR on the fork (base main)"]
+    Fork --> Reviewer["esmeralda-reviewer<br/>(review draft only)"]
+    Reviewer --> Human2["Human reviews, merges on the fork,<br/>opens the upstream PR"]
+```
+
+**What each role does**
+
+| Role | Reads | Writes |
+|---|---|---|
+| `esmeralda-builder` | Upstream issue `#N` (`gh issue view N -R $ESMERALDA_UPSTREAM_REPO`, or the public REST API without a token) | One branch `scion/<agent>-<N>` on the clone's `origin` (the fork) and one PR there against `main`, linking the upstream issue (no closing keywords). Never pushes upstream, never merges. |
+| `esmeralda-lead` | Upstream issue `#N`, the code | A plan; starts one `esmeralda-builder` per slice (and optionally an `esmeralda-reviewer` per PR) with `scion start ... --role baseline` from inside its container. Writes no code. |
+| `esmeralda-reviewer` | The PR on the fork and the upstream issue | A review draft in its final message (`/tmp/review-<pr>.md`); never posts, approves, or merges. |
+
+`ESMERALDA_UPSTREAM_REPO` defaults to `google/esmeralda` in the templates' `env` and can be overridden with a project env var in the Hub (or by naming another `owner/repo` in the task). The fork is never configured: it is whatever repository the Scion project was created from.
+
+**How the pieces work in Scion `v0.4.0-preview.5`**
+
+- **GitHub token:** when the project is bound to a GitHub App installation, Scion injects a short-lived installation token (`GITHUB_TOKEN`, refreshed by `sciontool`), wires git through `sciontool credential-helper`, and wraps `gh` so it always uses the fresh token. The token only covers the project's own repository, which is why the upstream issue is read with `gh` or, failing that, the public REST API without a token, and why pushing upstream fails even if an agent tried.
+- **Delegation (lead → builders):** an agent can start other agents in the same project with the `scion` CLI in its container; the CLI uses the agent's own Hub token and the injected `SCION_HUB_ENDPOINT` / `SCION_PROJECT_ID`. No experiment flag is needed (the separate `hub.agent_delegation` experiment is about user-to-agent grants, not sub-agents). Creating agents needs the agent role **`full`** (scope `project:agent:create`); a child gets at most its parent's role and at most the project's **Maximum Agent Role**. The lead starts builders with `--role baseline`, which can report status but cannot start agents. If the lead was not started with `full`, `scion start` fails and the lead falls back to printing the plan plus ready-to-paste builder tasks for the human.
+- **Per-role identity:** the agent-create form (and `scion start --service-account`) lets you pick a registered GCP service account per agent; the project's **Default Service Account** applies otherwise. The lead passes `--service-account "$ESMERALDA_BUILDER_SA"` / `"$ESMERALDA_REVIEWER_SA"` only when those project env vars are set.
+
+**Hub UI steps (once per fork)**
+
+1. **Create the project from the fork:** **Projects → New Project**, **Workspace Type = Git Repository**, repository URL `https://github.com/<your-user>/esmeralda`, **Workspace Mode = Clone per agent**, leave **GitHub Token** blank.
+2. **Install and bind the GitHub App:** install the App on the fork (Contents RW, Pull requests RW, Metadata RO; Issues are disabled on forks by default, so Issues permission is not needed), click **Discover from GitHub** under **Server Config → GitHub App → Installations** if it does not appear, then bind the installation to the project as a Hub admin: on the project's **GitHub** card click **Bind installation** (or run `scion project github bind --project <project>` from an interactive `scion hub auth login` session; a User Access Token needs both `project:update` and `hub_github_app:update`). Check with `scion project github status` or **Check** on the same card.
+3. **Register service accounts:** in **Project Settings → Project Resources → GCP Service Accounts**, add and **Verify** each role's account (builder, reviewer, lead, dev-tester), then set **Default Service Account = Assign Service Account** with the builder account selected.
+4. **Agent roles:** in **Project Settings**, keep **Maximum Agent Role** at `Full` if the lead should dispatch builders, and set **Default Agent Role** to `Baseline` so agents started by hand cannot start other agents; start the lead with role `Full` explicitly.
+5. **Sync templates and skill:** run `sync_hub.py` (above) so the Hub has the issue-driven templates and `esmeralda-rules` `1.1.0`.
+6. **Start an agent:** **New Agent** in the project, pick the template (`esmeralda-builder` for a small issue, `esmeralda-lead` for a bigger one), pick the role's service account, and paste a task such as:
+   - Builder: `Implement upstream issue #<N> from google/esmeralda. Push branch scion/<agent>-<N> to this project's repository and open a PR there against main linking the upstream issue. Do not push upstream, do not merge.`
+   - Reviewer: `Review PR #<pr> on <your-user>/esmeralda against upstream issue #<N> (google/esmeralda). Produce the review draft only.`
+   - Lead: `Plan upstream issue #<N> from google/esmeralda into builder-sized slices and dispatch esmeralda-builder agents (role baseline) for them; report the PR URLs.`
+
+Merging on the fork and opening the final pull request on upstream stay human steps.
