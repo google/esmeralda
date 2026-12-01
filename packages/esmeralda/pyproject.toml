@@ -69,3 +69,4 @@ packages = ["src/esmeralda"]
 
 [tool.hatch.build.targets.sdist]
 include = ["src/esmeralda", "README.md", "pyproject.toml"]
+
