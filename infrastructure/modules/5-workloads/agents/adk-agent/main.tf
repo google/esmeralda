@@ -375,7 +375,7 @@ resource "null_resource" "runtime_config_sync" {
 
   provisioner "local-exec" {
     command = <<EOT
-      echo "🔗 Syncing runtime gateway and agent dependencies for ${local.agent_name}..."
+      echo "🔗 Syncing runtime gateway and agent dependencies for ${local.yaml_name}..."
       # This mimics updating the local environment config or calling a centralized config service
       echo "GATEWAY_MCP_URL=${var.gateway_mcp_url}" > .env.runtime
       echo "A2A_AGENT_URL=${var.a2a_agent_url}" >> .env.runtime
