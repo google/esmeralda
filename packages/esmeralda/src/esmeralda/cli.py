@@ -39,7 +39,7 @@ Repository & platform operations (backed by ``esmeralda.ops``):
 * ``esmeralda lock [PKG...] [--dry-run] | esmeralda lock --check``
 * ``esmeralda lock --terraform | esmeralda lock --terraform --check``
 * ``esmeralda release status|promote [--version vX.Y.Z --source dev-<sha> [--verified DATE] [--dry-run]] [--json]``
-* ``esmeralda verify [--env dev|prd] [--scenario mortgage|store|all] [--probe <name>] [--skip-query]
+* ``esmeralda verify [--env dev|prd] [--scenario store|all] [--probe <name>] [--skip-query]
   [--skip-catalog] [--catalog-strict] [--partner] [--model-armor] [--json]``
 * ``esmeralda logs <target> [--env dev|prd] [--minutes 30] [--severity DEFAULT] [--limit 50] [--json]``
 * ``esmeralda contracts [--section all|entrypoint|gateway_adapter|agent_card|env_yaml] [--json]``
@@ -1076,7 +1076,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     build_p.add_argument(
         "target", nargs="?",
-        help="agents | services | images | package | an image (e.g. legacy-dms, cx-mortgage-orchestrator)",
+        help="agents | services | images | package | an image (e.g. orders, support-assistant)",
     )
     build_p.add_argument("--tag", help="mutable tag (default: $BUILD_TAG or dev-latest); :dev-<gitsha> is always added")
     build_p.add_argument("--skip-tests", action="store_true", help="don't run the tests before agent builds")
@@ -1148,9 +1148,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     verify.add_argument(
         "--scenario",
-        choices=["mortgage", "store", "all"],
-        default="mortgage",
-        help="verification scenario: mortgage (default), store (Garimpo), or all",
+        choices=["store", "all"],
+        default="store",
+        help="verification scenario: store (Garimpo, default) or all",
     )
     verify.add_argument("--probe", help="filter gateway conformance check to a specific host or probe kind")
     verify.add_argument(
@@ -1184,7 +1184,7 @@ def _parser() -> argparse.ArgumentParser:
         "logs",
         help="fetch recent Cloud Logging entries for an agent or MCP service (tracebacks collapsed, deduplicated)",
     )
-    logs_p.add_argument("target", help="agent or MCP service name (e.g. cx-mortgage-orchestrator, legacy-dms)")
+    logs_p.add_argument("target", help="agent or MCP service name (e.g. support-assistant, orders)")
     logs_p.add_argument("--minutes", type=int, default=30, help="look-back window in minutes (default: 30)")
     logs_p.add_argument("--severity", default="DEFAULT", help="minimum log severity (default: DEFAULT)")
     logs_p.add_argument("--limit", type=int, default=50, help="maximum distinct entries (default: 50)")

@@ -9,5 +9,5 @@ overrides: {}
 # Example: no test VM access in prd.
 # overrides:
 #   targets:
-#     legacy-dms:
+#     orders:
 #       callers: { test-vm: null }

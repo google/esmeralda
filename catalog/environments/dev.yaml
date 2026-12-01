@@ -18,24 +18,20 @@ environment: dev
 # (default: dev) accept it.
 overrides:
   targets:
-    corporate-email:
-      callers: { apigee-partner-mcp: {} }
-    income-verification:
-      # Served through the Envoy adapter in dev (env.yaml gateways.host_rules), which forwards the
-      # caller's own token, so the caller guard still sees and bills the real caller.
-      gateway: envoy
-      callers: { apigee-partner-mcp: {} }
-    # Online store MCP servers: routed through Envoy in dev for usage metering and caller token forwarding.
+    # Garimpo MCP servers: routed through Envoy in dev for usage metering and caller token forwarding.
+    # orders and notifications are also exposed through the Apigee partner-mcp front door.
     knowledge-base:
       gateway: envoy
     orders:
       gateway: envoy
+      callers: { apigee-partner-mcp: {} }
     customers:
       gateway: envoy
     refunds:
       gateway: envoy
     notifications:
       gateway: envoy
+      callers: { apigee-partner-mcp: {} }
     # Synthetic external (managed: false) target that proves per-target Agent Gateway egress for
     # targets Esmeralda doesn't deploy: it gets its own Agent Registry entry and a roles/iap.egressor
     # list with the specialist only. Nothing serves the host, so an allowed call reaches the entry
@@ -50,7 +46,7 @@ overrides:
       deploy: { managed: false, endpoint: "https://external-probe.{domain}" }
       gateway: agent_gateway
       callers:
-        ai-coe-mortgage-specialist: {}
+        order-ops-specialist: {}
       observability:
         usage_sources: [gateway]
     # Apigee model gateway (llm-gateway proxy, env.yaml governance.capabilities.model_gateway =
@@ -68,8 +64,6 @@ overrides:
       gateway: apigee
       serving: { token: id }
       callers:
-        cx-mortgage-orchestrator: {}
-        ai-coe-mortgage-specialist: {}
         support-assistant: {}
         order-ops-specialist: {}
       observability:
@@ -77,5 +71,5 @@ overrides:
 # Examples:
 # overrides:
 #   targets:
-#     cx-mortgage-orchestrator:
+#     support-assistant:
 #       serving: { timeout: 900 }

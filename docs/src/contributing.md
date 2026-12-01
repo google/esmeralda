@@ -109,9 +109,9 @@ and stops the three MCP servers on ports 8001-8003 for you):
 
 ```bash
 # AI CoE specialist (A2A) -> local MCP servers
-uv run esmeralda query --agent-dir apps/agents/ai-coe-mortgage-specialist --local-mcp "Verify Julian Sterling's income"
+uv run esmeralda query --agent-dir apps/agents/order-ops-specialist --local-mcp "What is the status of order ORD-2026-4102?"
 # CX orchestrator -> specialist -> local MCP servers
-uv run esmeralda query --agent-dir apps/agents/cx-mortgage-orchestrator --local-mcp "Verify Julian Sterling's income"
+uv run esmeralda query --agent-dir apps/agents/support-assistant --local-mcp "What is the status of order ORD-2026-4102?"
 ```
 
 If you have a deployed `dev` environment, `make test-e2e ENV=dev` checks the

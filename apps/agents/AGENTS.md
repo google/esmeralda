@@ -14,14 +14,14 @@ Each agent is a uv workspace member (listed in the root `pyproject.toml`) with:
 
 ## ADK vs A2A
 
-| | ADK (`cx-mortgage-orchestrator`) | A2A (`ai-coe-mortgage-specialist`) |
+| | ADK (`support-assistant`) | A2A (`order-ops-specialist`) |
 |---|---|---|
 | `framework` | `google-adk` | `a2a` |
 | Served as | `adk api_server` (Agent Runtime `streamQuery`) | A2A REST server, card from `agent_card` at `/v1/card` |
 | Terraform module | `infrastructure/modules/5-workloads/agents/adk-agent` | `infrastructure/modules/5-workloads/agents/a2a-agent` (+ Agent Registry entry, Cloud SQL task store) |
 | Called by | End users / clients | Other agents, through the entry point |
 
-Orchestrators belong to the CX team (`cx-*`); reusable A2A agents to the AI CoE team (`ai-coe-*`).
+Orchestrators belong to the CX team (`support-assistant`); reusable A2A specialists to the AI CoE team (`order-ops-specialist`).
 
 ## Reaching MCP servers and other agents
 
@@ -31,8 +31,8 @@ the user's token and the `X-API-Key`:
 ```python
 from esmeralda import a2a, mcp
 
-dms = mcp.toolset(os.environ.get("DMS_MCP_URL", "https://legacy-dms.esmeralda.internal/mcp"), prefix="dms")
-specialist = a2a.remote_agent("mortgage_tools_agent", url=os.environ["A2A_AGENT_URL"], description="...")
+orders = mcp.toolset(os.environ.get("ORDERS_MCP_URL", "https://orders.esmeralda.internal/mcp"), prefix="orders")
+specialist = a2a.remote_agent("order_ops_specialist", url=os.environ["ORDER_OPS_A2A_URL"], description="...")
 ```
 
 - URLs come from `agent.yaml` `env` (`https://<name>.esmeralda.internal[/mcp]`) and `local_env` (`http://localhost:800x/mcp`). Never hardcode `run.app` or Reasoning Engine URLs, and never mint tokens by hand.
@@ -43,5 +43,5 @@ specialist = a2a.remote_agent("mortgage_tools_agent", url=os.environ["A2A_AGENT_
 - `make test-agents`: agent + library unit tests.
 - `make query AGENT=<dir>`: in-process query with the local MCP servers started for you. `make serve AGENT=<dir> [WEB=1]`: local server as in the container.
 - Build and deploy one agent: `uv run esmeralda build <agent>` (runs the tests first unless `--skip-tests`), then `uv run esmeralda deploy agents/<agent> --env <env>`.
-- After deploying: `make query AGENT=cx-mortgage-orchestrator TARGET=remote ENV=<env>` must return an answer.
+- After deploying: `make query AGENT=support-assistant TARGET=remote ENV=<env>` must return an answer.
 - A new agent also needs: a workspace member entry, an `Image` entry in `AGENTS` of `packages/esmeralda/src/esmeralda/ops/build.py` (for `esmeralda build`), `build-<agent>` / `deploy-<agent>` Make aliases, a unit under `infrastructure/live/<env>/layer-5-workloads/agents/`, and an entry in `env.yaml` `catalog` (+ dependency in `gateways/direct`).

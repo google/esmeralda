@@ -104,7 +104,7 @@ def test_llm_gateway_unit_maps_every_catalog_caller(env):
 @pytest.mark.parametrize("env", LIVE_ENVS)
 @pytest.mark.parametrize(
     "agent",
-    ["cx-mortgage-orchestrator", "ai-coe-mortgage-specialist", "support-assistant", "order-ops-specialist"],
+    ["support-assistant", "order-ops-specialist"],
 )
 def test_agents_call_the_catalog_gateway_url(env, agent):
     """ESMERALDA_MODEL_GATEWAY_URL is the catalog URL, set only when the capability is "apigee"."""

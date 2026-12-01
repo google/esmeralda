@@ -83,7 +83,7 @@ A gateway and a network path are only useful if both sides speak the same langua
 | **A2A (Agent2Agent)** | Agent-to-agent delegation: discovery through an agent card, then task messages | Agent card at `https://<agent>.esmeralda.internal/v1/card`; messages at `/v1/message:send` and `/v1/message:stream` | [a2a-protocol.org](https://a2a-protocol.org/) |
 | **MCP (Model Context Protocol)** | Agent-to-tool calls: listing and calling tools | `https://<server>.esmeralda.internal/mcp` (Streamable HTTP) | [modelcontextprotocol.io](https://modelcontextprotocol.io/) |
 
-Because both are plain HTTPS with JSON payloads, an agent written in LangGraph on another cloud can call `ai-coe-mortgage-specialist` exactly the way `cx-mortgage-orchestrator` does, and an Esmeralda agent can call an MCP server written in any language anywhere. Neither side needs to know the other's runtime, framework or cloud.
+Because both are plain HTTPS with JSON payloads, an agent written in LangGraph on another cloud can call `order-ops-specialist` exactly the way `support-assistant` does, and an Esmeralda agent can call an MCP server written in any language anywhere. Neither side needs to know the other's runtime, framework or cloud.
 
 Two supporting standards keep the conversation observable and governable across the boundary:
 

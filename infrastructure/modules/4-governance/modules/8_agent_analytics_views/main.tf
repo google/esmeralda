@@ -47,7 +47,7 @@ locals {
   ready_tables = { for t in var.event_tables : t => t if contains(local.existing_tables, t) }
 
   # One view per (events table, event type). The prefix keeps several agents' views apart in the shared
-  # dataset: ai_coe_mortgage_specialist_events -> v_ai_coe_mortgage_specialist_llm_request.
+  # dataset: order_ops_specialist_events -> v_order_ops_specialist_llm_request.
   views = merge([
     for table in keys(local.ready_tables) : {
       for event_type, columns in local.event_views :

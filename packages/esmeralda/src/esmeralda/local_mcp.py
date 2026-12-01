@@ -61,9 +61,6 @@ class Server:
 
 
 SERVERS: tuple[Server, ...] = (
-    Server("corporate-email", "corporate-email", "main:app", "apps/services/corporate-email", 8001),
-    Server("income-verification", "income-verification-api", "main:app", "apps/services/income-verification", 8002),
-    Server("legacy-dms", "legacy-dms", "server:app", "apps/services/legacy-dms", 8003),
     Server("knowledge-base", "knowledge-base", "main:app", "apps/services/knowledge-base", 8011),
     Server("orders", "orders", "main:app", "apps/services/orders", 8012),
     Server("customers", "customers", "main:app", "apps/services/customers", 8013),

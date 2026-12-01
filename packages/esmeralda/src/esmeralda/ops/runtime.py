@@ -429,17 +429,6 @@ class VerifyScenario:
 
 
 VERIFY_SCENARIOS: dict[str, VerifyScenario] = {
-    "mortgage": VerifyScenario(
-        name="mortgage",
-        agents=("ai-coe-mortgage-specialist", "cx-mortgage-orchestrator"),
-        a2a_agent="ai-coe-mortgage-specialist",
-        message="Can you verify Julian Sterling's income?",
-        followup=(
-            "Without me repeating the name, which applicant did I just ask about in this conversation? "
-            "Reply with their full name."
-        ),
-        expected_terms=("julian", "sterling"),
-    ),
     "store": VerifyScenario(
         name="store",
         agents=("order-ops-specialist", "support-assistant"),
@@ -453,20 +442,19 @@ VERIFY_SCENARIOS: dict[str, VerifyScenario] = {
     ),
 }
 
-DEFAULT_VERIFY_SCENARIO = "mortgage"
+DEFAULT_VERIFY_SCENARIO = "store"
 VERIFY_SCENARIO_CHOICES: tuple[str, ...] = (*VERIFY_SCENARIOS.keys(), "all")
-DEFAULT_VERIFY_MESSAGE = VERIFY_SCENARIOS["mortgage"].message
-DEFAULT_A2A_FOLLOWUP_MESSAGE = VERIFY_SCENARIOS["mortgage"].followup
-DEFAULT_VERIFY_AGENTS = VERIFY_SCENARIOS["mortgage"].agents
+DEFAULT_VERIFY_MESSAGE = VERIFY_SCENARIOS["store"].message
+DEFAULT_A2A_FOLLOWUP_MESSAGE = VERIFY_SCENARIOS["store"].followup
+DEFAULT_VERIFY_AGENTS = VERIFY_SCENARIOS["store"].agents
 
 HOST_QUERY_MESSAGES: dict[str, str] = {
-    "cx-mortgage-orchestrator": VERIFY_SCENARIOS["mortgage"].message,
     "support-assistant": VERIFY_SCENARIOS["store"].message,
 }
 
 
 def resolve_verify_scenarios(scenario: str = DEFAULT_VERIFY_SCENARIO) -> tuple[VerifyScenario, ...]:
-    """Return the scenario definitions to execute for ``scenario`` (``mortgage``, ``store``, or ``all``)."""
+    """Return the scenario definitions to execute for ``scenario`` (``store`` or ``all``)."""
     if scenario == "all":
         return tuple(VERIFY_SCENARIOS.values())
     if scenario in VERIFY_SCENARIOS:
@@ -477,11 +465,11 @@ def resolve_verify_scenarios(scenario: str = DEFAULT_VERIFY_SCENARIO) -> tuple[V
 async def verify_a2a_context(
     root: Path,
     env: str,
-    agent: str = "ai-coe-mortgage-specialist",
+    agent: str = "order-ops-specialist",
     *,
     first_message: str = DEFAULT_VERIFY_MESSAGE,
     followup_message: str = DEFAULT_A2A_FOLLOWUP_MESSAGE,
-    expected_terms: tuple[str, ...] = ("julian", "sterling"),
+    expected_terms: tuple[str, ...] = ("ord-2026-4102", "4102"),
     context_id: str | None = None,
     first_turn: dict[str, Any] | None = None,
     timeout: float = 300.0,

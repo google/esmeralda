@@ -72,22 +72,6 @@ dependency "security" {
 }
 
 # Agents call models as their own Agent Identity (unbound ID tokens, audience https://apigee.<domain>).
-dependency "cx_mortgage_orchestrator" {
-  config_path = "../../../agents/cx-mortgage-orchestrator"
-  mock_outputs = {
-    agent_identity_principal = "principal://agents.global.org-0000000000.system.id.goog/resources/aiplatform/projects/000000000000/locations/us-central1/reasoningEngines/mock-cx-mortgage-orchestrator"
-  }
-  mock_outputs_allowed_terraform_commands = ["validate", "plan"]
-}
-
-dependency "ai_coe_mortgage_specialist" {
-  config_path = "../../../agents/ai-coe-mortgage-specialist"
-  mock_outputs = {
-    agent_identity_principal = "principal://agents.global.org-0000000000.system.id.goog/resources/aiplatform/projects/000000000000/locations/us-central1/reasoningEngines/mock-ai-coe-mortgage-specialist"
-  }
-  mock_outputs_allowed_terraform_commands = ["validate", "plan"]
-}
-
 dependency "support_assistant" {
   config_path = "../../../agents/support-assistant"
   mock_outputs = {
@@ -120,10 +104,8 @@ inputs = {
   agent_principals = {
     for ref in local.caller_refs :
     trimprefix(split(":", ref)[0], "agents/") => {
-      "agents/cx-mortgage-orchestrator:agent_identity_principal"   = dependency.cx_mortgage_orchestrator.outputs.agent_identity_principal
-      "agents/ai-coe-mortgage-specialist:agent_identity_principal" = dependency.ai_coe_mortgage_specialist.outputs.agent_identity_principal
-      "agents/support-assistant:agent_identity_principal"          = dependency.support_assistant.outputs.agent_identity_principal
-      "agents/order-ops-specialist:agent_identity_principal"       = dependency.order_ops_specialist.outputs.agent_identity_principal
+      "agents/support-assistant:agent_identity_principal"    = dependency.support_assistant.outputs.agent_identity_principal
+      "agents/order-ops-specialist:agent_identity_principal" = dependency.order_ops_specialist.outputs.agent_identity_principal
     }[ref]
   }
   # Service account callers (Google ID tokens): the test VM, for probes.

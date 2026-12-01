@@ -20,13 +20,8 @@ docs = [
 [tool.uv.workspace]
 members = [
   "packages/esmeralda",
-  "apps/agents/cx-mortgage-orchestrator",
-  "apps/agents/ai-coe-mortgage-specialist",
   "apps/agents/support-assistant",
   "apps/agents/order-ops-specialist",
-  "apps/services/corporate-email",
-  "apps/services/income-verification",
-  "apps/services/legacy-dms",
   "apps/services/knowledge-base",
   "apps/services/orders",
   "apps/services/customers",

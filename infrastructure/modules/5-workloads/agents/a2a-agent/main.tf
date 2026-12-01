@@ -191,7 +191,7 @@ locals {
 
   # 1. Metadata
   yaml_name = try(local.agent_config.name, var.agent_name)
-  yaml_desc = try(local.agent_config.description, "AI CoE mortgage specialist downstream reasoning engine deployed modularly")
+  yaml_desc = try(local.agent_config.description, "A2A specialist downstream reasoning engine deployed modularly")
 
   # 2. Compute Resources & Scaling
   yaml_min_inst    = try(local.agent_config.resources.min_instances, null)
@@ -441,7 +441,7 @@ resource "google_agent_registry_service" "core_gapi_services" {
 # 6. A2A AGENT CARD IN THE CENTRAL GOVERNANCE AGENT REGISTRY
 # -----------------------------------------------------------------------------
 # Deploy-time and env-specific, so it lives here rather than in the (env-neutral) image build.
-# The Agent Gateway only lets callers egress to registered hosts (ai-coe-mortgage-specialist.esmeralda.internal).
+# The Agent Gateway only lets callers egress to registered hosts (order-ops-specialist.esmeralda.internal).
 locals {
   card = jsondecode(var.agent_card_json)
   registry_card = {

@@ -7,10 +7,10 @@ description: "How the projects, networking and security layers bootstrap a green
 
 ## 1. How Layered Contracts Unlock Parallel Teams
 
-Imagine a bank preparing to launch its AI-assisted mortgage underwriting assistant for applicants like **Julian Sterling**. Before the Customer Experience (CX) team's orchestrator agent can answer a single question—or delegate a task to the AI Center of Excellence (AI CoE) specialist agent to inspect Julian's W-2s and tax returns—dozens of foundational questions must be answered:
+Imagine a bank preparing to launch its AI-assisted customer support platform for **Garimpo** customers like **Camila Rocha**. Before the Customer Experience (CX) team's orchestrator agent can answer a single question—or delegate a task to the AI Center of Excellence (AI CoE) specialist agent to inspect Camila's W-2s and tax returns—dozens of foundational questions must be answered:
 
-* *Which department pays for the Gemini tokens consumed during Julian's underwriting check?*
-* *How does an AI agent running inside Google's managed runtime reach the bank's private document management system (`legacy-dms.esmeralda.internal`) without exposing a single public IP address to the internet?*
+* *Which department pays for the Gemini tokens consumed during Camila's order support request?*
+* *How does an AI agent running inside Google's managed runtime reach the bank's private document management system (`customers.esmeralda.internal`) without exposing a single public IP address to the internet?*
 * *Who holds the encryption keys and TLS certificates, and how do we guarantee that an application developer can never accidentally weaken a firewall rule or read another team's secrets?*
 
 In many organizations, answering these questions turns into a months-long serialization bottleneck: the AI developers wait on the Security team, the Security team waits on Network Operations, and Network Operations waits on Cloud Landing Zone engineers.
@@ -66,8 +66,8 @@ The foundational layers exist to give each team its own secure boundary while sh
 
 | Team | Builds | Lives in | Example |
 | :--- | :--- | :--- | :--- |
-| **CX team** | User-facing **orchestrator** agents (ADK). They *consume* reusable agents and tools; they don't re-implement them. | `esm-<env>-cx-agents-<sfx>` | `cx-mortgage-orchestrator` |
-| **AI CoE team** | **Reusable A2A specialist** agents that any team can call over the [A2A protocol](https://a2a-protocol.org/) through the Agent Gateway and the private entry point. | `esm-<env>-ai-coe-agents-<sfx>` | `ai-coe-mortgage-specialist` |
+| **CX team** | User-facing **orchestrator** agents (ADK). They *consume* reusable agents and tools; they don't re-implement them. | `esm-<env>-cx-agents-<sfx>` | `support-assistant` |
+| **AI CoE team** | **Reusable A2A specialist** agents that any team can call over the [A2A protocol](https://a2a-protocol.org/) through the Agent Gateway and the private entry point. | `esm-<env>-ai-coe-agents-<sfx>` | `order-ops-specialist` |
 
 Platform teams own the shared foundational projects around them: NetOps (`net-host`), PlatformOps (`gateway`), AppDev Tools (`mcps`), Security & PlatformOps (`governance`), and Platform Engineering (shared `cicd`).
 

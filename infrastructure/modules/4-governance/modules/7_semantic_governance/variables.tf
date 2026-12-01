@@ -37,10 +37,10 @@ variable "enforcement_mode" {
   }
 }
 
-variable "internal_underwriting_domain" {
+variable "internal_support_domain" {
   type        = string
-  default     = "megabank.com"
-  description = "Authorized internal recipient email domain for underwriting notifications via corporate-email."
+  default     = "garimpo.example"
+  description = "Authorized internal domain for Garimpo customer support notifications."
 }
 
 variable "content_safety_provider" {
@@ -65,5 +65,5 @@ variable "custom_policies" {
   }))
   default     = {}
   nullable    = false
-  description = "Optional custom Natural Language Constraint (NLC) policies merged into the manifest with the default mortgage underwriting policies (manifest only, not enforced)."
+  description = "Optional custom Natural Language Constraint (NLC) policies merged into the manifest with the default Garimpo policies (manifest only, not enforced)."
 }

@@ -50,9 +50,9 @@ variable "vpc_name" {
 }
 
 variable "agent_name" {
-  description = "The registered display name of the AI CoE mortgage specialist reasoning engine"
+  description = "The registered display name of the A2A specialist reasoning engine"
   type        = string
-  default     = "ai-coe-mortgage-specialist"
+  default     = "order-ops-specialist"
 }
 
 variable "agent_service_account" {

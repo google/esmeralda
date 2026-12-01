@@ -33,9 +33,6 @@ policy:
 
   # Usage-event `dimensions` keys: a key is accepted only if it is registered here.
   dimensions:
-    loan_product:
-      description: Mortgage product the request is about.
-      values: [fixed-30, fixed-15, arm-5-1]
     support_category:
       description: Online store support category the request is about.
       values: [order-status, returns-refunds, warranty, shipping, general-faq]

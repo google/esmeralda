@@ -58,7 +58,7 @@ IDS = {
     "gateway": "demo-gateway-c3d4",
 }
 NUMBERS = {alias: str(200000000000 + i * 7777) for i, alias in enumerate(sorted(IDS), start=1)}
-ENGINES = {"ai-coe-mortgage-specialist": "4440001", "cx-mortgage-orchestrator": "4440002"}
+ENGINES = {"order-ops-specialist": "4440001", "support-assistant": "4440002"}
 WORKSPACE_AGENT = "urn:agent:googleapis.com:locations:global:workspaceagent:workspaceagent--a2a"
 
 
@@ -141,12 +141,12 @@ def _registry() -> dict[tuple[str, str], list[dict[str, Any]]]:
     return {
         ("governance", "agents"): [
             _workspace_agent("governance"),
-            _service_entry("agent", "agentId", "ai-coe-mortgage-specialist",
-                           f"https://ai-coe-mortgage-specialist.{DOMAIN}", "HTTP+JSON", "Specialist. Used by: x."),
+            _service_entry("agent", "agentId", "order-ops-specialist",
+                           f"https://order-ops-specialist.{DOMAIN}", "HTTP+JSON", "Specialist. Used by: x."),
         ],
         ("governance", "mcp-servers"): [
-            _service_entry("mcpServer", "mcpServerId", "legacy-dms", f"https://legacy-dms.{DOMAIN}/mcp", "JSONRPC",
-                           "Legacy DMS. Used by: x."),
+            _service_entry("mcpServer", "mcpServerId", "orders", f"https://orders.{DOMAIN}/mcp", "JSONRPC",
+                           "Orders MCP. Used by: x."),
             _service_entry("mcpServer", "mcpServerId", "pricing-tools", f"https://pricing-tools.{DOMAIN}/mcp",
                            "JSONRPC", "Pricing tools registered by another team (synthetic)."),
         ],
@@ -162,7 +162,7 @@ def _registry() -> dict[tuple[str, str], list[dict[str, Any]]]:
         ],
         ("ai_coe_agents", "agents"): [
             _workspace_agent("ai_coe_agents"),
-            _engine_agent("ai_coe_agents", ENGINES["ai-coe-mortgage-specialist"], "ai-coe-mortgage-specialist-dev"),
+            _engine_agent("ai_coe_agents", ENGINES["order-ops-specialist"], "order-ops-specialist-dev"),
             loan_helper,
             quote_bot,
         ],
@@ -171,7 +171,7 @@ def _registry() -> dict[tuple[str, str], list[dict[str, Any]]]:
                            "JSONRPC", "Core Google APIs for the runtime."),
         ],
         ("cx_agents", "agents"): [
-            _engine_agent("cx_agents", ENGINES["cx-mortgage-orchestrator"], "cx-mortgage-orchestrator-dev"),
+            _engine_agent("cx_agents", ENGINES["support-assistant"], "support-assistant-dev"),
         ],
         ("mcps", "agents"): [_workspace_agent("mcps")],
     }
@@ -474,11 +474,11 @@ def test_cli_diff_reports_discovered_and_live_missing_entries(repo, live, capsys
         ("discovered", "inventory.quote-bot")}
 
     live["registry"][("governance", "mcp-servers")] = [
-        e for e in live["registry"][("governance", "mcp-servers")] if "legacy-dms" not in e["mcpServerId"]]
+        e for e in live["registry"][("governance", "mcp-servers")] if "orders" not in e["mcpServerId"]]
     assert cli.main([*args, "--live"]) == 3
     findings = json.loads(capsys.readouterr().out)["findings"]
     missing = {f["subject"] for f in findings if f["kind"] == "missing"}
-    assert "service legacy-dms" in missing and "service external-probe" not in missing
+    assert "service orders" in missing and "service external-probe" not in missing
     assert all(f["source"] == "agent-registry" for f in findings if f["kind"] == "missing")
 
 

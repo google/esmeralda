@@ -55,7 +55,7 @@ inputs = {
   central_events_dataset_id = "esmeralda_telemetry_logs_${local.env_vars.environment}"
   environment               = local.env_vars.locals.environment
   region                    = local.env_vars.locals.region
-  create_core_gapi_services = false
+  create_core_gapi_services = true
   legacy_shared_invoker     = local.legacy_shared_invoker
   mcp_invoker_sa_email      = dependency.security.outputs.mcp_invoker_sa_email
 

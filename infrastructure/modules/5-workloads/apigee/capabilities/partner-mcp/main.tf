@@ -55,7 +55,7 @@ resource "google_apigee_environment_keyvaluemaps" "partner_mcp" {
 resource "google_apigee_environment_keyvaluemaps_entries" "allowed_mcp_services" {
   env_keyvaluemap_id = google_apigee_environment_keyvaluemaps.partner_mcp.id
   name               = "allowed_mcp_services"
-  value              = length(local.allowed_mcp_services) > 0 ? join(",", local.allowed_mcp_services) : "corporate-email,income-verification"
+  value              = length(local.allowed_mcp_services) > 0 ? join(",", local.allowed_mcp_services) : "orders,notifications"
 }
 
 # Internal domain of the entry point hosts (<service>.<apex_domain>): Host header and ID token audience.

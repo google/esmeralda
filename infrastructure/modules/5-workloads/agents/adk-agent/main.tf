@@ -333,7 +333,7 @@ resource "google_project_iam_member" "agent_identity_aiplatform_user" {
   member  = "principalSet://${local.trust_domain}/attribute.platformContainer/aiplatform/projects/${data.google_project.current.number}"
 }
 
-# Callers allowed to query the engine, e.g. the ingress gateway serving cx-mortgage-orchestrator.esmeralda.internal
+# Callers allowed to query the engine, e.g. the ingress gateway serving support-assistant.esmeralda.internal
 # (same grant the a2a-agent module gives its invokers).
 resource "google_project_iam_member" "invokers_aiplatform_user" {
   for_each = toset(var.invoker_service_accounts)
@@ -356,7 +356,7 @@ resource "null_resource" "runtime_config_sync" {
 
   provisioner "local-exec" {
     command = <<EOT
-      echo "🔗 Syncing runtime gateway and agent dependencies for cx-mortgage-orchestrator..."
+      echo "🔗 Syncing runtime gateway and agent dependencies for ${local.agent_name}..."
       # This mimics updating the local environment config or calling a centralized config service
       echo "GATEWAY_MCP_URL=${var.gateway_mcp_url}" > .env.runtime
       echo "A2A_AGENT_URL=${var.a2a_agent_url}" >> .env.runtime

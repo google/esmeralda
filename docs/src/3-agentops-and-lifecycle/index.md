@@ -5,7 +5,7 @@ description: "How the governance layer sets the trust boundary for agents (Agent
 
 # 2.0 Governance, Identity & AgentOps — Overview & Release Lifecycle (Layer 4)
 
-In **[1. Workloads, Catalog & Gateways](../2-workloads-and-catalog/index.md)**, we met the cast of runtime workloads in Layer 5: `cx-mortgage-orchestrator`, `ai-coe-mortgage-specialist`, the three Cloud Run MCP tool servers (`legacy-dms`, `income-verification`, `corporate-email`), the internal HTTPS entry point (`*.esmeralda.internal`), and the optional **Apigee X** partner front door (`partner.esmeralda.internal`).
+In **[1. Workloads, Catalog & Gateways](../2-workloads-and-catalog/index.md)**, we met the cast of runtime workloads in Layer 5: `support-assistant`, `order-ops-specialist`, the three Cloud Run MCP tool servers (`knowledge-base`, `orders`, `customers`, `refunds`, `notifications`), the internal HTTPS entry point (`*.esmeralda.internal`), and the optional **Apigee X** partner front door (`partner.esmeralda.internal`).
 
 Now, in **Section 2**, we step into **Layer 4 (`layer-4-governance`)** and the day-to-day operational rhythm of **AgentOps**. Before a single line of agent or MCP tool code is allowed to handle a customer conversation in Layer 5, Layer 4 establishes the **Trust Boundary**: the central egress control plane, per-target access and optional content guardrails (Model Armor), and cross-project FinOps telemetry hub that govern every action an agent takes.
 
@@ -15,9 +15,9 @@ Now, in **Section 2**, we step into **Layer 4 (`layer-4-governance`)** and the d
 
 | Subsection | Title & Focus | Who Should Read This |
 | :--- | :--- | :--- |
-| **[2.1 Zero-Trust Egress & The Central Agent Gateway](./01-central-agent-gateway.md)** | Follows Julian Sterling's mortgage request as `cx-mortgage-orchestrator` and `ai-coe-mortgage-specialist` make outbound calls. Explains why enterprise AI requires a deny-by-default egress proxy (`AGENT_TO_ANYWHERE`), per-target SPIFFE `principal://` IAP authorization, and an internal Root CA—followed by the complete, preserved technical deep dive and reference. | Security Architects, NetOps, Platform Engineers, Agent Developers |
+| **[2.1 Zero-Trust Egress & The Central Agent Gateway](./01-central-agent-gateway.md)** | Follows Camila Rocha's order support request as `support-assistant` and `order-ops-specialist` make outbound calls. Explains why enterprise AI requires a deny-by-default egress proxy (`AGENT_TO_ANYWHERE`), per-target SPIFFE `principal://` IAP authorization, and an internal Root CA—followed by the complete, preserved technical deep dive and reference. | Security Architects, NetOps, Platform Engineers, Agent Developers |
 | **[2.2 Capability-Based & Semantic Governance](./04-capability-based-governance.md)** | Explains how Esmeralda limits the "Confused Deputy" problem at the tool layer with **per-target IAP egress**, the catalog caller guard and optional **Model Armor**, what the **Natural Language Constraints (NLC)** policy manifest describes (not enforced yet), why governance is declared by capability (`governance.capabilities` in `env.yaml`), and how optional **Apigee X** capabilities (`partner-agents`, `partner-mcp`, `token-quota`, `usage-metering`) plug in when external B2B partner APIs are needed. | CISOs, Governance Leads, API Product Managers, SecOps |
-| **[2.3 FinOps, Telemetry & Cross-Team Chargeback](./03-centralized-monitoring-and-dashboards.md)** | Shows how a CFO and Engineering VP trace the exact token cost, cache savings, and latency of Julian Sterling's mortgage inquiry across two separate teams' GCP projects using OpenTelemetry baggage (`caller.project_id`, `caller.agent_name`), central Cloud Logging sinks, BigQuery views (`vw_monthly_agent_chargeback`), and Golden Signals dashboards. | FinOps Leads, CFO / Engineering Leadership, SREs |
+| **[2.3 FinOps, Telemetry & Cross-Team Chargeback](./03-centralized-monitoring-and-dashboards.md)** | Shows how a CFO and Engineering VP trace the exact token cost, cache savings, and latency of Camila Rocha's order support inquiry across two separate teams' GCP projects using OpenTelemetry baggage (`caller.project_id`, `caller.agent_name`), central Cloud Logging sinks, BigQuery views (`vw_monthly_agent_chargeback`), and Golden Signals dashboards. | FinOps Leads, CFO / Engineering Leadership, SREs |
 | **[2.4 Day-2 Operations with the `esmeralda` CLI & MCP Server](./04-operating-with-agents.md)** | Walks through day-to-day platform operations—both for human engineers and AI coding assistants—using `uv run esmeralda` (`status`, `doctor`, `units`, `plan`, `apply` with the destroy guard, `verify`, `logs`, `contracts`, `guard`) and the read-only `uv run esmeralda mcp` server. | Platform Operators, SREs, Developers using AI Coding Assistants |
 
 ---
@@ -27,11 +27,11 @@ Now, in **Section 2**, we step into **Layer 4 (`layer-4-governance`)** and the d
 In many organizations, the first AI agent prototype succeeds in a single notebook—and then stalls for six months on the road to production. Why? Because every team gets locked into a single, serialized delivery queue:
 
 * The **Customer Experience (CX) team** wants to iterate on conversational prompts every afternoon.
-* The **AI Center of Excellence (AI CoE)** is refining underwriting rules and database schemas for reusable specialist agents.
+* The **AI Center of Excellence (AI CoE)** is refining order operations rules and database schemas for reusable specialist agents.
 * The **AppDev Tools team** is wrapping legacy banking systems into Model Context Protocol (MCP) microservices.
 * **SecOps and Governance** need cryptographic proof that a prompt injection cannot exfiltrate Social Security Numbers or call unauthorized endpoints.
 * **FinOps** needs to know which business unit is spending tokens when a front-door agent delegates work to a shared specialist agent.
-* **Partner API teams** want to package selected capabilities for external mortgage brokers with rate limits and monetization.
+* **Partner API teams** want to package selected capabilities for external fulfillment and marketplace partners with rate limits and monetization.
 
 If these six tracks are coupled into a single project or a single deployment step, the fastest team moves at the speed of the slowest approval gate.
 
@@ -52,15 +52,15 @@ flowchart LR
     end
 
     subgraph Track4["Track 4: AppDev Tools Team"]
-        T4["Cloud Run MCP Servers<br/>(legacy-dms, corporate-email,<br/>income-verification)"]
+        T4["Cloud Run MCP Servers<br/>(customers, notifications,<br/>orders)"]
     end
 
     subgraph Track5["Track 5: AI CoE Team"]
-        T5["Reusable A2A Specialist<br/>(ai-coe-mortgage-specialist)<br/>& Private Cloud SQL"]
+        T5["Reusable A2A Specialist<br/>(order-ops-specialist)<br/>& Private Cloud SQL"]
     end
 
     subgraph Track6["Track 6: CX & Partner Teams"]
-        T6["User-Facing ADK Orchestrator<br/>(cx-mortgage-orchestrator)<br/>& Optional Apigee Partner APIs"]
+        T6["User-Facing ADK Orchestrator<br/>(support-assistant)<br/>& Optional Apigee Partner APIs"]
     end
 
     Track1 -->|"DNS + TLS Contract"| Track2
@@ -78,11 +78,11 @@ Every track maps cleanly to a dedicated GCP project and `team` cost-allocation l
 | **PlatformOps** (`platformops`) | Private internal HTTPS entry point and optional gateway adapters (`direct`, `envoy`). | `esm-<env>-gateway-<sfx>` | Routes `https://<service>.esmeralda.internal` to the target backend based on the `catalog` block in `env.yaml`. |
 | **SecOps & Governance** (`security-and-platformops`) | Central Agent Gateway, Agent Registry, semantic governance (NLC) policy manifest (not enforced), Model Armor, KMS, Secret Manager, BigQuery telemetry hub. | `esm-<env>-governance-<sfx>` | Publishes the `agw_root_ca_bundle`, evaluates SPIFFE `principal://` identities against Agent Registry & IAP, and collects spoke logs. |
 | **Platform Engineering** | Shared CI/CD pipelines and container registries (Layer 0). | `esm-cicd-<sfx>` | Builds environment-neutral container images (`esmeralda-containers`) and promotes immutable `sha256` digests (`esmeralda-containers-release`). |
-| **AppDev Tools Team** (`appdev-tools`) | Enterprise data connectors and MCP tool servers on Cloud Run. | `esm-<env>-mcps-<sfx>` | Exposes stateless MCP servers (`legacy-dms`, `income-verification`, `corporate-email`) behind `https://<svc>.esmeralda.internal/mcp`. |
-| **AI CoE Team** (`ai-coe`) | Reusable A2A domain specialists and private relational state. | `esm-<env>-ai-coe-agents-<sfx>` | Publishes `ai-coe-mortgage-specialist` and its A2A Agent Card at `https://ai-coe-mortgage-specialist.esmeralda.internal`. |
+| **AppDev Tools Team** (`appdev-tools`) | Enterprise data connectors and MCP tool servers on Cloud Run. | `esm-<env>-mcps-<sfx>` | Exposes stateless MCP servers (`knowledge-base`, `orders`, `customers`, `refunds`, `notifications`) behind `https://<svc>.esmeralda.internal/mcp`. |
+| **AI CoE Team** (`ai-coe`) | Reusable A2A domain specialists and private relational state. | `esm-<env>-ai-coe-agents-<sfx>` | Publishes `order-ops-specialist` and its A2A Agent Card at `https://order-ops-specialist.esmeralda.internal`. |
 | **CX Team** (`cx`) | User-facing conversational orchestrators (ADK). | `esm-<env>-cx-agents-<sfx>` | Consumes the specialist via `A2A_AGENT_URL` without ever knowing its underlying engine ID, database IP, or MCP tool implementation. |
 
-Notice the decoupling between the **CX Team** and the **AI CoE Team**: `cx-mortgage-orchestrator` never calls `ai-coe-mortgage-specialist` by a raw Vertex AI Reasoning Engine resource ID, and it never calls MCP tools directly. It calls `https://ai-coe-mortgage-specialist.esmeralda.internal`, and the request flows through the **Central Agent Gateway** and the private **entry point** (see [2.1 Central Agent Gateway §4.2](./01-central-agent-gateway.md#4-life-of-a-request)). The AI CoE team can redeploy, scale, or replace its specialist engine at 2:00 PM without requiring a single configuration change or redeployment from the CX team.
+Notice the decoupling between the **CX Team** and the **AI CoE Team**: `support-assistant` never calls `order-ops-specialist` by a raw Vertex AI Reasoning Engine resource ID, and it never calls MCP tools directly. It calls `https://order-ops-specialist.esmeralda.internal`, and the request flows through the **Central Agent Gateway** and the private **entry point** (see [2.1 Central Agent Gateway §4.2](./01-central-agent-gateway.md#4-life-of-a-request)). The AI CoE team can redeploy, scale, or replace its specialist engine at 2:00 PM without requiring a single configuration change or redeployment from the CX team.
 
 ---
 
@@ -100,12 +100,12 @@ Before diving into the repository layout and release pipeline, here are the core
 
 ## Multi-Track Coordination in Action
 
-How do these independent teams collaborate when Julian Sterling's mortgage experience needs a new capability? Let's trace a realistic cross-team workflow where the CX team needs a reusable mortgage specialist backed by a new MCP document connector:
+How do these independent teams collaborate when Garimpo's customer support experience needs a new capability? Let's trace a realistic cross-team workflow where the CX team needs a reusable order operations specialist backed by a new MCP document connector:
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor CX as "CX Team (cx-mortgage-orchestrator)"
+    actor CX as "CX Team (support-assistant)"
     participant PlatformOps as "PlatformOps / NetOps"
     participant SecOps as "SecOps & Governance"
     participant AppDev as "AppDev Tools Team (MCPs)"
@@ -114,19 +114,19 @@ sequenceDiagram
     CX->>PlatformOps: 1. Request a reusable specialist dependency
     PlatformOps->>SecOps: 2. Check billing & IAM policies
     SecOps-->>PlatformOps: 3. Approve project boundary attachment
-    PlatformOps->>AICoE: 4. Provision ai-coe-mortgage-specialist buckets & Cloud SQL
-    AICoE->>CX: 5. Hand over gateway-abstracted URL (https://ai-coe-mortgage-specialist.esmeralda.internal)
+    PlatformOps->>AICoE: 4. Provision order-ops-specialist buckets & Cloud SQL
+    AICoE->>CX: 5. Hand over gateway-abstracted URL (https://order-ops-specialist.esmeralda.internal)
     CX->>AppDev: 6. Request new backend data connector (MCP tool)
     AppDev->>PlatformOps: 7. Deploy new tool container to the mcps project
     PlatformOps->>SecOps: 8. Register tool in Agent Registry, grant run.invoker + iap.egressor
     SecOps-->>CX: 9. Access granted to new MCP tool
 ```
 
-1. **Workload Request**: The CX team requests a domain specialist capable of underwriting mortgages.
+1. **Workload Request**: The CX team requests a domain specialist capable of handling order operations.
 2. **Platform & Security Review**: PlatformOps and SecOps verify project boundaries, budget alerts, and identity separation.
 3. **Infrastructure Provisioning**: PlatformOps provisions the private Cloud SQL PostgreSQL instance (with its zero-bastion schema bootstrap job), GCS buckets, and service accounts in `esm-<env>-ai-coe-agents-<sfx>`.
-4. **Stable Endpoint Handoff**: The AI CoE team deploys `ai-coe-mortgage-specialist`, which registers its **agent card** in the governance Agent Registry. PlatformOps deploys `gateways/direct` and `entrypoint` (`uv run esmeralda deploy gateways/direct entrypoint --env <env>`) so `ai-coe-mortgage-specialist.esmeralda.internal` routes to the new engine. The CX team receives only the stable URL `https://ai-coe-mortgage-specialist.esmeralda.internal` (`A2A_AGENT_URL`).
-5. **Tool Request & Deployment**: When the specialist needs access to legacy loan files, the AppDev Tools team builds `legacy-dms` in `esm-cicd-<sfx>` and deploys it as an internal-LB Cloud Run service in `esm-<env>-mcps-<sfx>`, registered in Agent Registry as `https://legacy-dms.esmeralda.internal/mcp`.
+4. **Stable Endpoint Handoff**: The AI CoE team deploys `order-ops-specialist`, which registers its **agent card** in the governance Agent Registry. PlatformOps deploys `gateways/direct` and `entrypoint` (`uv run esmeralda deploy gateways/direct entrypoint --env <env>`) so `order-ops-specialist.esmeralda.internal` routes to the new engine. The CX team receives only the stable URL `https://order-ops-specialist.esmeralda.internal` (`A2A_AGENT_URL`).
+5. **Tool Request & Deployment**: When the specialist needs access to legacy loan files, the AppDev Tools team builds `customers` in `esm-cicd-<sfx>` and deploys it as an internal-LB Cloud Run service in `esm-<env>-mcps-<sfx>`, registered in Agent Registry as `https://customers.esmeralda.internal/mcp`.
 6. **Least-Privilege Access Grant**: PlatformOps lists the allowed `callers` in the `catalog` block of `env.yaml` and deploys the `iap-egress` unit (`uv run esmeralda deploy iap-egress --env <env>`), granting `roles/run.invoker` and per-target `roles/iap.egressor` only to the authorized agent identity.
 
 ---
@@ -139,10 +139,10 @@ While this open-source blueprint lives in a single repository so you can clone, 
 flowchart TD
     subgraph Repos["Decoupled Git Repositories"]
         R_Platform["platform-infra-iac.git<br/>(Platform Engineers / Terragrunt Modules)"]
-        R_Email["mcp-corporate-email.git<br/>(AppDev Tools Team / Tool Python Code)"]
-        R_Income["mcp-income-verification.git<br/>(AppDev Tools Team / Tool Python Code)"]
-        R_A2A["agent-ai-coe-mortgage-specialist.git<br/>(AI CoE Team / A2A Python Code)"]
-        R_Root["agent-cx-mortgage-orchestrator.git<br/>(CX Team / Python ADK Code)"]
+        R_Email["mcp-notifications.git<br/>(AppDev Tools Team / Tool Python Code)"]
+        R_Income["mcp-orders.git<br/>(AppDev Tools Team / Tool Python Code)"]
+        R_A2A["agent-order-ops-specialist.git<br/>(AI CoE Team / A2A Python Code)"]
+        R_Root["agent-support-assistant.git<br/>(CX Team / Python ADK Code)"]
     end
 
     subgraph Pipelines["Shared CI/CD project (esm-cicd-SFX, Layer 0)"]
@@ -152,10 +152,10 @@ flowchart TD
     end
 
     subgraph RunOps["Target Workload Deployments"]
-        Run_Email["Cloud Run: corporate-email"]
-        Run_Income["Cloud Run: income-verification"]
-        Run_A2A["Vertex AI: ai-coe-mortgage-specialist<br/>(AI CoE A2A specialist)"]
-        Run_Root["Vertex AI: cx-mortgage-orchestrator<br/>(CX orchestrator)"]
+        Run_Email["Cloud Run: notifications"]
+        Run_Income["Cloud Run: orders"]
+        Run_A2A["Vertex AI: order-ops-specialist<br/>(AI CoE A2A specialist)"]
+        Run_Root["Vertex AI: support-assistant<br/>(CX orchestrator)"]
     end
 
     subgraph IaCOps["GitOps Platform Assembly"]
@@ -179,11 +179,11 @@ When transitioning from this reference repository to decoupled team repositories
 | :--- | :--- | :--- |
 | `infrastructure/modules/0-cicd/`<br/>`infrastructure/modules/1-projects/`<br/>`infrastructure/modules/2-networking/`<br/>`infrastructure/modules/3-security/`<br/>`infrastructure/modules/4-governance/`<br/>`infrastructure/modules/5-workloads/`<br/>`infrastructure/live/` | **`platform-infra-iac.git`** | GCP Projects, VPCs, KMS Keys, IAM Policies, and Terragrunt orchestrations |
 | `apps/services/envoy/` (optional adapter) | **`platform-infra-iac.git`** (or a dedicated `gateway-envoy.git`) | Cloud Run Service: `envoy-gateway-{env}` in `esm-<env>-gateway-<sfx>` (only when `envoy` is in `gateways.enabled`) |
-| `apps/services/corporate-email/` | **`mcp-corporate-email.git`** | Cloud Run Service: `corporate-email-{env}` in `esm-<env>-mcps-<sfx>` |
-| `apps/services/income-verification/` | **`mcp-income-verification.git`** | Cloud Run Service: `income-verification-{env}` in `esm-<env>-mcps-<sfx>` |
-| `apps/services/legacy-dms/` | **`mcp-legacy-dms.git`** | Cloud Run Service: `legacy-dms-{env}` in `esm-<env>-mcps-<sfx>` |
-| `apps/agents/ai-coe-mortgage-specialist/` | **`agent-ai-coe-mortgage-specialist.git`** | Vertex AI Reasoning Engine in `esm-<env>-ai-coe-agents-<sfx>` |
-| `apps/agents/cx-mortgage-orchestrator/` | **`agent-cx-mortgage-orchestrator.git`** | Vertex AI Reasoning Engine in `esm-<env>-cx-agents-<sfx>` |
+| `apps/services/notifications/` | **`mcp-notifications.git`** | Cloud Run Service: `notifications-{env}` in `esm-<env>-mcps-<sfx>` |
+| `apps/services/orders/` | **`mcp-orders.git`** | Cloud Run Service: `orders-{env}` in `esm-<env>-mcps-<sfx>` |
+| `apps/services/customers/` | **`mcp-customers.git`** | Cloud Run Service: `customers-{env}` in `esm-<env>-mcps-<sfx>` |
+| `apps/agents/order-ops-specialist/` | **`agent-order-ops-specialist.git`** | Vertex AI Reasoning Engine in `esm-<env>-ai-coe-agents-<sfx>` |
+| `apps/agents/support-assistant/` | **`agent-support-assistant.git`** | Vertex AI Reasoning Engine in `esm-<env>-cx-agents-<sfx>` |
 
 ### The Parameter Linkage Pattern
 
@@ -199,10 +199,10 @@ image_digests    = try(yamldecode(file("${get_repo_root()}/release/prd.yaml")).i
 
 Terragrunt constructs each workload's container URI from the Layer 0 repository outputs plus either the immutable digest in `image_digests` (`<repo>/<image>@sha256:...`) or the tag (`<repo>/<image>:<container_tag>`):
 
-#### 1. Tool Container Image (`live/<env>/layer-5-workloads/services/legacy-dms/terragrunt.hcl`)
+#### 1. Tool Container Image (`live/<env>/layer-5-workloads/services/customers/terragrunt.hcl`)
 ```hcl
 locals {
-  name    = basename(get_terragrunt_dir())                                      # catalog key: legacy-dms
+  name    = basename(get_terragrunt_dir())                                      # catalog key: customers
   callers = try(local.env_vars.locals.catalog[local.name].callers, [])
   # Callers that are catalog agents (they call with their own Agent Identity), and the rest.
   agent_callers = [
@@ -214,7 +214,7 @@ locals {
 }
 
 inputs = {
-  container_image   = "${<dev or release repository_url from layer-0-cicd>}/${local.image_ref}" # legacy-dms@sha256:... or legacy-dms:<tag>
+  container_image   = "${<dev or release repository_url from layer-0-cicd>}/${local.image_ref}" # customers@sha256:... or customers:<tag>
   internal_hostname = "${local.name}.${dependency.networking.outputs.entrypoint_domain}"        # Agent Registry URL
 
   # run.invoker: each agent caller's Agent Identity principal (resolved through identity_refs), the
@@ -233,12 +233,12 @@ inputs = {
 }
 ```
 
-#### 2. Agent Container Digest Pinning (`live/<env>/layer-5-workloads/agents/ai-coe-mortgage-specialist/terragrunt.hcl`)
+#### 2. Agent Container Digest Pinning (`live/<env>/layer-5-workloads/agents/order-ops-specialist/terragrunt.hcl`)
 To prevent silent container drift and guarantee that Vertex AI Agent Runtime executes the exact binary validated by the owning team, the agent modules always deploy `image@sha256:...`. A digest from `release/prd.yaml` is passed straight through, while a mutable `dev` tag is resolved to its **immutable SHA256 digest** at plan time (`data.google_artifact_registry_docker_image`):
 ```hcl
 inputs = {
-  agent_image_uri       = "${<dev or release repository_url>}/${local.image_ref}" # ai-coe-mortgage-specialist@sha256:... or :<tag>
-  agent_service_account = dependency.security.outputs.ai_coe_mortgage_specialist_sa_email
+  agent_image_uri       = "${<dev or release repository_url>}/${local.image_ref}" # order-ops-specialist@sha256:... or :<tag>
+  agent_service_account = dependency.security.outputs.order_ops_specialist_sa_email
 }
 ```
 
@@ -267,11 +267,11 @@ Each step has a `make` shortcut: `make build-images`, `make deploy-workloads ENV
    * Developers iterate locally using `make test-agents`, `make test-terraform`, `make run-mcp-local`, and `make test-*-local` (or `uv run esmeralda serve --local`).
    * Before committing, `.githooks/pre-commit` runs `uv run esmeralda guard --staged` to verify repo hygiene.
 2. **Build Once in Shared CI/CD (`dev`)**:
-   * `uv run esmeralda build <target>` (e.g., `uv run esmeralda build cx-mortgage-orchestrator` or `uv run esmeralda build images`; shortcuts `make build-*`) submits a Cloud Build job in the shared Layer 0 project `esm-cicd-<sfx>` using `sa-esmeralda-builder`. Agent builds run `make lock-check test test-terraform` first unless `--skip-tests`; logs go to `.esmeralda/build-logs/`.
+   * `uv run esmeralda build <target>` (e.g., `uv run esmeralda build support-assistant` or `uv run esmeralda build images`; shortcuts `make build-*`) submits a Cloud Build job in the shared Layer 0 project `esm-cicd-<sfx>` using `sa-esmeralda-builder`. Agent builds run `make lock-check test test-terraform` first unless `--skip-tests`; logs go to `.esmeralda/build-logs/`.
    * The image is pushed to the **mutable dev repository** (`esmeralda-containers`) with two tags: `:dev-latest` (or `--tag`) and `:dev-<gitsha>`.
 3. **Deploy and Verify in `dev`**:
    * `uv run esmeralda deploy --layer 5 --env dev` (or one unit: `uv run esmeralda deploy <unit> --env dev`) deploys Layer 5 unit by unit through the destroy guard, resolving each tag to its `sha256` digest and running the serverless Cloud SQL schema bootstrap job, then checks the running digests.
-   * `uv run esmeralda verify --env dev` (`make verify ENV=dev`) executes all gateway conformance probes through the internal entry point (`make test-gateway`) **plus** live end-to-end queries against both `ai-coe-mortgage-specialist` and `cx-mortgage-orchestrator` (`make test-e2e`).
+   * `uv run esmeralda verify --env dev` (`make verify ENV=dev`) executes all gateway conformance probes through the internal entry point (`make test-gateway`) **plus** live end-to-end queries against both `order-ops-specialist` and `support-assistant` (`make test-e2e`).
 4. **Promote by Digest (`esmeralda release promote`)**:
    * Once `dev` verification passes, run `uv run esmeralda release promote --version vX.Y.Z --source dev-<gitsha> --verified <YYYY-MM-DD>` (`make promote VERSION=… SOURCE=… VERIFIED=…`; code in [`esmeralda/ops/release.py`](../../../packages/esmeralda/src/esmeralda/ops/release.py)). `--verified` defaults to today. Add `--dry-run` to check every digest and see what would change without copying or writing anything.
    * It resolves the `sha256` digest of every workload image tagged `dev-<gitsha>` (the same image list `esmeralda build images` builds), checks every `vX.Y.Z` tag before copying anything, copies those exact digests into the **immutable release repository** (`esmeralda-containers-release`) as `vX.Y.Z` (writable only by `sa-esmeralda-promoter`), and writes `release/prd.yaml`.
@@ -311,4 +311,4 @@ How does Layer 4 observe all of these decoupled projects without giving develope
 * **Central Governance Hub (`esm-<env>-governance-<sfx>`)**:
   * Layer 4 installs a project-level log sink (`google_logging_project_sink`) in each of the five spoke projects (`net-host`, `gateway`, `mcps`, `ai-coe-agents`, `cx-agents`) that streams logs into the central BigQuery dataset `esmeralda_telemetry_logs_<env>`, and attaches all spoke projects to the governance Cloud Monitoring metrics scope.
 
-Let's begin our tour of Layer 4 in **[2.1 Zero-Trust Egress & The Central Agent Gateway](./01-central-agent-gateway.md)**, where we follow Julian Sterling's mortgage application across the trust boundary.
+Let's begin our tour of Layer 4 in **[2.1 Zero-Trust Egress & The Central Agent Gateway](./01-central-agent-gateway.md)**, where we follow Garimpo's order support request (`ORD-2026-4102`) across the trust boundary.

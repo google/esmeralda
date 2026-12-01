@@ -7,7 +7,7 @@ description: "The esmeralda runtime library (ADK plugin, telemetry, gateway trus
 
 ## 1. Keeping Every Agent at ~30 Lines of Pure Domain Logic
 
-Suppose an AI engineer on the CX team wants to add a new skill to `cx-mortgage-orchestrator` to help **Julian Sterling** compare mortgage rates, or the AI CoE team wants to launch a second specialist agent. What should that engineer's workday look like?
+Suppose an AI engineer on the CX team wants to add a new skill to `support-assistant` to help **Camila Rocha** check vintage item authenticity or order status, or the AI CoE team wants to launch a second specialist agent. What should that engineer's workday look like?
 
 Ideally, the engineer writes **~30 lines of pure domain logic**: an `agent/agent.py` file declaring the ADK `Agent`, its system instructions, and its tools or sub-agents, alongside a concise `agent.yaml` manifest.
 

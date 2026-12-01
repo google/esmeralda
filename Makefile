@@ -85,14 +85,13 @@ TF ?= $(shell command -v terraform 2>/dev/null || command -v tofu 2>/dev/null ||
 
 .PHONY: help bootstrap lock lock-check test test-all test-agents test-terraform test-gateway-unit test-guards test-apigee test-partner run-mcp-local \
 	test-e2e serve deploy-cicd deploy-projects deploy-networking deploy-security \
-	query deploy-foundations deploy-governance build-ai-coe-mortgage-specialist build-cx-mortgage-orchestrator \
+	query deploy-foundations deploy-governance \
 	build-order-ops-specialist build-support-assistant build-agents \
-	build-service-income-verification build-service-corporate-email build-service-legacy-dms \
 	build-service-knowledge-base build-service-orders build-service-customers build-service-refunds build-service-notifications \
 	build-service-envoy build-services build-images deploy-workloads verify-images deploy-services \
-	deploy-ai-coe-mortgage-specialist deploy-cx-mortgage-orchestrator deploy-order-ops-specialist deploy-support-assistant \
+	deploy-order-ops-specialist deploy-support-assistant \
 	deploy-agents deploy-gateway deploy-entrypoint test-gateway deploy-iap-egress deploy-all destroy-all status-release \
-	verify promote test-governance-chaos load-test load-test-partner docs-serve docs-build clean preflight \
+	verify promote load-test load-test-partner docs-serve docs-build clean preflight \
 	status doctor units plan apply logs guard hooks build-package
 
 help: ## Show this help message
@@ -117,8 +116,6 @@ bootstrap: ## Check uv, sync the workspace with uv, install the git hooks, then 
 
 test-agents: ## Fast execution for agent unit tests only
 	@echo "🧪 Running unit tests for ADK Agents..."
-	@uv run --package cx-mortgage-orchestrator --extra dev pytest apps/agents/cx-mortgage-orchestrator/tests/
-	@uv run --package ai-coe-mortgage-specialist --extra dev pytest apps/agents/ai-coe-mortgage-specialist/tests/
 	@uv run --package support-assistant --extra dev pytest apps/agents/support-assistant/tests/
 	@uv run --package order-ops-specialist --extra dev pytest apps/agents/order-ops-specialist/tests/
 	@echo "🧪 Running unit tests for the esmeralda library..."
@@ -156,12 +153,6 @@ lock-check: ## Fail if uv.lock is out of date with the pyproject.toml files (off
 	@$(ESM) lock --check
 
 test: ## Run unit tests across all workspace members
-	@echo "🧪 Running unit tests for corporate-email..."
-	@uv run --package corporate-email --extra dev pytest apps/services/corporate-email/test_main.py
-	@echo "🧪 Running unit tests for income-verification-api..."
-	@uv run --package income-verification-api --extra dev pytest apps/services/income-verification/test_main.py
-	@echo "🧪 Running unit tests for legacy-dms..."
-	@uv run --package legacy-dms --extra dev pytest apps/services/legacy-dms/test_server.py
 	@echo "🧪 Running unit tests for knowledge-base..."
 	@uv run --package knowledge-base --extra dev pytest apps/services/knowledge-base/test_main.py
 	@echo "🧪 Running unit tests for orders..."
@@ -175,11 +166,11 @@ test: ## Run unit tests across all workspace members
 	@$(MAKE) test-agents
 	@echo "✅ All unit tests passed!"
 
-run-mcp-local: ## Launch the 3 MCP servers locally on 127.0.0.1:8001-8003 until Ctrl+C (servers listed in esmeralda.local_mcp)
+run-mcp-local: ## Launch the 5 Garimpo MCP servers locally on 127.0.0.1:8011-8015 until Ctrl+C (servers listed in esmeralda.local_mcp)
 	@uv run --package esmeralda python -m esmeralda.local_mcp
 
 # Default query used for local agent testing
-QUERY ?= Can you verify Julian Sterling's income?
+QUERY ?= Can you check order ORD-2026-4102 for Camila Rocha and tell me if it is eligible for a refund?
 
 # ==============================================================================
 # Query any agent (ADK or A2A) the same way: in-process, on a running server, or deployed
@@ -189,7 +180,7 @@ AGENT ?=
 TARGET ?= local
 
 query: ## Query an agent: AGENT=<dir under apps/agents> [QUERY="..."] [TARGET=local|remote|<url>] (remote = the ENV deployment)
-	@[ -n "$(AGENT)" ] || { echo "❌ Set AGENT=<agent directory under apps/agents>, e.g. AGENT=cx-mortgage-orchestrator"; exit 1; }
+	@[ -n "$(AGENT)" ] || { echo "❌ Set AGENT=<agent directory under apps/agents>, e.g. AGENT=support-assistant"; exit 1; }
 	@case "$(TARGET)" in \
 	  local) uv run --package $(AGENT) esmeralda query --agent-dir apps/agents/$(AGENT) --local-mcp "$(QUERY)" ;; \
 	  remote) ENGINE=$$($(ESM) status --env $(ENV) --unit layer-5-workloads/agents/$(AGENT) --output engine_id 2>/dev/null) && [ -n "$$ENGINE" ] || { echo "❌ No engine_id output for $(AGENT) in $(ENV)"; exit 1; }; \
@@ -201,7 +192,7 @@ query: ## Query an agent: AGENT=<dir under apps/agents> [QUERY="..."] [TARGET=lo
 PORT ?= 8080
 
 serve: ## Serve an agent locally exactly as in the container, with its local MCP servers up: AGENT=<dir under apps/agents> [PORT=8080] [WEB=1 for the ADK dev UI]
-	@[ -n "$(AGENT)" ] || { echo "❌ Set AGENT=<agent directory under apps/agents>, e.g. AGENT=cx-mortgage-orchestrator"; exit 1; }
+	@[ -n "$(AGENT)" ] || { echo "❌ Set AGENT=<agent directory under apps/agents>, e.g. AGENT=support-assistant"; exit 1; }
 	@uv run --package $(AGENT) esmeralda serve --agent-dir apps/agents/$(AGENT) --local-mcp --port $(PORT) $(if $(WEB),--web)
 
 # ==============================================================================
@@ -209,8 +200,8 @@ serve: ## Serve an agent locally exactly as in the container, with its local MCP
 # ==============================================================================
 
 test-e2e: ## End-to-end check of a deployed env: specialist, then orchestrator -> specialist (fails on any error)
-	@$(MAKE) --no-print-directory query AGENT=ai-coe-mortgage-specialist TARGET=remote ENV=$(ENV)
-	@$(MAKE) --no-print-directory query AGENT=cx-mortgage-orchestrator TARGET=remote ENV=$(ENV)
+	@$(MAKE) --no-print-directory query AGENT=order-ops-specialist TARGET=remote ENV=$(ENV)
+	@$(MAKE) --no-print-directory query AGENT=support-assistant TARGET=remote ENV=$(ENV)
 	@echo "✅ End-to-end tests passed for $(ENV)!"
 
 # ==============================================================================
@@ -249,12 +240,6 @@ deploy-governance: ## Deploy Layer 4: Governance, Agent Gateway, Observability &
 # (:$(BUILD_TAG) and :dev-<gitsha>). Promotion to prd is `make promote VERSION=vX.Y.Z SOURCE=dev-<sha>`.
 # ==============================================================================
 
-build-ai-coe-mortgage-specialist: ## Build and push the AI CoE mortgage specialist (A2A) image
-	@$(ESM) build ai-coe-mortgage-specialist --skip-tests $(BUILD_FLAGS)
-
-build-cx-mortgage-orchestrator: ## Build and push the CX mortgage orchestrator image
-	@$(ESM) build cx-mortgage-orchestrator --skip-tests $(BUILD_FLAGS)
-
 build-order-ops-specialist: ## Build and push the Order Ops specialist (A2A) image
 	@$(ESM) build order-ops-specialist --skip-tests $(BUILD_FLAGS)
 
@@ -263,15 +248,6 @@ build-support-assistant: ## Build and push the Support Assistant (ADK) image
 
 build-agents: $(if $(SKIP_TESTS),,lock-check test test-terraform) ## Run tests (not the gateway harness: no envoy needed), then build all agent images concurrently (SKIP_TESTS=1 if you just ran them)
 	@$(ESM) build agents --skip-tests $(BUILD_FLAGS)
-
-build-service-income-verification: ## Build and push the Income Verification MCP image
-	@$(ESM) build income-verification-api $(BUILD_FLAGS)
-
-build-service-corporate-email: ## Build and push the Corporate Email MCP image
-	@$(ESM) build corporate-email $(BUILD_FLAGS)
-
-build-service-legacy-dms: ## Build and push the Legacy DMS MCP image
-	@$(ESM) build legacy-dms $(BUILD_FLAGS)
 
 build-service-knowledge-base: ## Build and push the Knowledge Base MCP image
 	@$(ESM) build knowledge-base $(BUILD_FLAGS)
@@ -307,13 +283,7 @@ verify-images: ## Check every Layer 5 workload runs the expected digest: release
 	@$(ESM) build --verify --env $(ENV)
 
 deploy-services: ## Deploy all MCP services on Cloud Run (+ their Agent Registry entries)
-	@$(ESM) deploy services/corporate-email services/income-verification services/legacy-dms services/knowledge-base services/orders services/customers services/refunds services/notifications $(DEPLOY_FLAGS)
-
-deploy-ai-coe-mortgage-specialist: ## Deploy the AI CoE mortgage specialist (A2A) Reasoning Engine
-	@$(ESM) deploy agents/ai-coe-mortgage-specialist $(DEPLOY_FLAGS)
-
-deploy-cx-mortgage-orchestrator: ## Deploy the CX mortgage orchestrator Reasoning Engine
-	@$(ESM) deploy agents/cx-mortgage-orchestrator $(DEPLOY_FLAGS)
+	@$(ESM) deploy services/knowledge-base services/orders services/customers services/refunds services/notifications $(DEPLOY_FLAGS)
 
 deploy-order-ops-specialist: ## Deploy the Order Ops specialist (A2A) Reasoning Engine
 	@$(ESM) deploy agents/order-ops-specialist $(DEPLOY_FLAGS)
@@ -322,7 +292,7 @@ deploy-support-assistant: ## Deploy the Support Assistant (ADK) Reasoning Engine
 	@$(ESM) deploy agents/support-assistant $(DEPLOY_FLAGS)
 
 deploy-agents: ## Deploy all Reasoning Engine agents (no deploy-time dependency between them)
-	@$(ESM) deploy agents/ai-coe-mortgage-specialist agents/cx-mortgage-orchestrator agents/order-ops-specialist agents/support-assistant $(DEPLOY_FLAGS)
+	@$(ESM) deploy agents/order-ops-specialist agents/support-assistant $(DEPLOY_FLAGS)
 
 deploy-gateway: ## Deploy the built-in direct backends (gateways/direct; re-run after agents are recreated: routes use engine IDs)
 	@$(ESM) deploy gateways/direct $(DEPLOY_FLAGS)
@@ -399,15 +369,11 @@ promote: ## Promote a verified dev build by digest + write release/prd.yaml: VER
 		echo "❌ Usage: make promote VERSION=vX.Y.Z SOURCE=dev-<sha> VERIFIED=YYYY-MM-DD (the date 'make verify ENV=dev' passed)"; exit 1; fi
 	@$(ESM) release promote --version $(VERSION) --source $(SOURCE) --verified $(VERIFIED)
 
-test-governance-chaos: ## Run local chaos simulation test for governance telemetry and alerts
-	@echo "🧪 Running Esmeralda Governance Pipeline Chaos Test..."
-	@uv run python apps/agents/cx-mortgage-orchestrator/scripts/chaos_telemetry_test.py
-
-LOAD_AGENT ?= cx-mortgage-orchestrator
+LOAD_AGENT ?= support-assistant
 USERS ?= 5
 DURATION ?= 1m
 
-load-test: ## Locust load test of a deployed ADK agent: [LOAD_AGENT=cx-mortgage-orchestrator] [USERS=5] [DURATION=1m] ENV=dev (results in tests/load_test/.results)
+load-test: ## Locust load test of a deployed ADK agent: [LOAD_AGENT=support-assistant] [USERS=5] [DURATION=1m] ENV=dev (results in tests/load_test/.results)
 	@ENGINE=$$($(ESM) status --env $(ENV) --unit layer-5-workloads/agents/$(LOAD_AGENT) --output engine_id 2>/dev/null) && [ -n "$$ENGINE" ] || { echo "❌ No engine_id output for $(LOAD_AGENT) in $(ENV)"; exit 1; }; \
 	echo "⚡ Load testing $$ENGINE ($(USERS) users, $(DURATION))..."; \
 	REMOTE_AGENT_ENGINE_ID="$$ENGINE" uv run locust -f tests/load_test/load_test.py --headless -u $(USERS) -r 1 --run-time $(DURATION) \

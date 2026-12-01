@@ -539,21 +539,21 @@ def test_a_deployed_target_takes_description_and_system_but_never_an_endpoint(re
     entities = _entities()
     entities.append({
         "kind": "Component",
-        "metadata": {"name": "ai-coe-mortgage-specialist", "description": "Specialist, per Backstage.",
+        "metadata": {"name": "order-ops-specialist", "description": "Specialist, per Backstage.",
                      "annotations": {"esmeralda.dev/endpoint": "https://specialist.example.com"}},
-        "spec": {"type": "agent", "lifecycle": "production", "owner": "ai-coe", "system": "mortgage"},
+        "spec": {"type": "agent", "lifecycle": "production", "owner": "ai-coe", "system": "garimpo"},
     })
     _refetch(repo, entities)
-    assert "inventory.ai-coe-mortgage-specialist has the name of catalog target" in _problems(repo)
+    assert "inventory.order-ops-specialist has the name of catalog target" in _problems(repo)
 
-    path = repo / "catalog/teams/ai-coe/agents/ai-coe-mortgage-specialist.yaml"
+    path = repo / "catalog/teams/ai-coe/agents/order-ops-specialist.yaml"
     path.write_text(path.read_text()
-                    + "backstage: { source: backstage, ref: Component:default/ai-coe-mortgage-specialist }\n")
+                    + "backstage: { source: backstage, ref: Component:default/order-ops-specialist }\n")
     resolved = catalog.resolve(repo, "dev")
-    target = resolved.targets["ai-coe-mortgage-specialist"]
-    assert target["system"] == "mortgage"
+    target = resolved.targets["order-ops-specialist"]
+    assert target["system"] == "garimpo"
     assert "endpoint" not in target["deploy"], "a deployed target's endpoint is its entry point host"
-    assert resolved.provenance["targets.ai-coe-mortgage-specialist.description"]["source"] == "catalog-files"
+    assert resolved.provenance["targets.order-ops-specialist.description"]["source"] == "catalog-files"
     data = json.loads(catalog.render_resolved_file(resolved))
     files_only = json.loads((REPO / "catalog/.resolved/dev.json").read_text())
     for block in COMPILED:

@@ -55,7 +55,7 @@ resource "google_apigee_environment_keyvaluemaps" "partner_agents" {
 resource "google_apigee_environment_keyvaluemaps_entries" "allowed_agents" {
   env_keyvaluemap_id = google_apigee_environment_keyvaluemaps.partner_agents.id
   name               = "allowed_agents"
-  value              = length(local.allowed_agent_names) > 0 ? join(",", local.allowed_agent_names) : "cx-mortgage-orchestrator"
+  value              = length(local.allowed_agent_names) > 0 ? join(",", local.allowed_agent_names) : "support-assistant"
 }
 
 resource "google_apigee_environment_keyvaluemaps_entries" "orchestrator_engine_id" {

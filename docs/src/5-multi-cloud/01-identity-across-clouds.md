@@ -5,9 +5,9 @@ description: "Verify agents from other clouds without shared secrets: workload i
 
 # 5.1 Identity Across Clouds
 
-Inside one Google Cloud organization, identity is easy to take for granted. When `cx-mortgage-orchestrator` calls `ai-coe-mortgage-specialist`, the Central Agent Gateway sees an attested SPIFFE `principal://` identity, and IAM sees a Google-issued token. Both were minted by the same platform that checks them.
+Inside one Google Cloud organization, identity is easy to take for granted. When `support-assistant` calls `order-ops-specialist`, the Central Agent Gateway sees an attested SPIFFE `principal://` identity, and IAM sees a Google-issued token. Both were minted by the same platform that checks them.
 
-Now picture a new caller: an underwriting agent that a risk team runs on another cloud. It has an identity there (an IAM role, a managed identity, a Kubernetes service account), but Google Cloud did not issue it. Before that agent may touch Julian Sterling's file, Esmeralda needs to answer three questions:
+Now picture a new caller: an underwriting agent that a risk team runs on another cloud. It has an identity there (an IAM role, a managed identity, a Kubernetes service account), but Google Cloud did not issue it. Before that agent may touch Camila Rocha's file, Esmeralda needs to answer three questions:
 
 1. **Can the identity be verified cryptographically**, without a shared secret or a long-lived key?
 2. **Which team does it belong to**, so the call can be authorized and billed?
@@ -152,9 +152,9 @@ callers:
 The **target** owner then decides what that caller may do. The AI CoE grants it access to its specialist, through Apigee, under a specific API product and quota:
 
 ```yaml
-# catalog/teams/ai-coe/agents/ai-coe-mortgage-specialist.yaml (excerpt)
+# catalog/teams/ai-coe/agents/order-ops-specialist.yaml (excerpt)
 callers:
-  cx-mortgage-orchestrator: { cost_centers: [cc-cx-br, cc-cx-mx] }
+  support-assistant: { cost_centers: [cc-cx-br, cc-cx-mx] }
   aws-underwriter:          { gateway: apigee, product: gold, quota: { tokens_per_minute: 50000 } }
 ```
 
@@ -206,7 +206,7 @@ Because enforcement is **compiled** from the catalog, `unmapped_caller: deny` is
 
 ## 6. The Outbound Direction: Esmeralda Agents Calling Other Clouds
 
-Identity also matters when `ai-coe-mortgage-specialist` calls *out* to a service on another cloud. The remote side wants proof of who is calling, and it should not have to trust a static API key.
+Identity also matters when `order-ops-specialist` calls *out* to a service on another cloud. The remote side wants proof of who is calling, and it should not have to trust a static API key.
 
 The keyless pattern mirrors pattern A in reverse:
 

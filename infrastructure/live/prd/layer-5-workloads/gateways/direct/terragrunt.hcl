@@ -31,22 +31,6 @@ dependency "networking" {
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
 }
 
-dependency "ai_coe_mortgage_specialist" {
-  config_path = "../../agents/ai-coe-mortgage-specialist"
-  mock_outputs = {
-    endpoint_url = "https://us-central1-aiplatform.googleapis.com/v1beta1/projects/mock/locations/us-central1/reasoningEngines/0"
-  }
-  mock_outputs_allowed_terraform_commands = ["validate", "plan"]
-}
-
-dependency "cx_mortgage_orchestrator" {
-  config_path = "../../agents/cx-mortgage-orchestrator"
-  mock_outputs = {
-    endpoint_url = "https://us-central1-aiplatform.googleapis.com/v1beta1/projects/mock/locations/us-central1/reasoningEngines/0"
-  }
-  mock_outputs_allowed_terraform_commands = ["validate", "plan"]
-}
-
 dependency "order_ops_specialist" {
   config_path = "../../agents/order-ops-specialist"
   mock_outputs = {
@@ -59,30 +43,6 @@ dependency "support_assistant" {
   config_path = "../../agents/support-assistant"
   mock_outputs = {
     endpoint_url = "https://us-central1-aiplatform.googleapis.com/v1beta1/projects/mock/locations/us-central1/reasoningEngines/0"
-  }
-  mock_outputs_allowed_terraform_commands = ["validate", "plan"]
-}
-
-dependency "corporate_email" {
-  config_path = "../../services/corporate-email"
-  mock_outputs = {
-    service_name = "mock-service"
-  }
-  mock_outputs_allowed_terraform_commands = ["validate", "plan"]
-}
-
-dependency "income_verification" {
-  config_path = "../../services/income-verification"
-  mock_outputs = {
-    service_name = "mock-service"
-  }
-  mock_outputs_allowed_terraform_commands = ["validate", "plan"]
-}
-
-dependency "legacy_dms" {
-  config_path = "../../services/legacy-dms"
-  mock_outputs = {
-    service_name = "mock-service"
   }
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
 }
@@ -143,14 +103,11 @@ inputs = {
     for name, entry in local.catalog : name => {
       project_id = dependency.projects.outputs.mcps_project_id
       service_name = {
-        "services/corporate-email"     = dependency.corporate_email.outputs.service_name
-        "services/income-verification" = dependency.income_verification.outputs.service_name
-        "services/legacy-dms"          = dependency.legacy_dms.outputs.service_name
-        "services/knowledge-base"      = dependency.knowledge_base.outputs.service_name
-        "services/orders"              = dependency.orders.outputs.service_name
-        "services/customers"           = dependency.customers.outputs.service_name
-        "services/refunds"             = dependency.refunds.outputs.service_name
-        "services/notifications"       = dependency.notifications.outputs.service_name
+        "services/knowledge-base" = dependency.knowledge_base.outputs.service_name
+        "services/orders"         = dependency.orders.outputs.service_name
+        "services/customers"      = dependency.customers.outputs.service_name
+        "services/refunds"        = dependency.refunds.outputs.service_name
+        "services/notifications"  = dependency.notifications.outputs.service_name
       }[entry.unit]
     } if entry.kind == "mcp"
   }
@@ -159,10 +116,8 @@ inputs = {
     for name, entry in local.catalog : name => {
       kind = entry.kind
       endpoint_url = {
-        "agents/ai-coe-mortgage-specialist" = dependency.ai_coe_mortgage_specialist.outputs.endpoint_url
-        "agents/cx-mortgage-orchestrator"   = dependency.cx_mortgage_orchestrator.outputs.endpoint_url
-        "agents/order-ops-specialist"       = dependency.order_ops_specialist.outputs.endpoint_url
-        "agents/support-assistant"          = dependency.support_assistant.outputs.endpoint_url
+        "agents/order-ops-specialist" = dependency.order_ops_specialist.outputs.endpoint_url
+        "agents/support-assistant"    = dependency.support_assistant.outputs.endpoint_url
       }[entry.unit]
       timeout_sec = try(entry.timeout, 600)
     } if contains(["a2a", "adk"], entry.kind)

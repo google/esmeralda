@@ -85,18 +85,18 @@ def test_agent_modules_export_spiffe_and_principal_outputs(agent_dir: pathlib.Pa
 
 
 def test_layer_3_security_restricts_orchestrator_from_mcp_project_egress():
-    """Layer 3 security must not grant cx-mortgage-orchestrator roles/iap.egressor on mcps_project_id."""
+    """Layer 3 security must not grant CX agents roles/iap.egressor on mcps_project_id."""
     content = SECURITY_AGENT_ID_TF.read_text()
     # No agent principalSet holds project-level run.invoker on the MCPs project (see test_agent_impersonation_scope.py).
-    assert 'resource "google_project_iam_member" "ai_coe_mortgage_specialist_identity_mcp_run_invoker"' not in content
+    assert 'resource "google_project_iam_member" "ai_coe_agents_identity_mcp_run_invoker"' not in content
 
-    # Extract the cx_mortgage_orchestrator_iap_egressor resource block
-    marker = 'resource "google_project_iam_member" "cx_mortgage_orchestrator_iap_egressor"'
+    # Extract the cx_agents_iap_egressor resource block
+    marker = 'resource "google_project_iam_member" "cx_agents_iap_egressor"'
     assert marker in content
     block = content.split(marker, 1)[1].split("\n}", 1)[0]
     assert "var.ai_coe_agents_project_id" in block
     assert "var.mcps_project_id" not in block, (
-        "cx_mortgage_orchestrator_iap_egressor must not include var.mcps_project_id"
+        "cx_agents_iap_egressor must not include var.mcps_project_id"
     )
 
 
@@ -112,13 +112,13 @@ def test_iap_egress_terragrunt_reads_per_target_callers_from_the_catalog(tg_path
     assert re.search(r"^\s*external_targets\s*=\s*local\.env_vars\.locals\.catalog_external_targets\s*$", code, re.M)
     assert re.search(r"^\s*domain\s*=\s*dependency\.networking\.outputs\.entrypoint_domain\s*$", code, re.M)
     # No hand-written per-target member list left in the unit.
-    for target in ("ai-coe-mortgage-specialist", "corporate-email", "income-verification", "legacy-dms"):
+    for target in ("order-ops-specialist", "knowledge-base", "orders", "customers", "refunds", "notifications"):
         assert f'"{target}" = [' not in code, f"{tg_path}: hand-written IAP list for {target}"
 
     # identity_refs maps the refs: layer-3 service accounts generically, each agent's principal by name.
     refs = code.split("identity_refs = merge(", 1)[1]
     assert '"layer-3-security:${k}" => v' in refs and "dependency.security.outputs" in refs
-    for agent in ("cx-mortgage-orchestrator", "ai-coe-mortgage-specialist"):
+    for agent in ("support-assistant", "order-ops-specialist"):
         dep = agent.replace("-", "_")
         assert (
             f'"agents/{agent}:agent_identity_principal"' in refs
@@ -131,31 +131,19 @@ def test_compiled_iap_lists_enforce_least_privilege_per_target_callers(env: str)
     """Specialist entries: their orchestrator (+ test VM), never themselves. MCP entries: least-privilege callers only."""
     iap = json.loads((REPO_ROOT / "catalog/.resolved" / f"{env}.json").read_text())["iap_egress"]
 
-    spec = iap["agents"]["ai-coe-mortgage-specialist"]
-    assert "agents/cx-mortgage-orchestrator:agent_identity_principal" in spec
-    # Agents call out with their own Agent Identity: no agent service account, no shared invoker.
-    assert not any("_sa_email" in m and "test_vm" not in m for m in spec)
-    assert not any("ai_coe_mortgage_specialist" in m or "ai-coe-mortgage-specialist" in m for m in spec)
-
     order_ops = iap["agents"]["order-ops-specialist"]
     assert "agents/support-assistant:agent_identity_principal" in order_ops
     assert not any("_sa_email" in m and "test_vm" not in m for m in order_ops)
     assert not any("order_ops_specialist" in m or "order-ops-specialist" in m for m in order_ops)
 
-    mortgage_mcps = {"corporate-email", "income-verification", "legacy-dms"}
     store_ops_mcps = {"orders", "customers", "refunds", "notifications"}
     store_kb_mcps = {"knowledge-base"}
-    assert set(iap["mcp_servers"]) == mortgage_mcps | store_ops_mcps | store_kb_mcps
-
-    for mcp_id in mortgage_mcps:
-        members = iap["mcp_servers"][mcp_id]
-        assert "agents/ai-coe-mortgage-specialist:agent_identity_principal" in members, mcp_id
-        assert not any("mcp_invoker" in m or "ai_coe_mortgage_specialist_sa_email" in m for m in members), mcp_id
-        assert not any("cx_mortgage_orchestrator" in m or "cx-mortgage-orchestrator" in m for m in members), mcp_id
+    assert set(iap["mcp_servers"]) == store_ops_mcps | store_kb_mcps
 
     for mcp_id in store_ops_mcps:
         members = iap["mcp_servers"][mcp_id]
         assert "agents/order-ops-specialist:agent_identity_principal" in members, mcp_id
+        assert not any("mcp_invoker" in m for m in members), mcp_id
         assert not any("support_assistant" in m or "support-assistant" in m for m in members), mcp_id
 
     kb_members = iap["mcp_servers"]["knowledge-base"]

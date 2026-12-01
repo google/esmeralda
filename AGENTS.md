@@ -13,16 +13,18 @@ Runtime) with a SPIFFE Agent Identity; all their egress goes through the Central
 only allows destinations registered in the Agent Registry. Private destinations live under
 `*.esmeralda.internal` and reach an internal HTTPS load balancer (the **entry point**) that routes
 each host to the built-in **`direct`** backend by default (or an optional gateway adapter such as
-Envoy), which forwards to the agent or MCP server. The sample use case is a mortgage-underwriting
-assistant: `cx-mortgage-orchestrator` (ADK, CX team project) calls `ai-coe-mortgage-specialist`
-(A2A, AI CoE team project), which calls three MCP servers.
+Envoy), which forwards to the agent or MCP server. The sample use case is **Garimpo**, a curated
+online secondhand and vintage store: `support-assistant` (ADK, CX team project) handles general
+policy questions via `knowledge-base` and delegates order operations over A2A to
+`order-ops-specialist` (A2A, AI CoE team project), which calls four MCP servers (`orders`,
+`customers`, `refunds`, `notifications`).
 
 ## Repo map
 
 | Path | What lives there |
 |---|---|
 | `apps/agents/<agent>/` | Agent packages: `agent.yaml` (framework, env, `local_env`, agent card), `agent/`, `tests/`, `Dockerfile` |
-| `apps/services/<svc>/` | FastMCP servers (`corporate-email`, `income-verification`, `legacy-dms`) + `tools.json`; `envoy/` is the digest-pinned Envoy adapter image |
+| `apps/services/<svc>/` | FastMCP servers (`knowledge-base`, `orders`, `customers`, `refunds`, `notifications`) + `tools.json`; `envoy/` is the digest-pinned Envoy adapter image |
 | `packages/esmeralda/` | Runtime library shared by agents: `esmeralda run/serve/query`, auth, MCP/A2A clients, telemetry |
 | `infrastructure/modules/` | Terraform modules, one folder per layer (`0-cicd` … `5-workloads`) |
 | `infrastructure/live/` | Terragrunt units: `root.hcl`, `shared/layer-0-cicd`, `<env>/env.yaml` + `<env>/layer-*` (envs: `dev`, `prd`) |
@@ -55,7 +57,7 @@ Terragrunt `dependency` blocks; never reverse that direction.
 - **Terragrunt env vars** read by every `env.yaml`: `ESMERALDA_BILLING_ACCOUNT` (required) and `ESMERALDA_ORG_ID` (optional; for projects under a folder, layers 3–5 take the Agent Identity trust domain's organization from it, else they need `resourcemanager.folders.get` on the folder chain); the `layer-4-governance` units also read `ESMERALDA_ALERT_EMAIL` (optional: alert email channel, none when unset). Put them in the user-local env file `~/.config/esmeralda/env` (or the path in `$ESMERALDA_ENV_FILE`), **outside the repo**, `chmod 600`, never committed: plain `KEY=VALUE` lines, no quotes, only `ESMERALDA_*` keys. The `esmeralda` CLI (`plan`, `apply`, `status`, `units`, `verify`, `doctor`, `mcp`) and the Makefile both read it, so no `bash -ic` wrapper or `~/.bashrc` export is needed; variables already exported in the environment win. `esmeralda doctor` reports where each one comes from (env / env-file / missing) without printing values. Never write these values into a file in the repo.
 - **Git worktrees and local state.** With the local backend, Terragrunt state lives under `infrastructure/live/.local_states/` of the checkout that applied it, so a worktree has none. Image builds (`esmeralda build`, `make build-*`) read layer-0 outputs from the main checkout when the worktree has no layer-0 state (override with `--cicd-dir <checkout>/infrastructure/live/shared/layer-0-cicd` or `CICD_DIR=...`), fail early with a clear message when no outputs are found, and `esmeralda deploy --layer 0` (`make deploy-cicd`) refuses to run from such a worktree unless `--cicd-dir` is given. For other units, point the CLI at the checkout that holds the state (`esmeralda plan ... --repo <checkout>`).
 - **No hardcoded project IDs** in code or docs: read them from layer outputs; write placeholders such as `esm-<env>-gateway-<sfx>`.
-- **Team ownership:** CX orchestrators are `apps/agents/cx-*` (CX project); reusable A2A agents are `apps/agents/ai-coe-*` (AI CoE project).
+- **Team ownership:** CX orchestrators live in the CX project (`support-assistant`); reusable A2A specialists live in the AI CoE project (`order-ops-specialist`).
 
 ## Commands that matter
 
@@ -88,7 +90,7 @@ Prefer the `esmeralda` CLI (`uv run esmeralda --help`) for status, planning, dep
 
 1. **Offline first:** `make test-all` (and `make docs-build` when docs change) and `uv run esmeralda guard --staged` must pass before any commit, plan, or PR. The **Guards** workflow re-runs the guard (all files, each commit's diff and message, the PR title and description), `esmeralda catalog resolve --env all --check`, `make lock-check` and `make test-guards` on every PR; the **Tests** workflow runs `make test` (MCP service, agent and `esmeralda` library unit tests).
 2. **Before an apply,** run `uv run esmeralda plan <unit> --env <env>` (or `uv run esmeralda apply <unit> --env <env>`, which plans first and enforces the destroy guard) and inspect the summary.
-3. **After an infra, gateway or agent change in a deployed env,** prove it end to end with `uv run esmeralda verify --env <env>` (which runs all gateway route probes plus real `ai-coe-mortgage-specialist` and `cx-mortgage-orchestrator` queries), and `uv run esmeralda verify --partner --env <env>` when partner front-door capabilities are modified. A routing or TLS-only check is not enough.
+3. **After an infra, gateway or agent change in a deployed env,** prove it end to end with `uv run esmeralda verify --env <env>` (which runs all gateway route probes plus real `order-ops-specialist` and `support-assistant` queries), and `uv run esmeralda verify --partner --env <env>` when partner front-door capabilities are modified. A routing or TLS-only check is not enough.
 
 ## Safety
 
@@ -96,7 +98,7 @@ Prefer the `esmeralda` CLI (`uv run esmeralda --help`) for status, planning, dep
 - Never destroy without explicit intent. `esmeralda destroy --env <env> --confirm <env>` (`make destroy-all`) refuses `prd` and never touches L0.
 - With the default local state (`state_project`/`state_bucket` empty in `env.yaml`), state lives in `infrastructure/live/.local_states/`; `make clean` deletes `*.tfstate*` files, so don't run it on a machine that holds the only copy of a live env's state.
 - Never commit secrets, `.env`, `*.tfvars`, Terraform state or plans, certificates or keys (`*.pem`, `*.crt`), or load-test results. They are gitignored; keep it that way.
-- Use synthetic data only (the fictional applicants such as Julian Sterling). No real customer data, names or project IDs in code, docs, tests, commits or PRs.
+- Use synthetic data only (the fictional Garimpo store customers such as Camila Rocha). No real customer data, names or project IDs in code, docs, tests, commits or PRs.
 
 ## PR conventions
 

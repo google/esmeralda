@@ -1,46 +1,25 @@
 📇 Catalog 'dev' · policy: unmapped_caller=deny, declared_mismatch=reject
 
-├─ 🎯 ai-coe-mortgage-specialist · a2a · owner ai-coe
-│  ├─ agents/ai-coe-mortgage-specialist · route: direct
-│  ├─ cx-mortgage-orchestrator · workload (agent) · via direct · pays: cx / cc-cx-br, cc-cx-mx · [enforced]
-│  └─ test-vm · service_account · via direct · pays: platform / cc-platform · [enforced]
-
-├─ 🎯 corporate-email · mcp · owner ai-coe
-│  ├─ services/corporate-email · route: direct
-│  ├─ ai-coe-mortgage-specialist · workload (agent) · via direct · pays: ai-coe / cc-ai-coe · [enforced]
-│  ├─ test-vm · service_account · via direct · pays: platform / cc-platform · [enforced]
-│  └─ apigee-partner-mcp · service_account · via direct · pays: platform / cc-platform · [enforced]
-
 ├─ 🎯 customers · mcp · owner ai-coe
 │  ├─ services/customers · ⚠️ route: gateway=envoy != ingress=direct
 │  ├─ order-ops-specialist · workload (agent) · via envoy · pays: ai-coe / cc-ai-coe · [enforced]
 │  └─ test-vm · service_account · via envoy · pays: platform / cc-platform · [enforced]
 
-├─ 🎯 cx-mortgage-orchestrator · adk · owner cx
-│  ├─ agents/cx-mortgage-orchestrator · route: direct
-│  └─ (no callers)
-
 ├─ 🎯 example-core-banking · http · owner platform
 │  ├─ https://core-banking.example.com · route: apigee · [example] [not compiled]
-│  ├─ ai-coe-mortgage-specialist · workload (agent) · via apigee · pays: ai-coe / cc-ai-coe · product=tier-internal
+│  ├─ order-ops-specialist · workload (agent) · via apigee · pays: ai-coe / cc-ai-coe · product=tier-internal
 │  │  [declared only]
 │  └─ aws-underwriter · federated · via apigee · pays: example-cloud-underwriting / cc-underwriting-example
 │     product=tier-premium · [declared only]
 
 ├─ 🎯 external-probe · http · owner platform
 │  ├─ https://external-probe.{domain} · route: agent_gateway · registry: endpoints (per-target)
-│  └─ ai-coe-mortgage-specialist · workload (agent) · via agent_gateway · pays: ai-coe / cc-ai-coe · [enforced]
+│  └─ order-ops-specialist · workload (agent) · via agent_gateway · pays: ai-coe / cc-ai-coe · [enforced]
 
 ├─ 🎯 gemini-flash · model · owner platform
 │  ├─ https://aiplatform.googleapis.com · route: direct · registry: Google API entry (agents opt in via google_apis)
-│  ├─ ai-coe-mortgage-specialist · workload (agent) · via direct · pays: ai-coe / cc-ai-coe · [enforced]
-│  └─ cx-mortgage-orchestrator · workload (agent) · via direct · pays: cx / cc-cx-br, cc-cx-mx · [enforced]
-
-├─ 🎯 income-verification · mcp · owner ai-coe
-│  ├─ services/income-verification · ⚠️ route: gateway=envoy != ingress=direct
-│  ├─ ai-coe-mortgage-specialist · workload (agent) · via envoy · pays: ai-coe / cc-ai-coe · [enforced]
-│  ├─ test-vm · service_account · via envoy · pays: platform / cc-platform · [enforced]
-│  └─ apigee-partner-mcp · service_account · via envoy · pays: platform / cc-platform · [enforced]
+│  ├─ order-ops-specialist · workload (agent) · via direct · pays: ai-coe / cc-ai-coe · [enforced]
+│  └─ support-assistant · workload (agent) · via direct · pays: cx / cc-cx-br, cc-cx-mx · [enforced]
 
 ├─ 🎯 knowledge-base · mcp · owner ai-coe
 │  ├─ services/knowledge-base · ⚠️ route: gateway=envoy != ingress=direct
@@ -48,22 +27,16 @@
 │  ├─ order-ops-specialist · workload (agent) · via envoy · pays: ai-coe / cc-ai-coe · [enforced]
 │  └─ test-vm · service_account · via envoy · pays: platform / cc-platform · [enforced]
 
-├─ 🎯 legacy-dms · mcp · owner ai-coe
-│  ├─ services/legacy-dms · route: direct
-│  ├─ ai-coe-mortgage-specialist · workload (agent) · via direct · pays: ai-coe / cc-ai-coe · [enforced]
-│  └─ test-vm · service_account · via direct · pays: platform / cc-platform · [enforced]
-
 ├─ 🎯 llm-gateway · http · owner platform
 │  ├─ https://apigee.{domain}/llm · route: apigee · registry: endpoints (per-target)
-│  ├─ cx-mortgage-orchestrator · workload (agent) · via apigee · pays: cx / cc-cx-br, cc-cx-mx · [enforced]
-│  ├─ ai-coe-mortgage-specialist · workload (agent) · via apigee · pays: ai-coe / cc-ai-coe · [enforced]
 │  ├─ support-assistant · workload (agent) · via apigee · pays: cx / cc-cx-br, cc-cx-mx · [enforced]
 │  └─ order-ops-specialist · workload (agent) · via apigee · pays: ai-coe / cc-ai-coe · [enforced]
 
 ├─ 🎯 notifications · mcp · owner ai-coe
 │  ├─ services/notifications · ⚠️ route: gateway=envoy != ingress=direct
 │  ├─ order-ops-specialist · workload (agent) · via envoy · pays: ai-coe / cc-ai-coe · [enforced]
-│  └─ test-vm · service_account · via envoy · pays: platform / cc-platform · [enforced]
+│  ├─ test-vm · service_account · via envoy · pays: platform / cc-platform · [enforced]
+│  └─ apigee-partner-mcp · service_account · via envoy · pays: platform / cc-platform · [enforced]
 
 ├─ 🎯 order-ops-specialist · a2a · owner ai-coe
 │  ├─ agents/order-ops-specialist · route: direct
@@ -73,7 +46,8 @@
 ├─ 🎯 orders · mcp · owner ai-coe
 │  ├─ services/orders · ⚠️ route: gateway=envoy != ingress=direct
 │  ├─ order-ops-specialist · workload (agent) · via envoy · pays: ai-coe / cc-ai-coe · [enforced]
-│  └─ test-vm · service_account · via envoy · pays: platform / cc-platform · [enforced]
+│  ├─ test-vm · service_account · via envoy · pays: platform / cc-platform · [enforced]
+│  └─ apigee-partner-mcp · service_account · via envoy · pays: platform / cc-platform · [enforced]
 
 ├─ 🎯 refunds · mcp · owner ai-coe
 │  ├─ services/refunds · ⚠️ route: gateway=envoy != ingress=direct
@@ -84,7 +58,7 @@
    ├─ agents/support-assistant · route: direct
    └─ (no callers)
 
-Summary: 16 targets · 32 grants · 1 example · ⚠️ 6 route mismatches
+Summary: 11 targets · 22 grants · 1 example · ⚠️ 5 route mismatches
 
 Legend:
   route / via   direct = entry point directly to Cloud Run / Agent Runtime; apigee = Apigee gateway;

@@ -100,7 +100,7 @@ locals {
         {
           name = "dimensions", type = "RECORD", mode = "NULLABLE",
           fields = [
-            { name = "loan_product", type = "STRING", mode = "NULLABLE", description = "Sample registered dimension" },
+            { name = "support_category", type = "STRING", mode = "NULLABLE", description = "Sample registered dimension" },
           ]
         },
         { name = "latency_ms", type = "FLOAT", mode = "NULLABLE" },

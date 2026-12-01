@@ -51,14 +51,9 @@ def _patch_non_query_steps(monkeypatch: pytest.MonkeyPatch, calls: dict[str, int
 
 
 def test_verify_scenarios_registry_and_resolution():
-    assert set(runtime.VERIFY_SCENARIOS) == {"mortgage", "store"}
-    assert runtime.DEFAULT_VERIFY_SCENARIO == "mortgage"
-    assert runtime.DEFAULT_VERIFY_AGENTS == ("ai-coe-mortgage-specialist", "cx-mortgage-orchestrator")
-
-    mortgage = runtime.resolve_verify_scenarios("mortgage")
-    assert [s.name for s in mortgage] == ["mortgage"]
-    assert mortgage[0].a2a_agent == "ai-coe-mortgage-specialist"
-    assert mortgage[0].expected_terms == ("julian", "sterling")
+    assert set(runtime.VERIFY_SCENARIOS) == {"store"}
+    assert runtime.DEFAULT_VERIFY_SCENARIO == "store"
+    assert runtime.DEFAULT_VERIFY_AGENTS == ("order-ops-specialist", "support-assistant")
 
     store = runtime.resolve_verify_scenarios("store")
     assert [s.name for s in store] == ["store"]
@@ -66,14 +61,14 @@ def test_verify_scenarios_registry_and_resolution():
     assert store[0].a2a_agent == "order-ops-specialist"
     assert store[0].expected_terms == ("ord-2026-4102", "4102")
 
-    both = runtime.resolve_verify_scenarios("all")
-    assert [s.name for s in both] == ["mortgage", "store"]
+    all_scenarios = runtime.resolve_verify_scenarios("all")
+    assert [s.name for s in all_scenarios] == ["store"]
 
     with pytest.raises(OpsError, match="Unknown verify scenario 'bogus'"):
         runtime.resolve_verify_scenarios("bogus")
 
 
-def test_verify_default_scenario_is_mortgage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_verify_default_scenario_is_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     calls: dict[str, int] = {}
     _patch_non_query_steps(monkeypatch, calls)
     queried: list[tuple[str, str, str | None]] = []
@@ -82,14 +77,14 @@ def test_verify_default_scenario_is_mortgage(tmp_path: Path, monkeypatch: pytest
         _root: Path, env: str, agent: str, message: str, *, timeout: float = 300.0, session: str | None = None
     ) -> dict[str, Any]:
         queried.append((agent, message, session))
-        answer = "Julian Sterling's income is verified."
+        answer = "Order ORD-2026-4102 is eligible for an auto-approved refund."
         return {"env": env, "agent": agent, "passed": True, "answer": answer, "seconds": 0.2}
 
     monkeypatch.setattr(runtime, "query_agent", fake_query)
 
     result = asyncio.run(runtime.verify(tmp_path, "dev"))
     assert result["passed"] is True
-    assert result["scenario"] == "mortgage"
+    assert result["scenario"] == "store"
     assert calls == {"gateway": 1, "registry": 1, "catalog": 1}
 
     step_names = [s["step"] for s in result["steps"]]
@@ -97,17 +92,17 @@ def test_verify_default_scenario_is_mortgage(tmp_path: Path, monkeypatch: pytest
         "gateway",
         "registry-egress",
         "catalog-drift",
-        "ai-coe-mortgage-specialist",
-        "ai-coe-mortgage-specialist:context",
-        "cx-mortgage-orchestrator",
+        "order-ops-specialist",
+        "order-ops-specialist:context",
+        "support-assistant",
     ]
     assert [q[0] for q in queried] == [
-        "ai-coe-mortgage-specialist",
-        "ai-coe-mortgage-specialist",
-        "cx-mortgage-orchestrator",
+        "order-ops-specialist",
+        "order-ops-specialist",
+        "support-assistant",
     ]
-    assert queried[0][1] == runtime.VERIFY_SCENARIOS["mortgage"].message
-    assert queried[1][1] == runtime.VERIFY_SCENARIOS["mortgage"].followup
+    assert queried[0][1] == runtime.VERIFY_SCENARIOS["store"].message
+    assert queried[1][1] == runtime.VERIFY_SCENARIOS["store"].followup
     assert queried[0][2] == queried[1][2] and queried[0][2] is not None
     assert queried[2][2] is None
 
@@ -175,7 +170,7 @@ def test_verify_store_scenario_fails_when_a2a_context_does_not_recall_order(
     assert any("ord-2026-4102" in e for e in result["queries"]["order-ops-specialist:context"]["errors"])
 
 
-def test_verify_all_runs_shared_checks_once_and_queries_both_scenarios(
+def test_verify_all_runs_shared_checks_once_and_queries_all_scenarios(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     calls: dict[str, int] = {}
@@ -186,10 +181,7 @@ def test_verify_all_runs_shared_checks_once_and_queries_both_scenarios(
         _root: Path, env: str, agent: str, message: str, *, timeout: float = 300.0, session: str | None = None
     ) -> dict[str, Any]:
         queried.append((agent, message))
-        if "mortgage" in agent:
-            answer = "Julian Sterling verified."
-        else:
-            answer = "Order ORD-2026-4102 eligible."
+        answer = "Order ORD-2026-4102 eligible."
         return {"env": env, "agent": agent, "passed": True, "answer": answer, "seconds": 0.1}
 
     monkeypatch.setattr(runtime, "query_agent", fake_query)
@@ -204,15 +196,11 @@ def test_verify_all_runs_shared_checks_once_and_queries_both_scenarios(
         "gateway",
         "registry-egress",
         "catalog-drift",
-        "ai-coe-mortgage-specialist",
-        "ai-coe-mortgage-specialist:context",
-        "cx-mortgage-orchestrator",
         "order-ops-specialist",
         "order-ops-specialist:context",
         "support-assistant",
     ]
-    assert queried[0] == ("ai-coe-mortgage-specialist", runtime.VERIFY_SCENARIOS["mortgage"].message)
-    assert queried[3] == ("order-ops-specialist", runtime.VERIFY_SCENARIOS["store"].message)
+    assert queried[0] == ("order-ops-specialist", runtime.VERIFY_SCENARIOS["store"].message)
 
 
 def test_verify_explicit_message_overrides_scenario_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -241,7 +229,7 @@ def test_verify_invalid_scenario_raises_ops_error(tmp_path: Path):
 
 def test_cli_verify_scenario_parsing_and_dispatch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys):
     parser = cli._parser()
-    assert parser.parse_args(["verify"]).scenario == "mortgage"
+    assert parser.parse_args(["verify"]).scenario == "store"
     assert parser.parse_args(["verify", "--scenario", "store"]).scenario == "store"
     assert parser.parse_args(["verify", "--scenario", "all"]).scenario == "all"
 
@@ -266,12 +254,6 @@ def test_cli_verify_scenario_parsing_and_dispatch(tmp_path: Path, monkeypatch: p
 
 def test_gateway_query_vars_per_host_and_override():
     routes = [
-        {
-            "host": "cx-mortgage-orchestrator.esmeralda.internal",
-            "probe": "query",
-            "token": "access",
-            "backend": "direct",
-        },
         {"host": "support-assistant.esmeralda.internal", "probe": "query", "token": "access", "backend": "direct"},
         {"host": "orders.esmeralda.internal", "probe": "mcp", "token": "id", "backend": "envoy"},
         {"host": "custom-orchestrator.esmeralda.internal", "probe": "query", "token": "access", "backend": "direct"},
@@ -279,37 +261,15 @@ def test_gateway_query_vars_per_host_and_override():
 
     default_vars = runtime.gateway_query_vars(routes)
     fallback_body = json.loads(default_vars["QUERY_BODY"])
-    bodies = json.loads(default_vars["QUERY_BODIES"])
-
-    assert fallback_body["input"]["message"] == runtime.VERIFY_SCENARIOS["mortgage"].message
-    assert set(bodies) == {
-        "cx-mortgage-orchestrator.esmeralda.internal",
-        "support-assistant.esmeralda.internal",
-        "custom-orchestrator.esmeralda.internal",
-    }
-    assert bodies["cx-mortgage-orchestrator.esmeralda.internal"]["input"]["message"] == (
-        runtime.VERIFY_SCENARIOS["mortgage"].message
-    )
-    assert bodies["support-assistant.esmeralda.internal"]["input"]["message"] == (
-        runtime.VERIFY_SCENARIOS["store"].message
-    )
-    assert bodies["custom-orchestrator.esmeralda.internal"]["input"]["message"] == (
-        runtime.VERIFY_SCENARIOS["mortgage"].message
-    )
+    assert fallback_body["input"]["message"] == runtime.VERIFY_SCENARIOS["store"].message
+    assert "QUERY_BODIES" not in default_vars
 
     override_vars = runtime.gateway_query_vars(routes, override="Override prompt")
     assert json.loads(override_vars["QUERY_BODY"])["input"]["message"] == "Override prompt"
     assert "QUERY_BODIES" not in override_vars
 
-    mortgage_only = [
-        {"host": "orchestrator.example.internal", "probe": "query", "token": "access", "backend": "direct"},
-    ]
-    mortgage_vars = runtime.gateway_query_vars(mortgage_only)
-    assert json.loads(mortgage_vars["QUERY_BODY"])["input"]["message"] == runtime.VERIFY_SCENARIOS["mortgage"].message
-    assert "QUERY_BODIES" not in mortgage_vars
 
-
-def test_run_gateway_probes_passes_per_host_query_bodies(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_run_gateway_probes_passes_query_body(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     script = tmp_path / runtime.GATEWAY_PROBES
     script.parent.mkdir(parents=True)
     script.write_text("#!/usr/bin/env bash\nexit 0\n")
@@ -324,12 +284,6 @@ def test_run_gateway_probes_passes_per_host_query_bodies(tmp_path: Path, monkeyp
         ca_pem="PEM",
     )
     routes = [
-        {
-            "host": "cx-mortgage-orchestrator.esmeralda.internal",
-            "probe": "query",
-            "token": "access",
-            "backend": "direct",
-        },
         {"host": "support-assistant.esmeralda.internal", "probe": "query", "token": "access", "backend": "direct"},
     ]
     seen_vars: dict[str, str] = {}
@@ -347,10 +301,5 @@ def test_run_gateway_probes_passes_per_host_query_bodies(tmp_path: Path, monkeyp
 
     res = runtime.run_gateway_probes(tmp_path, "dev")
     assert res.returncode == 0
-    bodies = json.loads(seen_vars["QUERY_BODIES"])
-    assert bodies["support-assistant.esmeralda.internal"]["input"]["message"] == (
-        runtime.VERIFY_SCENARIOS["store"].message
-    )
-    assert bodies["cx-mortgage-orchestrator.esmeralda.internal"]["input"]["message"] == (
-        runtime.VERIFY_SCENARIOS["mortgage"].message
-    )
+    body = json.loads(seen_vars["QUERY_BODY"])
+    assert body["input"]["message"] == runtime.VERIFY_SCENARIOS["store"].message

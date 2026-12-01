@@ -5,9 +5,9 @@ description: "Wrap enterprise systems as FastMCP servers on private Cloud Run, r
 
 # 1.2 Wrapping Enterprise Systems as MCP Tool Servers
 
-In [1.1 Two Teams, Two Agents](./03-ai-agents-and-database.md), the CX orchestrator handed Julian Sterling's underwriting request over to the AI CoE's **Mortgage Specialist** (`ai-coe-mortgage-specialist`). Now the specialist needs real facts—Julian's tax returns, his verified annual salary, and any recent correspondence with the loan officer.
+In [1.1 Two Teams, Two Agents](./03-ai-agents-and-database.md), the CX orchestrator handed Camila Rocha's order support request over to the AI CoE's **Order Ops Specialist** (`order-ops-specialist`). Now the specialist needs real facts—Camila's tax returns, his verified annual salary, and any recent correspondence with the support agent.
 
-In a quick laptop prototype, a developer would write three Python functions—`search_documents()`, `verify_applicant()`, and `read_email()`—directly inside the agent's codebase. In an enterprise, that shortcut quickly becomes a bottleneck: backend teams can't update a database query without forcing the AI team to redeploy their agent, other departments can't reuse the connectors, and the agent container accumulates broad credentials to every core system in the company.
+In a quick laptop prototype, a developer would write three Python functions—`get_order()`, `get_order()`, and `read_email()`—directly inside the agent's codebase. In an enterprise, that shortcut quickly becomes a bottleneck: backend teams can't update a database query without forcing the AI team to redeploy their agent, other departments can't reuse the connectors, and the agent container accumulates broad credentials to every core system in the company.
 
 This section explains how Esmeralda wraps enterprise systems as standalone **Model Context Protocol (MCP)** microservices on private **Cloud Run** (`esm-<env>-mcps-<sfx>`), how their schemas (`tools.json`) register in the central **Agent Registry**, and how developers can still run the entire stack on a laptop with a single `uv run esmeralda query` command.
 
@@ -19,22 +19,22 @@ This section explains how Esmeralda wraps enterprise systems as standalone **Mod
 
 The **Model Context Protocol (MCP)** is an open standard that acts like a universal USB-C port for AI tools. Any **MCP server** can advertise the tools it offers (`tools/list`) and execute them (`tools/call`) over standard HTTP/JSON-RPC; **FastMCP** is the lightweight Python framework Esmeralda uses to build those servers in a few dozen lines of code.
 
-### How Julian Sterling's Underwriting Uses Three MCP Servers
+### How Garimpo's Order Support Uses Three MCP Servers
 
-When `ai-coe-mortgage-specialist` evaluates Julian Sterling's application, it calls three decoupled FastMCP microservices owned by the Backend / AppDev Tools track:
+When `order-ops-specialist` evaluates Camila Rocha's application, it calls three decoupled FastMCP microservices owned by the Backend / AppDev Tools track:
 
 | MCP Microservice | Enterprise System It Wraps | Internal Endpoint | Operations Declared in `tools.json` |
 | :--- | :--- | :--- | :--- |
-| **`legacy-dms`** (`apps/services/legacy-dms/`) | Legacy Document Management System (W-2s, tax returns, bank statements) | `https://legacy-dms.esmeralda.internal/mcp` | `search_documents`, `get_document` |
-| **`income-verification`** (`apps/services/income-verification/`) | Payroll & Employment Verification Bureau | `https://income-verification.esmeralda.internal/mcp` | `verify_applicant` |
-| **`corporate-email`** (`apps/services/corporate-email/`) | Loan Officer Corporate Mailbox | `https://corporate-email.esmeralda.internal/mcp` | `send_email`, `read_email` |
+| **`customers`** (`apps/services/customers/`) | Legacy Document Management System (W-2s, tax returns, bank statements) | `https://customers.esmeralda.internal/mcp` | `get_order`, `get_document` |
+| **`orders`** (`apps/services/orders/`) | Payroll & Employment Verification Bureau | `https://orders.esmeralda.internal/mcp` | `get_order` |
+| **`notifications`** (`apps/services/notifications/`) | Support Agent Corporate Mailbox | `https://notifications.esmeralda.internal/mcp` | `send_customer_update`, `read_email` |
 
 Every tool call from the specialist travels out through the **Central Agent Gateway** (which checks that the target URL is registered in the **Agent Registry**) and arrives through the private **entry point** (`*.esmeralda.internal`), which routes the request directly to the Cloud Run service:
 
 ```mermaid
 flowchart TD
     subgraph Clients["Authorized Callers"]
-        A2AAgent["ai-coe-mortgage-specialist<br/>(AI CoE Agents Project)"]
+        A2AAgent["order-ops-specialist<br/>(AI CoE Agents Project)"]
         TestVM["Verification Test VM (test-vm-#60;env#62;)"]
     end
 
@@ -45,9 +45,9 @@ flowchart TD
     end
 
     subgraph Tools["esm-#60;env#62;-mcps-#60;sfx#62; (Private Cloud Run)"]
-        DMS["legacy-dms (port 8080)<br/>• search_documents<br/>• get_document"]
-        Income["income-verification (port 8080)<br/>• verify_applicant"]
-        Email["corporate-email (port 8080)<br/>• send_email<br/>• read_email"]
+        DMS["customers (port 8080)<br/>• get_order<br/>• get_document"]
+        Income["orders (port 8080)<br/>• get_order"]
+        Email["notifications (port 8080)<br/>• send_customer_update<br/>• read_email"]
     end
 
     subgraph Catalog["Governance Project"]
@@ -78,7 +78,7 @@ flowchart TD
 | :--- | :--- | :--- | :--- |
 | **Backend / Tools Engineer** | Wrapping enterprise APIs in FastMCP, maintaining tool schemas (`tools.json`), and writing unit tests. | `apps/services/<tool>/` (Python/FastMCP code, `Dockerfile`, `tools.json`). | Terraform infrastructure, Shared VPC subnets, or KMS keyrings. |
 | **SecOps / Platform Engineer** | Governing tool authentication (`roles/run.invoker`), private ingress, Agent Registry entries, and `roles/iap.egressor` grants. | `infrastructure/modules/5-workloads/services/<tool>/`, Cloud Run IAM policies, and `catalog` callers in `env.yaml`. | Tool Python business logic or agent prompts. |
-| **AI Reasoning Engineer** (AI CoE Team) | Discovering and invoking MCP tools from the specialist agent. | MCP URLs in `agent.yaml` (`DMS_MCP_URL`, `INCOME_VERIFICATION_URL`, `EMAIL_MCP_URL`) and ADK toolsets in `agent/tools.py`. | Tool container hosting or backend system credentials. |
+| **AI Reasoning Engineer** (AI CoE Team) | Discovering and invoking MCP tools from the specialist agent. | MCP URLs in `agent.yaml` (`CUSTOMERS_MCP_URL`, `INCOME_VERIFICATION_URL`, `NOTIFICATIONS_MCP_URL`) and ADK toolsets in `agent/tools.py`. | Tool container hosting or backend system credentials. |
 
 ---
 
@@ -86,7 +86,7 @@ flowchart TD
 
 ### Cloud Run Service Contract (`modules/5-workloads/services/<tool>/`)
 
-Each MCP microservice is built via Cloud Build into the shared Layer 0 Artifact Registry (`uv run esmeralda build services` or `uv run esmeralda build <image>`, e.g. `legacy-dms`; shortcut `make build-services`) and deployed by immutable digest (`uv run esmeralda deploy services/<name> --env <env>`; shortcut `make deploy-services ENV=<env>` for all three):
+Each MCP microservice is built via Cloud Build into the shared Layer 0 Artifact Registry (`uv run esmeralda build services` or `uv run esmeralda build <image>`, e.g. `customers`; shortcut `make build-services`) and deployed by immutable digest (`uv run esmeralda deploy services/<name> --env <env>`; shortcut `make deploy-services ENV=<env>` for all three):
 
 * **Internal-Only Ingress:** `INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER` ensures the Cloud Run service cannot be reached from the public internet; all traffic arrives through the private entry point (`*.esmeralda.internal`).
 * **Cross-Project Serverless NEG (`direct` Backend):** With the default `direct` backend, Terraform creates a serverless Network Endpoint Group (NEG) and a regional backend service **inside the MCPs project** (since a serverless NEG must reside in the same project as its Cloud Run service) and attaches it cross-project to the entry point's URL map in the gateway project. See [1.3 Entry Point → The `direct` Backend](./01-ingress-gateways.md#4-the-direct-backend-gatewaysdirect-default).
@@ -108,9 +108,9 @@ Each MCP microservice is built via Cloud Build into the shared Layer 0 Artifact 
 ```hcl
 resource "google_agent_registry_service" "governance_mcp" {
   project    = var.governance_project_id
-  service_id = "legacy-dms"
+  service_id = "customers"
   interfaces {
-    url              = "https://${var.internal_hostname}/mcp"   # e.g. https://legacy-dms.esmeralda.internal/mcp
+    url              = "https://${var.internal_hostname}/mcp"   # e.g. https://customers.esmeralda.internal/mcp
     protocol_binding = "JSONRPC"
   }
   mcp_server_spec {
@@ -130,20 +130,20 @@ Once the registry entries exist, the `iap-egress` unit (`uv run esmeralda deploy
 
 #### 1. Local Full-Stack Execution (`uv run esmeralda query --local-mcp`)
 
-Developers never need a cloud deployment just to test tool interactions. With `--local-mcp`, `esmeralda query` starts the local FastMCP tool servers the agent's `agent.yaml` `local_env` points at (`corporate-email` on port 8001, `income-verification` on 8002, `legacy-dms` on 8003, bound to 127.0.0.1), waits until they answer `/health`, runs the agent in-process against them, and stops them afterwards (also on Ctrl+C). Servers already running on those ports are reused and left running:
+Developers never need a cloud deployment just to test tool interactions. With `--local-mcp`, `esmeralda query` starts the local FastMCP tool servers the agent's `agent.yaml` `local_env` points at (`notifications` on port 8001, `orders` on 8002, `customers` on 8003, bound to 127.0.0.1), waits until they answer `/health`, runs the agent in-process against them, and stops them afterwards (also on Ctrl+C). Servers already running on those ports are reused and left running:
 
 ```bash
 # Run the specialist locally against local FastMCP servers
-uv run esmeralda query --agent-dir apps/agents/ai-coe-mortgage-specialist --local-mcp \
-  "Verify Julian Sterling's income and list his tax documents."
+uv run esmeralda query --agent-dir apps/agents/order-ops-specialist --local-mcp \
+  "What is the status of order ORD-2026-4102? and list his tax documents."
 
 # Or run the full CX orchestrator -> AI CoE specialist -> MCP chain locally
-uv run esmeralda query --agent-dir apps/agents/cx-mortgage-orchestrator --local-mcp \
-  "Can you verify Julian Sterling's income?"
+uv run esmeralda query --agent-dir apps/agents/support-assistant --local-mcp \
+  "What is the status of order ORD-2026-4102?"
 
 # Plan or apply an individual MCP service in GCP
-uv run esmeralda plan layer-5-workloads/services/legacy-dms --env dev
-uv run esmeralda apply layer-5-workloads/services/legacy-dms --env dev
+uv run esmeralda plan layer-5-workloads/services/customers --env dev
+uv run esmeralda apply layer-5-workloads/services/customers --env dev
 
 # Probe all deployed MCP routes and agents in dev
 uv run esmeralda verify --env dev
@@ -158,7 +158,7 @@ CX_PROJ=$(cd infrastructure/live/dev/layer-1-projects && terragrunt output -raw 
 gcloud compute ssh test-vm-dev --zone=us-central1-f --project=$CX_PROJ --tunnel-through-iap
 
 # Inside the VM: call Legacy DMS through the entry point via FastMCP JSON-RPC
-HOST=legacy-dms.esmeralda.internal
+HOST=customers.esmeralda.internal
 TOKEN=$(curl -s -H "Metadata-Flavor: Google" \
   "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=https://${HOST}")
 
@@ -166,11 +166,11 @@ curl -s --cacert /tmp/root-ca.pem -X POST https://${HOST}/mcp \
     -H "Authorization: Bearer ${TOKEN}" \
     -H "Content-Type: application/json" \
     -H "Accept: application/json, text/event-stream" \
-    -d '{"jsonrpc": "2.0", "method": "tools/call", "params": {"name": "search_documents", "arguments": {"applicant_last_name": "Sterling", "document_type": "tax_return"}}, "id": 1}' | jq .
+    -d '{"jsonrpc": "2.0", "method": "tools/call", "params": {"name": "get_order", "arguments": {"order_id": "ORD-2026-4102", "document_type": "tax_return"}}, "id": 1}' | jq .
 ```
 
-To run the automated MCP `initialize` probe for one host only (from the same test VM, with the same TLS checks), use `uv run esmeralda verify --env dev --probe legacy-dms`.
+To run the automated MCP `initialize` probe for one host only (from the same test VM, with the same TLS checks), use `uv run esmeralda verify --env dev --probe customers`.
 
 ---
 
-Now that we have met the two agents (1.1) and the three MCP tool servers (1.2), how do friendly hostnames like `ai-coe-mortgage-specialist.esmeralda.internal` and `legacy-dms.esmeralda.internal` actually route to the right backend without extra proxy VMs? Turn to **[1.3 The Private Front Door & Pluggable Gateways](./01-ingress-gateways.md)**.
+Now that we have met the two agents (1.1) and the three MCP tool servers (1.2), how do friendly hostnames like `order-ops-specialist.esmeralda.internal` and `customers.esmeralda.internal` actually route to the right backend without extra proxy VMs? Turn to **[1.3 The Private Front Door & Pluggable Gateways](./01-ingress-gateways.md)**.

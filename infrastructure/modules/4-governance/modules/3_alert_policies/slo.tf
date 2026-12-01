@@ -3,7 +3,7 @@
 # ------------------------------------------------------------------------------
 # Custom services with explicit request-based SLIs, evaluated over the governance metrics scope (the
 # workloads run in the spoke projects). The old CLOUD_RUN basic service pointed at
-# cx-mortgage-orchestrator, which runs on Agent Engine (not Cloud Run), so its SLOs never had data: the
+# support-assistant, which runs on Agent Engine (not Cloud Run), so its SLOs never had data: the
 # agents now get their own SLOs on the Agent Engine platform metrics below.
 
 locals {

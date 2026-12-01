@@ -77,10 +77,10 @@ def test_todays_five_probes() -> None:
     """The 5 probes of `esmeralda verify --partner` keep their meaning."""
     p = {s.probe: s for s in sc.probes()}
     assert p[1].auth == sc.AUTH_NONE and p[1].expect == frozenset({401})
-    assert "ai-coe-mortgage-specialist" in p[2].path and p[2].expect == frozenset({403, 404})
+    assert "order-ops-specialist" in p[2].path and p[2].expect == frozenset({403, 404})
     assert p[3].proxy == "partner-mcp" and p[3].body["method"] == "tools/call" and p[3].expect == frozenset({403})
-    assert p[4].stream and p[4].expect == frozenset({200}) and p[4].contains == "Sterling"
-    assert p[4].path.endswith("cx-mortgage-orchestrator:streamQuery?alt=sse")
+    assert p[4].stream and p[4].expect == frozenset({200}) and p[4].contains == "ORD-2026-4102"
+    assert p[4].path.endswith("support-assistant:streamQuery?alt=sse")
     assert p[5].destructive and p[5].expect == frozenset({429}) and p[5].attempts > 1
 
 
@@ -101,7 +101,7 @@ def test_default_mix_exercises_both_proxies_and_real_answers() -> None:
 
 
 def test_render_fills_placeholders_without_mutating_the_catalog() -> None:
-    s = sc.by_name("orchestrator-income")
+    s = sc.by_name("orchestrator-order-status")
     path, headers, body = s.render("partner-user-1", "req-1")
     assert path == s.path and headers["Accept"] == "text/event-stream"
     assert json.loads(body)["input"]["user_id"] == "partner-user-1"
@@ -109,15 +109,15 @@ def test_render_fills_placeholders_without_mutating_the_catalog() -> None:
 
 
 def test_auth_headers() -> None:
-    assert sc.by_name("orchestrator-income").auth_headers("k") == {"x-api-key": "k"}
+    assert sc.by_name("orchestrator-order-status").auth_headers("k") == {"x-api-key": "k"}
     assert sc.by_name("agents-no-key").auth_headers("k") == {}
     assert sc.by_name("agents-invalid-key").auth_headers("k") == {"x-api-key": sc.INVALID_API_KEY}
 
 
 def test_check() -> None:
-    s = sc.by_name("orchestrator-income")
-    assert s.check(200, "data: Julian STERLING verified") is None
-    assert "without 'Sterling'" in s.check(200, "data: hello")
+    s = sc.by_name("orchestrator-order-status")
+    assert s.check(200, "data: order ord-2026-4102 eligible") is None
+    assert "without 'ORD-2026-4102'" in s.check(200, "data: hello")
     assert "expected 200" in s.check(504, "")
     assert sc.by_name("agents-specialist-card-blocked").check(404, "") is None
 

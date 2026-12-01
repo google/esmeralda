@@ -46,7 +46,7 @@ variable "gateway_mcp_url" {
 }
 
 variable "a2a_agent_url" {
-  description = "The private gateway ingress URI of the downstream AI CoE mortgage specialist (routed via the swappable gateway)"
+  description = "The private gateway ingress URI of the downstream A2A specialist (routed via the swappable gateway)"
   type        = string
 }
 

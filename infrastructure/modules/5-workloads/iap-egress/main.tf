@@ -11,9 +11,9 @@
 # per-agent Google API entry. The per-target lists come from the service catalog (target callers
 # and agent google_apis, compiled into catalog/.resolved/<env>.json `iap_egress`), the same callers
 # that drive Cloud Run run.invoker and Agent Runtime IAM:
-#   - cx-mortgage-orchestrator is listed only on ai-coe-mortgage-specialist (not on MCP tools) and on
+#   - support-assistant is listed on order-ops-specialist and knowledge-base (not on operational MCP tools) and on
 #     the Google APIs it declares (aiplatform)
-#   - ai-coe-mortgage-specialist is listed only on the registered MCP servers (and, in dev, on the
+#   - order-ops-specialist is listed on the registered MCP servers (and, in dev, on the
 #     external-probe endpoint) and on the Google APIs it declares (aiplatform, bigquery,
 #     bigquerystorage, storage)
 # ====================================================================

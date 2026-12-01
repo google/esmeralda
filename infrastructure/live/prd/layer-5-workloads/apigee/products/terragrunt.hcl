@@ -62,12 +62,12 @@ inputs = {
   products = {
     esmeralda-partner-standard = {
       display_name        = "Esmeralda Partner Standard"
-      description         = "Standard partner tier for Esmeralda mortgage orchestrator and read-only MCP tools."
+      description         = "Standard partner tier for Esmeralda support assistant and read-only Garimpo MCP tools."
       approval_type       = "auto"
       proxies             = ["partner-agents", "partner-mcp"]
       allowed_paths       = ["/", "/*"]
-      # Real MCP tools of the services partner-mcp exposes (income-verification, corporate-email).
-      allowed_mcp_tools   = ["verify_applicant", "read_email"]
+      # Real MCP tools of the services partner-mcp exposes (orders, notifications).
+      allowed_mcp_tools   = ["get_order", "list_notifications"]
       llm_quota_limit     = 50000
       llm_quota_interval  = 1
       llm_quota_time_unit = "hour"
@@ -78,7 +78,7 @@ inputs = {
       approval_type       = "auto"
       proxies             = ["partner-agents", "partner-mcp"]
       allowed_paths       = ["/", "/*"]
-      allowed_mcp_tools   = ["verify_applicant", "read_email", "send_email"]
+      allowed_mcp_tools   = ["get_order", "get_shipment_status", "list_notifications", "send_customer_update"]
       llm_quota_limit     = 500000
       llm_quota_interval  = 1
       llm_quota_time_unit = "hour"

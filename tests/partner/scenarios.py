@@ -47,7 +47,7 @@ INVALID_API_KEY = "esmeralda-invalid-partner-key-000000"
 
 AGENTS_BASE = "/partner/v1/agents"
 MCP_BASE = "/partner/v1/mcp"
-ORCHESTRATOR = "cx-mortgage-orchestrator"
+ORCHESTRATOR = "support-assistant"
 STREAM_PATH = f"{AGENTS_BASE}/{ORCHESTRATOR}:streamQuery?alt=sse"
 
 JSON = {"Content-Type": "application/json"}
@@ -116,7 +116,15 @@ def _fill(value: Any, values: Mapping[str, str]) -> Any:
     return value
 
 
-def _orchestrator(name: str, message: str, *, weight: int, probe: Optional[int] = None, label: str = "") -> Scenario:
+def _orchestrator(
+    name: str,
+    message: str,
+    *,
+    contains: str = "ORD-2026-4102",
+    weight: int,
+    probe: Optional[int] = None,
+    label: str = "",
+) -> Scenario:
     return Scenario(
         name=name,
         description=f"Partner key -> {ORCHESTRATOR} :streamQuery (SSE): {message}",
@@ -126,7 +134,7 @@ def _orchestrator(name: str, message: str, *, weight: int, probe: Optional[int] 
         expect=frozenset({200}),
         headers=SSE,
         body={"class_method": "async_stream_query", "input": {"message": message, "user_id": "{user_id}"}},
-        contains="Sterling",
+        contains=contains,
         stream=True,
         weight=weight,
         timeout=280.0,  # the Apigee SSE target allows 300 s
@@ -172,18 +180,18 @@ SCENARIOS: Tuple[Scenario, ...] = (
         description="Partner key -> internal specialist card -> 403/404 (RF-Agent-Not-Allowed)",
         proxy="partner-agents",
         method="GET",
-        path=f"{AGENTS_BASE}/ai-coe-mortgage-specialist/v1/card",
+        path=f"{AGENTS_BASE}/order-ops-specialist/v1/card",
         expect=frozenset({403, 404}),
         weight=2,
         probe=2,
-        label="Internal specialist ai-coe-mortgage-specialist blocked",
+        label="Internal specialist order-ops-specialist blocked",
     ),
     Scenario(
         name="agents-specialist-stream-blocked",
         description="Partner key -> internal specialist :streamQuery -> 403/404 before any model call",
         proxy="partner-agents",
         method="POST",
-        path=f"{AGENTS_BASE}/ai-coe-mortgage-specialist:streamQuery?alt=sse",
+        path=f"{AGENTS_BASE}/order-ops-specialist:streamQuery?alt=sse",
         expect=frozenset({403, 404}),
         headers=SSE,
         body={"class_method": "async_stream_query", "input": {"message": "Hello", "user_id": "{user_id}"}},
@@ -195,7 +203,7 @@ SCENARIOS: Tuple[Scenario, ...] = (
         description="Partner key -> MCP tools/call of a tool outside allowed_mcp_tools -> 403 (RF-Tool-Forbidden)",
         proxy="partner-mcp",
         method="POST",
-        path=f"{MCP_BASE}/income-verification/mcp",
+        path=f"{MCP_BASE}/orders/mcp",
         expect=frozenset({403}),
         headers=MCP,
         body=_mcp_rpc("tools/call", {"name": "restricted_admin_drop_table", "arguments": {}}),
@@ -208,7 +216,7 @@ SCENARIOS: Tuple[Scenario, ...] = (
         description="No x-api-key on the MCP endpoint -> 401 (VerifyAPIKey)",
         proxy="partner-mcp",
         method="POST",
-        path=f"{MCP_BASE}/income-verification/mcp",
+        path=f"{MCP_BASE}/orders/mcp",
         expect=frozenset({401}),
         auth=AUTH_NONE,
         headers=MCP,
@@ -220,39 +228,50 @@ SCENARIOS: Tuple[Scenario, ...] = (
         description="Partner key -> MCP tools/list (discovery is allowed by JS-Enforce-Tool-Scope) -> 200",
         proxy="partner-mcp",
         method="POST",
-        path=f"{MCP_BASE}/income-verification/mcp",
+        path=f"{MCP_BASE}/orders/mcp",
         expect=frozenset({200}),
         headers=MCP,
         body=_mcp_rpc("tools/list"),
-        contains="verify_applicant",
+        contains="get_order",
         weight=2,
         probe=6,
-        label="MCP tools/list answered by income-verification",
+        label="MCP tools/list answered by orders",
     ),
     Scenario(
         name="mcp-tools-call-allowed",
-        description="Partner key -> MCP tools/call verify_applicant (in allowed_mcp_tools) for Julian Sterling -> 200",
+        description="Partner key -> MCP tools/call get_order (in allowed_mcp_tools) for ORD-2026-4102 -> 200",
         proxy="partner-mcp",
         method="POST",
-        path=f"{MCP_BASE}/income-verification/mcp",
+        path=f"{MCP_BASE}/orders/mcp",
         expect=frozenset({200}),
         headers=MCP,
-        body=_mcp_rpc("tools/call", {"name": "verify_applicant", "arguments": {"first_name": "Julian", "last_name": "Sterling"}}),
-        contains="Sterling",
+        body=_mcp_rpc("tools/call", {"name": "get_order", "arguments": {"order_id": "ORD-2026-4102"}}),
+        contains="ORD-2026-4102",
         weight=2,
         probe=7,
-        label="Allowed MCP tool call answered (verify_applicant)",
+        label="Allowed MCP tool call answered (get_order)",
     ),
     # --- partner-agents: real orchestrator answers (SSE) ---------------------------------------
     _orchestrator(
-        "orchestrator-income",
-        "Can you verify Julian Sterling's income?",
+        "orchestrator-order-status",
+        "Can you check order ORD-2026-4102 for Camila Rocha and tell me if it is eligible for a refund?",
+        contains="ORD-2026-4102",
         weight=3,
         probe=4,
         label="Orchestrator SSE stream answered",
     ),
-    _orchestrator("orchestrator-employment", "What is Julian Sterling's employer and employment status?", weight=1),
-    _orchestrator("orchestrator-household", "Summarize the combined household income of Julian and Elena Sterling.", weight=1),
+    _orchestrator(
+        "orchestrator-shipment",
+        "Where is Priya Nair's shipment for order ORD-2026-4201?",
+        contains="ORD-2026-4201",
+        weight=1,
+    ),
+    _orchestrator(
+        "orchestrator-return-policy",
+        "What is Garimpo's return window for vintage and damaged items?",
+        contains="return",
+        weight=1,
+    ),
     # --- partner-agents: token quota (destructive, opt-in) -------------------------------------
     Scenario(
         name="orchestrator-quota-exhaustion",

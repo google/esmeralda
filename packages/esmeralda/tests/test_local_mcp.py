@@ -109,12 +109,12 @@ def test_agents_local_env_ports_are_known_servers():
 
 def test_servers_for_picks_local_ports_only():
     env = {
-        "EMAIL_MCP_URL": "http://localhost:8001/mcp",
-        "DMS_MCP_URL": "http://127.0.0.1:8003/mcp",
-        "OTHER": "https://legacy-dms.example.internal/mcp",
-        "PORT_ONLY": "8002",
+        "KNOWLEDGE_BASE_MCP_URL": "http://localhost:8011/mcp",
+        "ORDERS_MCP_URL": "http://127.0.0.1:8012/mcp",
+        "OTHER": "https://orders.example.internal/mcp",
+        "PORT_ONLY": "8013",
     }
-    assert [s.name for s in local_mcp.servers_for(env)] == ["corporate-email", "legacy-dms"]
+    assert [s.name for s in local_mcp.servers_for(env)] == ["knowledge-base", "orders"]
     assert local_mcp.servers_for({}) == []
 
 
@@ -139,7 +139,7 @@ def test_running_starts_waits_and_stops(fake, tmp_path):
     proc = fake["procs"][0]
     assert proc.kwargs["start_new_session"] is True and proc.kwargs["cwd"] == tmp_path
     assert proc.cmd[:4] == ["uv", "run", "--frozen", "--package"]
-    assert (tmp_path / local_mcp.LOG_DIR / "corporate-email.log").is_file()
+    assert (tmp_path / local_mcp.LOG_DIR / "knowledge-base.log").is_file()
     assert "Stopping local MCP servers" in out.getvalue()
 
 
@@ -155,15 +155,15 @@ def test_running_stops_servers_on_error_and_ctrl_c(fake, tmp_path):
 
 
 def test_running_reuses_healthy_servers_and_leaves_them_up(fake, tmp_path):
-    fake["already_up"] = {s.port for s in local_mcp.SERVERS if s.name != "legacy-dms"}
+    fake["already_up"] = {s.port for s in local_mcp.SERVERS if s.name != "orders"}
     with local_mcp.running(tmp_path, out=io.StringIO()) as started:
-        assert [s.name for s in started] == ["legacy-dms"]
+        assert [s.name for s in started] == ["orders"]
     assert len(fake["procs"]) == 1 and len(fake["killed"]) == 1
 
 
 def test_running_reports_a_server_that_exits(fake, tmp_path):
     fake["exit_code"] = 1
-    with pytest.raises(local_mcp.LocalMcpError, match="corporate-email exited with code 1"):
+    with pytest.raises(local_mcp.LocalMcpError, match="knowledge-base exited with code 1"):
         with local_mcp.running(tmp_path, out=io.StringIO()):
             pytest.fail("the block must not run")
 
@@ -208,7 +208,7 @@ import esmeralda
 
 class FakeLlm(BaseLlm):
     async def generate_content_async(self, llm_request, stream=False):
-        text = "email at " + os.environ.get("EMAIL_MCP_URL", "unset")
+        text = "kb at " + os.environ.get("KNOWLEDGE_BASE_MCP_URL", "unset")
         yield LlmResponse(content=types.Content(role="model", parts=[types.Part(text=text)]))
 
 
@@ -231,15 +231,15 @@ def checkout_agent(tmp_path, monkeypatch):
             env:
               AGENT_NAME: fake_agent
             local_env:
-              EMAIL_MCP_URL: "http://localhost:8001/mcp"
-              DMS_MCP_URL: "http://localhost:8003/mcp"
+              KNOWLEDGE_BASE_MCP_URL: "http://localhost:8011/mcp"
+              ORDERS_MCP_URL: "http://localhost:8012/mcp"
         """)
     )
     (agent / "agent" / "__init__.py").write_text(FAKE_AGENT)
     for name in [m for m in sys.modules if m == "agent" or m.startswith("agent.")]:
         monkeypatch.delitem(sys.modules, name)
     monkeypatch.syspath_prepend(str(agent))
-    for var in ("EMAIL_MCP_URL", "DMS_MCP_URL", "AGENT_NAME"):
+    for var in ("KNOWLEDGE_BASE_MCP_URL", "ORDERS_MCP_URL", "AGENT_NAME"):
         monkeypatch.delenv(var, raising=False)
     yield agent
     sys.modules.pop("agent", None)
@@ -259,9 +259,9 @@ def test_parser_local_mcp_flag():
 def test_query_local_mcp_starts_the_agents_servers_then_stops_them(fake, checkout_agent, capsys):
     assert cli.main(["query", "--agent-dir", str(checkout_agent), "--local-mcp", "hello"]) == 0
     out = capsys.readouterr()
-    assert "email at http://localhost:8001/mcp" in out.out
+    assert "kb at http://localhost:8011/mcp" in out.out
     ports = sorted(int(p.cmd[p.cmd.index("--port") + 1]) for p in fake["procs"])
-    assert ports == [8001, 8003]  # only the servers in local_env
+    assert ports == [8011, 8012]  # only the servers in local_env
     assert all(p.kwargs["cwd"] == checkout_agent.parents[2] for p in fake["procs"])
     assert len(fake["killed"]) == 2 and not fake["up"]
 
@@ -295,7 +295,7 @@ def served(monkeypatch):
     calls = []
 
     def run_child(cmd, cwd):
-        calls.append({"cmd": cmd, "cwd": cwd, "EMAIL_MCP_URL": os.environ.get("EMAIL_MCP_URL")})
+        calls.append({"cmd": cmd, "cwd": cwd, "KNOWLEDGE_BASE_MCP_URL": os.environ.get("KNOWLEDGE_BASE_MCP_URL")})
         return 0
 
     monkeypatch.setattr(serve, "run_child", run_child)
@@ -312,9 +312,9 @@ def test_parser_serve_local_mcp_flag():
 def test_serve_local_mcp_runs_the_server_with_its_mcp_servers_up(fake, served, checkout_agent):
     assert cli.main(["serve", "--agent-dir", str(checkout_agent), "--local-mcp", "--port", "8099"]) == 0
     assert served[0]["cmd"][:2] == ["adk", "api_server"] and "8099" in served[0]["cmd"]
-    assert served[0]["EMAIL_MCP_URL"] == "http://localhost:8001/mcp"  # --local-mcp implies --local
+    assert served[0]["KNOWLEDGE_BASE_MCP_URL"] == "http://localhost:8011/mcp"  # --local-mcp implies --local
     ports = sorted(int(p.cmd[p.cmd.index("--port") + 1]) for p in fake["procs"])
-    assert ports == [8001, 8003]
+    assert ports == [8011, 8012]
     assert len(fake["killed"]) == 2 and not fake["up"]  # stopped once the server exited
 
 

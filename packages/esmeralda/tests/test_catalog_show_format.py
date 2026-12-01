@@ -76,7 +76,7 @@ def test_json_output_is_unchanged_by_format_and_legend_flags(capsys):
                      "--repo", str(REPO)]) == 0
     assert capsys.readouterr().out == baseline
     parsed = json.loads(baseline)
-    assert parsed["env"] == "dev" and len(parsed["targets"]) == 16
+    assert parsed["env"] == "dev" and len(parsed["targets"]) == 11
 
 
 def test_route_mismatch_is_highlighted_and_matching_routes_print_once(tmp_path: Path, capsys):
@@ -87,16 +87,16 @@ def test_route_mismatch_is_highlighted_and_matching_routes_print_once(tmp_path: 
     (repo / "infrastructure/live/root.hcl").write_text("")
     (repo / "infrastructure/live/dev/env.yaml").write_text(
         'locals {\n  gateways = {\n    enabled = ["envoy"]\n    default = "direct"\n'
-        '    host_rules = { "legacy-dms" = "envoy" }\n  }\n}\n'
+        '    host_rules = { "orders" = "direct" }\n  }\n}\n'
     )
 
-    assert cli.main(["catalog", "show", "--env", "dev", "--target", "legacy-dms", "--no-legend",
+    assert cli.main(["catalog", "show", "--env", "dev", "--target", "orders", "--no-legend",
                      "--repo", str(repo)]) == 0
     drift_out = capsys.readouterr().out
-    assert "route: gateway=direct != ingress=envoy" in drift_out
+    assert "route: gateway=envoy != ingress=direct" in drift_out
     assert "1 route mismatch" in drift_out
 
-    assert cli.main(["catalog", "show", "--env", "dev", "--target", "corporate-email", "--no-legend",
+    assert cli.main(["catalog", "show", "--env", "dev", "--target", "order-ops-specialist", "--no-legend",
                      "--repo", str(repo)]) == 0
     clean_out = capsys.readouterr().out
     assert "route: direct" in clean_out
@@ -164,7 +164,7 @@ def test_color_respects_tty_and_no_color_env(monkeypatch, capsys):
     # CLI run via capsys (non-TTY) stays clean.
     monkeypatch.setattr(sys.stdout, "isatty", lambda: False)
     monkeypatch.delenv("NO_COLOR", raising=False)
-    assert cli.main(["catalog", "show", "--env", "dev", "--target", "legacy-dms", "--repo", str(REPO)]) == 0
+    assert cli.main(["catalog", "show", "--env", "dev", "--target", "orders", "--repo", str(REPO)]) == 0
     assert "\033[" not in capsys.readouterr().out
 
 

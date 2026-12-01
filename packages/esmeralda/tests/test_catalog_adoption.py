@@ -50,7 +50,7 @@ QUERY_URL = (f"https://{{region}}-aiplatform.googleapis.com/v1/projects/{{projec
              f"{{region}}/reasoningEngines/{ENGINE}:query")
 QUOTE_ID = "urn:agent:projects-{project_number:ai_coe_agents}:projects:{project_number:ai_coe_agents}:locations:" \
            "{region}:run:services:quote-bot"
-ORCHESTRATOR = "agents/cx-mortgage-orchestrator:agent_identity_principal"
+ORCHESTRATOR = "agents/support-assistant:agent_identity_principal"
 ADOPTED = "adopted/loan-pricing:agent_identity_principal"
 
 
@@ -117,7 +117,7 @@ deploy:
   managed: false
   registry: {{ source: agent-registry, id: "{LOAN_ID}" }}
 callers:
-  cx-mortgage-orchestrator: {{}}
+  support-assistant: {{}}
 """
 
 
@@ -202,7 +202,7 @@ def test_adopted_agent_runtime_entry_compiles_to_a_governance_entry_with_exactly
         "urls": engine_urls(RESOURCE),
         "protocol_binding": "HTTP_JSON",
         "description": "Loan pricing agent deployed by another team (synthetic). Adopted from agent-registry entry "
-                       f"{LOAN_ID}. Used by: cx-mortgage-orchestrator.",
+                       f"{LOAN_ID}. Used by: support-assistant.",
         "owner_team": "ai-coe",
         "principal": runtime_principal("agent_runtime", RESOURCE),
     }}
@@ -347,7 +347,7 @@ def test_allowed_implies_attributable_with_adopted_callers(repo, monkeypatch):
 
 def test_adopted_agent_may_not_call_a_deployed_target(repo):
     _adopt(repo)
-    path = repo / "catalog/teams/ai-coe/mcp/legacy-dms.yaml"
+    path = repo / "catalog/teams/ai-coe/mcp/orders.yaml"
     text = path.read_text()
     assert "callers:\n" in text
     path.write_text(text.replace("callers:\n", "callers:\n  loan-pricing: {}\n", 1))
@@ -395,4 +395,4 @@ def test_show_marks_the_adopted_grant_enforced(repo):
     rows = catalog.show(catalog.resolve(repo, "dev"), target="loan-pricing")["targets"]
     assert rows[0]["adopted_from"] == "agent-registry"
     assert rows[0]["registry"].startswith("agents (adopted:")
-    assert [(c["caller"], c["enforced"]) for c in rows[0]["callers"]] == [("cx-mortgage-orchestrator", True)]
+    assert [(c["caller"], c["enforced"]) for c in rows[0]["callers"]] == [("support-assistant", True)]
