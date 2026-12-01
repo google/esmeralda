@@ -36,12 +36,13 @@ classifiers = [
 dependencies = [
     "google-adk>=2.4.0",
     "google-auth>=2.61",
+    "google-cloud-aiplatform[adk,agent_engines]>=1.74.0",
     "certifi>=2026.10.23",
     "opentelemetry-api>=1.45.2,<1.46.0",
     "opentelemetry-sdk>=1.45.2,<1.46.0",
     "pyyaml",
     "httpx",
-    "a2a-sdk>=0.3.26,<1.0.0",
+    "a2a-sdk[http-server]>=0.3.26,<1.0.0",
 ]
 
 [project.urls]
