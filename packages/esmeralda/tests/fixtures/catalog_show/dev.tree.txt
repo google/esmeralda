@@ -16,6 +16,17 @@
 │  ├─ https://external-probe.{domain} · route: agent_gateway · registry: endpoints (per-target)
 │  └─ order-ops-specialist · workload (agent) · via agent_gateway · pays: ai-coe / cc-ai-coe · [enforced]
 
+├─ 🎯 factory-llm · model · owner factory
+│  ├─ https://aiplatform.googleapis.com · route: apigee · [example] [not compiled]
+│  ├─ esmeralda-builder · service_account · via apigee · pays: factory / cc-platform-factory · quota=120000tpm,60rpm
+│  │  [declared only]
+│  ├─ esmeralda-reviewer · service_account · via apigee · pays: factory / cc-platform-factory · quota=60000tpm,30rpm
+│  │  [declared only]
+│  ├─ esmeralda-lead · service_account · via apigee · pays: factory / cc-platform-factory · quota=200000tpm,90rpm
+│  │  [declared only]
+│  └─ esmeralda-dev-tester · service_account · via apigee · pays: factory / cc-platform-factory · quota=80000tpm,40rpm
+│     [declared only]
+
 ├─ 🎯 gemini-flash · model · owner platform
 │  ├─ https://aiplatform.googleapis.com · route: direct · registry: Google API entry (agents opt in via google_apis)
 │  ├─ order-ops-specialist · workload (agent) · via direct · pays: ai-coe / cc-ai-coe · [enforced]
@@ -58,7 +69,7 @@
    ├─ agents/support-assistant · route: direct
    └─ (no callers)
 
-Summary: 11 targets · 22 grants · 1 example · ⚠️ 5 route mismatches
+Summary: 12 targets · 26 grants · 2 examples · ⚠️ 5 route mismatches
 
 Legend:
   route / via   direct = entry point directly to Cloud Run / Agent Runtime; apigee = Apigee gateway;
