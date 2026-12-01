@@ -551,7 +551,7 @@ def test_build_services_retags_existing_envoy_gateway_instead_of_rebuilding(chec
     assert data["ok"]
     statuses = {i["image"]: i["status"] for i in data["images"]}
     assert statuses["envoy-gateway"] == "retagged"
-    assert statuses["legacy-dms"] == "built"
+    assert statuses["knowledge-base"] == "built"
     assert [
         "gcloud",
         "artifacts",
