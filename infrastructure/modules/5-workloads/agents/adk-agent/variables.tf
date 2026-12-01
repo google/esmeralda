@@ -154,7 +154,7 @@ variable "model_gateway_url" {
 }
 
 variable "central_events_dataset_id" {
-  description = "Central BigQuery dataset ID in the governance project for agent event logs"
+  description = "Central BigQuery dataset ID in the governance project for agent event logs. When set, no local spoke BigQuery dataset is created."
   type        = string
   default     = ""
 }
