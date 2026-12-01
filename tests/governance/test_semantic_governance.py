@@ -125,7 +125,7 @@ def test_semantic_governance_submodule_validates(tmp_path: pathlib.Path):
 
 
 def test_default_nlc_policies_cover_all_mcp_servers(tmp_path: pathlib.Path):
-    """Default NLC policies govern `notifications`, `orders`, and `refunds`."""
+    """Default NLC policies govern `notifications`, `orders`, `refunds`, and `customers`."""
     outputs = evaluate_semantic_governance(tmp_path / "default-nlc")
     assert outputs["enabled"] is True
     assert outputs["policy_secret_id"] == ""
@@ -135,11 +135,16 @@ def test_default_nlc_policies_cover_all_mcp_servers(tmp_path: pathlib.Path):
         "notifications-nlc",
         "orders-nlc",
         "refunds-nlc",
+        "customers-nlc",
     }
 
     notif_nlc = policies["notifications-nlc"]
     assert notif_nlc["target_mcp_server"] == "notifications"
-    assert notif_nlc["tools"] == ["send_customer_update", "create_support_ticket_note"]
+    assert notif_nlc["tools"] == [
+        "send_customer_update",
+        "create_support_ticket_note",
+        "list_notifications",
+    ]
     assert notif_nlc["principal"] == "order-ops-specialist"
     assert notif_nlc["enforcement_mode"] == "ENFORCE"
     assert any("@garimpo.example" in c for c in notif_nlc["natural_language_constraints"])
@@ -161,11 +166,43 @@ def test_default_nlc_policies_cover_all_mcp_servers(tmp_path: pathlib.Path):
 
     refunds_nlc = policies["refunds-nlc"]
     assert refunds_nlc["target_mcp_server"] == "refunds"
-    assert refunds_nlc["tools"] == ["check_refund_eligibility", "create_refund_request", "cancel_order"]
+    assert refunds_nlc["tools"] == ["check_refund_eligibility", "initiate_refund"]
     assert refunds_nlc["principal"] == "order-ops-specialist"
     assert any(
-        "check_refund_eligibility" in c for c in refunds_nlc["natural_language_constraints"]
+        "check_refund_eligibility" in c and "initiate_refund" in c
+        for c in refunds_nlc["natural_language_constraints"]
     )
+
+    customers_nlc = policies["customers-nlc"]
+    assert customers_nlc["target_mcp_server"] == "customers"
+    assert customers_nlc["tools"] == ["get_customer", "lookup_customer_by_email"]
+    assert customers_nlc["principal"] == "order-ops-specialist"
+
+
+def _declared_tools(server: str) -> set[str]:
+    """Tool names an MCP server actually exposes, from its `tools.json`."""
+    data = json.loads((REPO_ROOT / "apps/services" / server / "tools.json").read_text())
+    return {tool["name"] for tool in data["tools"]}
+
+
+def test_manifest_tools_match_mcp_server_tools_json(tmp_path: pathlib.Path):
+    """Every MCP binding and NLC policy lists exactly the tools its server exposes."""
+    outputs = evaluate_semantic_governance(tmp_path / "tools-json")
+    mcp_bindings = {
+        b["target_service"]: b for b in outputs["uap_bindings"].values() if b["protocol"] == "mcp"
+    }
+    servers = sorted(
+        p.parent.name for p in (REPO_ROOT / "apps/services").glob("*/tools.json")
+        if p.parent.name != "_template"
+    )
+    assert sorted(mcp_bindings) == servers
+
+    for server, binding in mcp_bindings.items():
+        assert set(binding["tools"]) == _declared_tools(server), server
+        assert len(binding["tools"]) == len(set(binding["tools"])), server
+
+    for policy in outputs["semantic_governance_policies"].values():
+        assert set(policy["tools"]) == _declared_tools(policy["target_mcp_server"]), policy["policy_id"]
 
 
 def test_uap_bindings_enforce_least_privilege_separation(tmp_path: pathlib.Path):
@@ -178,6 +215,8 @@ def test_uap_bindings_enforce_least_privilege_separation(tmp_path: pathlib.Path)
         "mcp-notifications",
         "mcp-orders",
         "mcp-refunds",
+        "mcp-customers",
+        "mcp-knowledge-base",
     }
 
     a2a_uap = uaps["a2a-order-ops-specialist"]
@@ -190,6 +229,7 @@ def test_uap_bindings_enforce_least_privilege_separation(tmp_path: pathlib.Path)
         ("mcp-notifications", "notifications", "notifications-nlc"),
         ("mcp-orders", "orders", "orders-nlc"),
         ("mcp-refunds", "refunds", "refunds-nlc"),
+        ("mcp-customers", "customers", "customers-nlc"),
     ):
         mcp_uap = uaps[mcp_key]
         assert mcp_uap["protocol"] == "mcp"
@@ -198,17 +238,24 @@ def test_uap_bindings_enforce_least_privilege_separation(tmp_path: pathlib.Path)
         assert "support-assistant" in mcp_uap["denied_principals"]
         assert mcp_uap["semantic_policy_refs"] == [policy_ref]
 
+    # Read-only knowledge base: both agents are catalog callers, no NLC policy.
+    kb_uap = uaps["mcp-knowledge-base"]
+    assert kb_uap["protocol"] == "mcp"
+    assert kb_uap["allowed_principals"] == ["support-assistant", "order-ops-specialist"]
+    assert kb_uap["denied_principals"] == []
+    assert kb_uap["semantic_policy_refs"] == []
+
 
 def test_policy_bundle_json_and_custom_policy_merge(tmp_path: pathlib.Path):
     """`policy_bundle_json` serializes the full bundle and merges custom NLC policies."""
     custom = {
-        "customers-nlc": {
-            "target_mcp_server": "customers",
-            "tools": ["get_customer"],
-            "principal": "order-ops-specialist",
+        "knowledge-base-nlc": {
+            "target_mcp_server": "knowledge-base",
+            "tools": ["search_policies"],
+            "principal": "support-assistant",
             "enforcement_mode": "DRY_RUN",
             "natural_language_constraints": [
-                "Allow get_customer only for the customer associated with the active support session."
+                "Allow search_policies only for store policy questions raised in the active support session."
             ],
         }
     }
@@ -219,9 +266,9 @@ def test_policy_bundle_json_and_custom_policy_merge(tmp_path: pathlib.Path):
     bundle = json.loads(outputs["policy_bundle_json"])
     assert bundle["schema_version"] == "geap.semantic-governance/v1"
     assert bundle["environment"] == "prd"
-    assert "customers-nlc" in bundle["semantic_governance_policies"]
+    assert "knowledge-base-nlc" in bundle["semantic_governance_policies"]
     assert (
-        bundle["semantic_governance_policies"]["customers-nlc"]["enforcement_mode"]
+        bundle["semantic_governance_policies"]["knowledge-base-nlc"]["enforcement_mode"]
         == "DRY_RUN"
     )
     assert "notifications-nlc" in bundle["semantic_governance_policies"]
@@ -312,4 +359,5 @@ def test_capabilities_integration_and_manifest_output(tmp_path: pathlib.Path):
         "notifications-nlc",
         "orders-nlc",
         "refunds-nlc",
+        "customers-nlc",
     }

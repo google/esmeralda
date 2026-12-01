@@ -28,12 +28,25 @@ locals {
     "notifications-nlc" = {
       policy_id         = "notifications-nlc"
       target_mcp_server = "notifications"
-      tools             = ["send_customer_update", "create_support_ticket_note"]
+      tools             = ["send_customer_update", "create_support_ticket_note", "list_notifications"]
       principal         = "order-ops-specialist"
       enforcement_mode  = var.enforcement_mode
       natural_language_constraints = [
         "Allow send_customer_update only for the customer ID associated with the active order in the user's request, referencing Garimpo (@${var.internal_support_domain}).",
         "Deny send_customer_update if the message contains unmasked payment card numbers or unrelated customer PII.",
+        "Allow list_notifications only for the customer associated with the active order in the user's request.",
+      ]
+    }
+
+    "customers-nlc" = {
+      policy_id         = "customers-nlc"
+      target_mcp_server = "customers"
+      tools             = ["get_customer", "lookup_customer_by_email"]
+      principal         = "order-ops-specialist"
+      enforcement_mode  = var.enforcement_mode
+      natural_language_constraints = [
+        "Allow get_customer and lookup_customer_by_email only for the customer ID or email address explicitly named in the initiating user request.",
+        "Deny returning profiles of customers unrelated to the active request.",
       ]
     }
 
@@ -52,11 +65,11 @@ locals {
     "refunds-nlc" = {
       policy_id         = "refunds-nlc"
       target_mcp_server = "refunds"
-      tools             = ["check_refund_eligibility", "create_refund_request", "cancel_order"]
+      tools             = ["check_refund_eligibility", "initiate_refund"]
       principal         = "order-ops-specialist"
       enforcement_mode  = var.enforcement_mode
       natural_language_constraints = [
-        "Allow create_refund_request only after check_refund_eligibility confirms eligibility and for the order explicitly requested by the user.",
+        "Allow initiate_refund only after check_refund_eligibility confirms eligibility and for the order explicitly requested by the user.",
       ]
     }
   }
@@ -100,8 +113,32 @@ locals {
       role                 = "roles/iap.egressor"
       allowed_principals   = ["order-ops-specialist"]
       denied_principals    = ["support-assistant"]
-      tools                = ["send_customer_update", "create_support_ticket_note"]
+      tools                = ["send_customer_update", "create_support_ticket_note", "list_notifications"]
       semantic_policy_refs = ["notifications-nlc"]
+    }
+
+    "mcp-customers" = {
+      uap_id               = "mcp-customers"
+      target_service       = "customers"
+      protocol             = "mcp"
+      role                 = "roles/iap.egressor"
+      allowed_principals   = ["order-ops-specialist"]
+      denied_principals    = ["support-assistant"]
+      tools                = ["get_customer", "lookup_customer_by_email"]
+      semantic_policy_refs = ["customers-nlc"]
+    }
+
+    # Read-only policy lookup reachable by both agents (catalog callers), so no
+    # NLC policy: the manifest only lists the tools.
+    "mcp-knowledge-base" = {
+      uap_id               = "mcp-knowledge-base"
+      target_service       = "knowledge-base"
+      protocol             = "mcp"
+      role                 = "roles/iap.egressor"
+      allowed_principals   = ["support-assistant", "order-ops-specialist"]
+      denied_principals    = []
+      tools                = ["search_policies", "get_policy"]
+      semantic_policy_refs = []
     }
 
     "mcp-orders" = {
@@ -122,7 +159,7 @@ locals {
       role                 = "roles/iap.egressor"
       allowed_principals   = ["order-ops-specialist"]
       denied_principals    = ["support-assistant"]
-      tools                = ["check_refund_eligibility", "create_refund_request", "cancel_order"]
+      tools                = ["check_refund_eligibility", "initiate_refund"]
       semantic_policy_refs = ["refunds-nlc"]
     }
   }

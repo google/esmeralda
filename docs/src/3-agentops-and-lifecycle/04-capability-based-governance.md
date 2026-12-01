@@ -175,21 +175,24 @@ flowchart LR
         UAP -.-> NLC
     end
     AGW --> GEAP
-    UAP -->|"Allowed"| MCP["MCP Tool Servers<br/>(notifications, orders, refunds)"]
+    UAP -->|"Allowed"| MCP["MCP Tool Servers<br/>(orders, customers, refunds, notifications, knowledge-base)"]
     UAP -.->|"Not a declared caller"| DENY["403 from the gateway"]
 ```
 
-If an enforcement point consumed the manifest, the second stage would evaluate the JSON-RPC tool arguments against the target server's constraints: for example, `notifications-nlc` would reject a `send_customer_update` to an unrelated customer or containing raw payment card numbers, and `refunds-nlc` would reject an unsolicited refund or amount exceeding the order total. **None of this happens today.**
+If an enforcement point consumed the manifest, the second stage would evaluate the JSON-RPC tool arguments against the target server's constraints: for example, `notifications-nlc` would reject a `send_customer_update` to an unrelated customer or containing raw payment card numbers, and `refunds-nlc` would reject an `initiate_refund` the user did not ask for or that was not preceded by a successful eligibility check. **None of this happens today.**
 
 ### Default Order Operations NLC Policies & Access Bindings (manifest content)
 
-Submodule `7_semantic_governance` compiles three default NLC policies and four access bindings (`uap_bindings`) into the `geap.semantic-governance/v1` manifest. The bindings mirror the catalog callers, which are what the gateway actually enforces through per-target IAP; the tool lists and NLC references are descriptive only.
+Submodule `7_semantic_governance` compiles four default NLC policies and six access bindings (`uap_bindings`) into the `geap.semantic-governance/v1` manifest: one A2A binding (`support-assistant` → `order-ops-specialist`) and one MCP binding per Garimpo MCP server, each listing that server's real tools. The bindings mirror the catalog callers, which are what the gateway actually enforces through per-target IAP; the tool lists and NLC references are descriptive only.
 
 | Policy ID | Target MCP Server & Tools | Principal (manifest) | Natural Language Constraints (NLC, not enforced) |
 | :--- | :--- | :--- | :--- |
-| **`notifications-nlc`** | `notifications` (`send_customer_update`, `create_support_ticket_note`) | `order-ops-specialist` (`support-assistant` in `denied_principals`) | 1. Allow `send_customer_update` only for the customer or order explicitly referenced in the initiating user request.<br>2. Deny `send_customer_update` if the message contains raw payment card numbers or unmasked sensitive identifiers. |
+| **`notifications-nlc`** | `notifications` (`send_customer_update`, `create_support_ticket_note`, `list_notifications`) | `order-ops-specialist` (`support-assistant` in `denied_principals`) | 1. Allow `send_customer_update` only for the customer or order explicitly referenced in the initiating user request.<br>2. Deny `send_customer_update` if the message contains raw payment card numbers or unmasked sensitive identifiers.<br>3. Allow `list_notifications` only for the customer of the active order. |
 | **`orders-nlc`** | `orders` (`get_order`, `get_shipment_status`, `list_customer_orders`) | `order-ops-specialist` (`support-assistant` in `denied_principals`) | 1. Allow order and shipment lookups only for the order ID or customer explicitly named in the initiating user request.<br>2. Deny bulk enumeration of unrelated customer orders in a single turn. |
-| **`refunds-nlc`** | `refunds` (`check_refund_eligibility`, `create_refund_request`, `cancel_order`) | `order-ops-specialist` (`support-assistant` in `denied_principals`) | 1. Allow `create_refund_request` only when `check_refund_eligibility` succeeded for the same `order_id` and the user explicitly requested a refund. |
+| **`refunds-nlc`** | `refunds` (`check_refund_eligibility`, `initiate_refund`) | `order-ops-specialist` (`support-assistant` in `denied_principals`) | 1. Allow `initiate_refund` only after `check_refund_eligibility` confirms eligibility for the order the user explicitly asked to refund. |
+| **`customers-nlc`** | `customers` (`get_customer`, `lookup_customer_by_email`) | `order-ops-specialist` (`support-assistant` in `denied_principals`) | 1. Allow profile lookups only for the customer ID or email address explicitly named in the initiating user request.<br>2. Deny returning profiles of unrelated customers. |
+
+The `knowledge-base` server (`search_policies`, `get_policy`) has an access binding but no NLC policy: it serves read-only store policies, and both `support-assistant` and `order-ops-specialist` are its catalog callers.
 
 ### Manifest Variables (Enforcement Mode & Custom Policies)
 
@@ -284,7 +287,7 @@ To enable B2B partner access and consumer token quotas via Apigee in an environm
 To ensure no team accidentally weakens governance rules or breaks schema parity between `dev` and `prd`, Esmeralda ships an offline pytest suite executed via `make test-guards` (and included in `make test-all`):
 
 - **[`tests/governance/test_capabilities_contract.py`](../../../tests/governance/test_capabilities_contract.py):** Runs `terraform init -backend=false` and validates `infrastructure/modules/4-governance/capabilities.tf` across valid and invalid `governance_config` combinations.
-- **`tests/governance/test_semantic_governance.py`:** Validates `infrastructure/modules/4-governance/modules/7_semantic_governance` with `terraform validate` and offline `terraform apply`, verifying the manifest's default NLC policies (`notifications`, `orders`, `refunds`), its principal bindings (`order-ops-specialist`), the payment-card constraint text in `notifications-nlc`, wildcard principal rejection, and integration with `capabilities.tf`. It tests the manifest content only, not runtime enforcement.
+- **`tests/governance/test_semantic_governance.py`:** Validates `infrastructure/modules/4-governance/modules/7_semantic_governance` with `terraform validate` and offline `terraform apply`, verifying the manifest's default NLC policies (`notifications`, `orders`, `refunds`, `customers`) and that every MCP binding lists exactly the tools in that server's `tools.json`, its principal bindings (`order-ops-specialist`), the payment-card constraint text in `notifications-nlc`, wildcard principal rejection, and integration with `capabilities.tf`. It tests the manifest content only, not runtime enforcement.
 - **[`tests/guards/test_repo_guards.py`](../../../tests/guards/test_repo_guards.py):**
   - Verifies tracked source files and `docs/src/` contain no hardcoded suffixed project IDs (`esm-dev-*-<sfx>`), billing account IDs, or non-public domain addresses.
   - Verifies schema parity between `infrastructure/live/dev/env.yaml` and `infrastructure/live/prd/env.yaml` (top-level keys, `gateways` keys, and `governance.capabilities` keys).
