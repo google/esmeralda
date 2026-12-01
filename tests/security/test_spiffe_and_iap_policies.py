@@ -128,7 +128,7 @@ def test_iap_egress_terragrunt_reads_per_target_callers_from_the_catalog(tg_path
 
 @pytest.mark.parametrize("env", ["dev", "prd"])
 def test_compiled_iap_lists_enforce_least_privilege_per_target_callers(env: str):
-    """Specialist entry: orchestrator (+ test VM), never itself. MCP entries: specialist, never the orchestrator."""
+    """Specialist entries: their orchestrator (+ test VM), never themselves. MCP entries: least-privilege callers only."""
     iap = json.loads((REPO_ROOT / "catalog/.resolved" / f"{env}.json").read_text())["iap_egress"]
 
     spec = iap["agents"]["ai-coe-mortgage-specialist"]
@@ -137,11 +137,30 @@ def test_compiled_iap_lists_enforce_least_privilege_per_target_callers(env: str)
     assert not any("_sa_email" in m and "test_vm" not in m for m in spec)
     assert not any("ai_coe_mortgage_specialist" in m or "ai-coe-mortgage-specialist" in m for m in spec)
 
-    assert set(iap["mcp_servers"]) == {"corporate-email", "income-verification", "legacy-dms"}
-    for mcp_id, members in iap["mcp_servers"].items():
+    order_ops = iap["agents"]["order-ops-specialist"]
+    assert "agents/support-assistant:agent_identity_principal" in order_ops
+    assert not any("_sa_email" in m and "test_vm" not in m for m in order_ops)
+    assert not any("order_ops_specialist" in m or "order-ops-specialist" in m for m in order_ops)
+
+    mortgage_mcps = {"corporate-email", "income-verification", "legacy-dms"}
+    store_ops_mcps = {"orders", "customers", "refunds", "notifications"}
+    store_kb_mcps = {"knowledge-base"}
+    assert set(iap["mcp_servers"]) == mortgage_mcps | store_ops_mcps | store_kb_mcps
+
+    for mcp_id in mortgage_mcps:
+        members = iap["mcp_servers"][mcp_id]
         assert "agents/ai-coe-mortgage-specialist:agent_identity_principal" in members, mcp_id
         assert not any("mcp_invoker" in m or "ai_coe_mortgage_specialist_sa_email" in m for m in members), mcp_id
         assert not any("cx_mortgage_orchestrator" in m or "cx-mortgage-orchestrator" in m for m in members), mcp_id
+
+    for mcp_id in store_ops_mcps:
+        members = iap["mcp_servers"][mcp_id]
+        assert "agents/order-ops-specialist:agent_identity_principal" in members, mcp_id
+        assert not any("support_assistant" in m or "support-assistant" in m for m in members), mcp_id
+
+    kb_members = iap["mcp_servers"]["knowledge-base"]
+    assert "agents/support-assistant:agent_identity_principal" in kb_members
+    assert "agents/order-ops-specialist:agent_identity_principal" in kb_members
 
 
 def test_iap_egress_module_resolves_refs_and_fails_closed_on_unmapped_ones():

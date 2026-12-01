@@ -119,6 +119,8 @@ test-agents: ## Fast execution for agent unit tests only
 	@echo "🧪 Running unit tests for ADK Agents..."
 	@uv run --package cx-mortgage-orchestrator --extra dev pytest apps/agents/cx-mortgage-orchestrator/tests/
 	@uv run --package ai-coe-mortgage-specialist --extra dev pytest apps/agents/ai-coe-mortgage-specialist/tests/
+	@uv run --package support-assistant --extra dev pytest apps/agents/support-assistant/tests/
+	@uv run --package order-ops-specialist --extra dev pytest apps/agents/order-ops-specialist/tests/
 	@echo "🧪 Running unit tests for the esmeralda library..."
 	@uv run --package esmeralda --extra dev pytest packages/esmeralda/tests/
 	@echo "✅ Agent tests passed!"
@@ -160,6 +162,16 @@ test: ## Run unit tests across all workspace members
 	@uv run --package income-verification-api --extra dev pytest apps/services/income-verification/test_main.py
 	@echo "🧪 Running unit tests for legacy-dms..."
 	@uv run --package legacy-dms --extra dev pytest apps/services/legacy-dms/test_server.py
+	@echo "🧪 Running unit tests for knowledge-base..."
+	@uv run --package knowledge-base --extra dev pytest apps/services/knowledge-base/test_main.py
+	@echo "🧪 Running unit tests for orders..."
+	@uv run --package orders --extra dev pytest apps/services/orders/test_main.py
+	@echo "🧪 Running unit tests for customers..."
+	@uv run --package customers --extra dev pytest apps/services/customers/test_main.py
+	@echo "🧪 Running unit tests for refunds..."
+	@uv run --package refunds --extra dev pytest apps/services/refunds/test_main.py
+	@echo "🧪 Running unit tests for notifications..."
+	@uv run --package notifications --extra dev pytest apps/services/notifications/test_main.py
 	@$(MAKE) test-agents
 	@echo "✅ All unit tests passed!"
 

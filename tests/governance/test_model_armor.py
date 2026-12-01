@@ -170,7 +170,7 @@ def test_floor_setting_follows_model_calls():
 
 def test_model_calls_need_no_agent_change():
     """Vertex AI screens the agents' existing (global) Gemini calls: no location override is wired."""
-    assert len(AGENT_UNITS) == 4, AGENT_UNITS
+    assert len(AGENT_UNITS) == 8, AGENT_UNITS
     for unit in AGENT_UNITS:
         assert "model_armor" not in unit.read_text(), unit
     for module in AGENT_MODULES:

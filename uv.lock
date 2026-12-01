@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12, <3.14"
 resolution-markers = [
     "python_full_version >= '3.13'",
@@ -10,11 +10,18 @@ resolution-markers = [
 members = [
     "ai-coe-mortgage-specialist",
     "corporate-email",
+    "customers",
     "cx-mortgage-orchestrator",
     "esmeralda",
     "esmeralda-monorepo",
     "income-verification-api",
+    "knowledge-base",
     "legacy-dms",
+    "notifications",
+    "order-ops-specialist",
+    "orders",
+    "refunds",
+    "support-assistant",
 ]
 
 [[package]]
@@ -606,6 +613,48 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/d4/aa/f3f6e0de7e6253b8baa8b2d8fb9d50924fa75cee3d4624bd4bc1208ee923/cryptography-50.0.2-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:ce47f66801c20ec6c6632453bb5960fe38939e9306970b48b3a5a26de7745d94", size = 5058280, upload-time = "2026-09-30T15:29:44.827Z" },
     { url = "https://files.pythonhosted.org/packages/f6/b6/a1faf3a27ae9405fb34b1713cc73b2d8a26b04d5c561578fa2e6ef3e5bb9/cryptography-50.0.2-cp39-abi3-win_amd64.whl", hash = "sha256:4e81d95e5bafc2d6e34e4bed780e53e4d5b9a2f928573428aa4d35fbec1eb0de", size = 3854095, upload-time = "2026-09-30T15:29:46.782Z" },
 ]
+
+[[package]]
+name = "customers"
+version = "1.0.0"
+source = { virtual = "apps/services/customers" }
+dependencies = [
+    { name = "fastmcp" },
+    { name = "google-auth" },
+    { name = "grpcio" },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-exporter-otlp-proto-grpc" },
+    { name = "opentelemetry-instrumentation-starlette" },
+    { name = "opentelemetry-resourcedetector-gcp" },
+    { name = "opentelemetry-sdk" },
+    { name = "starlette" },
+    { name = "uvicorn" },
+]
+
+[package.optional-dependencies]
+dev = [
+    { name = "httpx" },
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastmcp", specifier = ">=4.1.4" },
+    { name = "google-auth", specifier = ">=2.0.0" },
+    { name = "grpcio", specifier = ">=1.60.0" },
+    { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.27.0" },
+    { name = "opentelemetry-api", specifier = ">=1.45.2" },
+    { name = "opentelemetry-exporter-otlp-proto-grpc", specifier = ">=1.45.2" },
+    { name = "opentelemetry-instrumentation-starlette", specifier = ">=0.66b2" },
+    { name = "opentelemetry-resourcedetector-gcp", specifier = ">=1.7.0a0" },
+    { name = "opentelemetry-sdk", specifier = ">=1.45.2" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.0.3" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.8.0" },
+    { name = "starlette", specifier = ">=1.3.1" },
+    { name = "uvicorn", specifier = ">=0.34.0" },
+]
+provides-extras = ["dev"]
 
 [[package]]
 name = "cx-mortgage-orchestrator"
@@ -1807,6 +1856,48 @@ wheels = [
 ]
 
 [[package]]
+name = "knowledge-base"
+version = "1.0.0"
+source = { virtual = "apps/services/knowledge-base" }
+dependencies = [
+    { name = "fastmcp" },
+    { name = "google-auth" },
+    { name = "grpcio" },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-exporter-otlp-proto-grpc" },
+    { name = "opentelemetry-instrumentation-starlette" },
+    { name = "opentelemetry-resourcedetector-gcp" },
+    { name = "opentelemetry-sdk" },
+    { name = "starlette" },
+    { name = "uvicorn" },
+]
+
+[package.optional-dependencies]
+dev = [
+    { name = "httpx" },
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastmcp", specifier = ">=4.1.4" },
+    { name = "google-auth", specifier = ">=2.0.0" },
+    { name = "grpcio", specifier = ">=1.60.0" },
+    { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.27.0" },
+    { name = "opentelemetry-api", specifier = ">=1.45.2" },
+    { name = "opentelemetry-exporter-otlp-proto-grpc", specifier = ">=1.45.2" },
+    { name = "opentelemetry-instrumentation-starlette", specifier = ">=0.66b2" },
+    { name = "opentelemetry-resourcedetector-gcp", specifier = ">=1.7.0a0" },
+    { name = "opentelemetry-sdk", specifier = ">=1.45.2" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.0.3" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.8.0" },
+    { name = "starlette", specifier = ">=1.3.1" },
+    { name = "uvicorn", specifier = ">=0.34.0" },
+]
+provides-extras = ["dev"]
+
+[[package]]
 name = "legacy-dms"
 version = "1.0.0"
 source = { virtual = "apps/services/legacy-dms" }
@@ -2161,6 +2252,48 @@ wheels = [
 ]
 
 [[package]]
+name = "notifications"
+version = "1.0.0"
+source = { virtual = "apps/services/notifications" }
+dependencies = [
+    { name = "fastmcp" },
+    { name = "google-auth" },
+    { name = "grpcio" },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-exporter-otlp-proto-grpc" },
+    { name = "opentelemetry-instrumentation-starlette" },
+    { name = "opentelemetry-resourcedetector-gcp" },
+    { name = "opentelemetry-sdk" },
+    { name = "starlette" },
+    { name = "uvicorn" },
+]
+
+[package.optional-dependencies]
+dev = [
+    { name = "httpx" },
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastmcp", specifier = ">=4.1.4" },
+    { name = "google-auth", specifier = ">=2.0.0" },
+    { name = "grpcio", specifier = ">=1.60.0" },
+    { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.27.0" },
+    { name = "opentelemetry-api", specifier = ">=1.45.2" },
+    { name = "opentelemetry-exporter-otlp-proto-grpc", specifier = ">=1.45.2" },
+    { name = "opentelemetry-instrumentation-starlette", specifier = ">=0.66b2" },
+    { name = "opentelemetry-resourcedetector-gcp", specifier = ">=1.7.0a0" },
+    { name = "opentelemetry-sdk", specifier = ">=1.45.2" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.0.3" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.8.0" },
+    { name = "starlette", specifier = ">=1.3.1" },
+    { name = "uvicorn", specifier = ">=0.34.0" },
+]
+provides-extras = ["dev"]
+
+[[package]]
 name = "oauthlib"
 version = "4.0.1"
 source = { registry = "https://pypi.org/simple" }
@@ -2473,6 +2606,100 @@ sdist = { url = "https://files.pythonhosted.org/packages/d6/57/33566966a7bced4d0
 wheels = [
     { url = "https://files.pythonhosted.org/packages/18/8d/39885564eefa43f6181acfa3d698af2f6b5fe3e64c86dce3f1b955f6397f/opentelemetry_util_http-0.66b2-py3-none-any.whl", hash = "sha256:c4bb5d6744e60353bcaa3e325bc529a1515346b51cb4d9c8e5b730579337e06d", size = 8383, upload-time = "2026-10-29T17:38:07.462Z" },
 ]
+
+[[package]]
+name = "order-ops-specialist"
+version = "0.1.0"
+source = { virtual = "apps/agents/order-ops-specialist" }
+dependencies = [
+    { name = "a2a-sdk" },
+    { name = "esmeralda" },
+    { name = "google-adk", extra = ["a2a", "mcp", "otel-gcp"] },
+    { name = "google-auth" },
+    { name = "google-cloud-aiplatform", extra = ["adk", "agent-engines"] },
+    { name = "google-cloud-bigquery-storage" },
+    { name = "google-cloud-logging" },
+    { name = "google-cloud-secret-manager" },
+    { name = "google-genai" },
+    { name = "httpx" },
+    { name = "mcp" },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-sdk" },
+    { name = "pyarrow" },
+    { name = "pyyaml" },
+    { name = "sqlalchemy" },
+]
+
+[package.optional-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "a2a-sdk", specifier = ">=0.3.26,<1.0.0" },
+    { name = "esmeralda", editable = "packages/esmeralda" },
+    { name = "google-adk", extras = ["a2a", "mcp", "otel-gcp"], specifier = ">=2.4.0" },
+    { name = "google-auth" },
+    { name = "google-cloud-aiplatform", extras = ["adk", "agent-engines"], specifier = ">=1.74.0" },
+    { name = "google-cloud-bigquery-storage" },
+    { name = "google-cloud-logging" },
+    { name = "google-cloud-secret-manager" },
+    { name = "google-genai" },
+    { name = "httpx" },
+    { name = "mcp", specifier = ">=1.0.0" },
+    { name = "opentelemetry-api", specifier = ">=1.45.2,<1.46.0" },
+    { name = "opentelemetry-sdk", specifier = ">=1.45.2,<1.46.0" },
+    { name = "pyarrow" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
+    { name = "pyyaml" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.8.0" },
+    { name = "sqlalchemy" },
+]
+provides-extras = ["dev"]
+
+[[package]]
+name = "orders"
+version = "1.0.0"
+source = { virtual = "apps/services/orders" }
+dependencies = [
+    { name = "fastmcp" },
+    { name = "google-auth" },
+    { name = "grpcio" },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-exporter-otlp-proto-grpc" },
+    { name = "opentelemetry-instrumentation-starlette" },
+    { name = "opentelemetry-resourcedetector-gcp" },
+    { name = "opentelemetry-sdk" },
+    { name = "starlette" },
+    { name = "uvicorn" },
+]
+
+[package.optional-dependencies]
+dev = [
+    { name = "httpx" },
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastmcp", specifier = ">=4.1.4" },
+    { name = "google-auth", specifier = ">=2.0.0" },
+    { name = "grpcio", specifier = ">=1.60.0" },
+    { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.27.0" },
+    { name = "opentelemetry-api", specifier = ">=1.45.2" },
+    { name = "opentelemetry-exporter-otlp-proto-grpc", specifier = ">=1.45.2" },
+    { name = "opentelemetry-instrumentation-starlette", specifier = ">=0.66b2" },
+    { name = "opentelemetry-resourcedetector-gcp", specifier = ">=1.7.0a0" },
+    { name = "opentelemetry-sdk", specifier = ">=1.45.2" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.0.3" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.8.0" },
+    { name = "starlette", specifier = ">=1.3.1" },
+    { name = "uvicorn", specifier = ">=0.34.0" },
+]
+provides-extras = ["dev"]
 
 [[package]]
 name = "packaging"
@@ -2987,6 +3214,48 @@ wheels = [
 ]
 
 [[package]]
+name = "refunds"
+version = "1.0.0"
+source = { virtual = "apps/services/refunds" }
+dependencies = [
+    { name = "fastmcp" },
+    { name = "google-auth" },
+    { name = "grpcio" },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-exporter-otlp-proto-grpc" },
+    { name = "opentelemetry-instrumentation-starlette" },
+    { name = "opentelemetry-resourcedetector-gcp" },
+    { name = "opentelemetry-sdk" },
+    { name = "starlette" },
+    { name = "uvicorn" },
+]
+
+[package.optional-dependencies]
+dev = [
+    { name = "httpx" },
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastmcp", specifier = ">=4.1.4" },
+    { name = "google-auth", specifier = ">=2.0.0" },
+    { name = "grpcio", specifier = ">=1.60.0" },
+    { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.27.0" },
+    { name = "opentelemetry-api", specifier = ">=1.45.2" },
+    { name = "opentelemetry-exporter-otlp-proto-grpc", specifier = ">=1.45.2" },
+    { name = "opentelemetry-instrumentation-starlette", specifier = ">=0.66b2" },
+    { name = "opentelemetry-resourcedetector-gcp", specifier = ">=1.7.0a0" },
+    { name = "opentelemetry-sdk", specifier = ">=1.45.2" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=9.0.3" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.8.0" },
+    { name = "starlette", specifier = ">=1.3.1" },
+    { name = "uvicorn", specifier = ">=0.34.0" },
+]
+provides-extras = ["dev"]
+
+[[package]]
 name = "requests"
 version = "2.34.2"
 source = { registry = "https://pypi.org/simple" }
@@ -3202,6 +3471,52 @@ sdist = { url = "https://files.pythonhosted.org/packages/48/bb/3d8757f21e9a53d90
 wheels = [
     { url = "https://files.pythonhosted.org/packages/88/2e/947cfe02def9371c07cd5bf5b6b61c829e9aecb9904db02a66cfafbc1eec/starlette-1.10.0-py3-none-any.whl", hash = "sha256:478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4", size = 80571, upload-time = "2026-10-24T15:04:10.371Z" },
 ]
+
+[[package]]
+name = "support-assistant"
+version = "0.1.0"
+source = { virtual = "apps/agents/support-assistant" }
+dependencies = [
+    { name = "a2a-sdk" },
+    { name = "esmeralda" },
+    { name = "fsspec", extra = ["gcs"] },
+    { name = "google-adk", extra = ["a2a", "mcp", "otel-gcp"] },
+    { name = "google-auth" },
+    { name = "google-cloud-aiplatform", extra = ["adk", "agent-engines"] },
+    { name = "google-cloud-logging" },
+    { name = "google-cloud-secret-manager" },
+    { name = "httpx" },
+    { name = "mcp" },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-sdk" },
+    { name = "pyyaml" },
+]
+
+[package.optional-dependencies]
+dev = [
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "a2a-sdk", specifier = ">=0.3.26,<1.0.0" },
+    { name = "esmeralda", editable = "packages/esmeralda" },
+    { name = "fsspec", extras = ["gcs"] },
+    { name = "google-adk", extras = ["a2a", "mcp", "otel-gcp"], specifier = ">=2.4.0" },
+    { name = "google-auth" },
+    { name = "google-cloud-aiplatform", extras = ["adk", "agent-engines"], specifier = ">=1.74.0" },
+    { name = "google-cloud-logging" },
+    { name = "google-cloud-secret-manager" },
+    { name = "httpx" },
+    { name = "mcp", specifier = ">=1.0.0" },
+    { name = "opentelemetry-api", specifier = ">=1.45.2,<1.46.0" },
+    { name = "opentelemetry-sdk", specifier = ">=1.45.2,<1.46.0" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
+    { name = "pyyaml" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.8.0" },
+]
+provides-extras = ["dev"]
 
 [[package]]
 name = "tenacity"

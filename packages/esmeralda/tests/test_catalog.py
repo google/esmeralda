@@ -37,10 +37,24 @@ LEGACY_MAP = {
                             "callers": ["ai-coe-mortgage-specialist", "test-vm"]},
     "corporate-email": {"kind": "mcp", "unit": "services/corporate-email", "token": "id", "probe": "mcp",
                         "callers": ["ai-coe-mortgage-specialist", "test-vm"]},
+    "knowledge-base": {"kind": "mcp", "unit": "services/knowledge-base", "token": "id", "probe": "mcp",
+                       "callers": ["support-assistant", "order-ops-specialist", "test-vm"]},
+    "orders": {"kind": "mcp", "unit": "services/orders", "token": "id", "probe": "mcp",
+               "callers": ["order-ops-specialist", "test-vm"]},
+    "customers": {"kind": "mcp", "unit": "services/customers", "token": "id", "probe": "mcp",
+                  "callers": ["order-ops-specialist", "test-vm"]},
+    "refunds": {"kind": "mcp", "unit": "services/refunds", "token": "id", "probe": "mcp",
+                "callers": ["order-ops-specialist", "test-vm"]},
+    "notifications": {"kind": "mcp", "unit": "services/notifications", "token": "id", "probe": "mcp",
+                      "callers": ["order-ops-specialist", "test-vm"]},
     "ai-coe-mortgage-specialist": {"kind": "a2a", "unit": "agents/ai-coe-mortgage-specialist", "token": "access",
                                    "probe": "a2a", "callers": ["cx-mortgage-orchestrator", "test-vm"]},
     "cx-mortgage-orchestrator": {"kind": "adk", "unit": "agents/cx-mortgage-orchestrator", "token": "access",
                                  "probe": "query", "timeout": 600},
+    "order-ops-specialist": {"kind": "a2a", "unit": "agents/order-ops-specialist", "token": "access",
+                             "probe": "a2a", "callers": ["support-assistant", "test-vm"]},
+    "support-assistant": {"kind": "adk", "unit": "agents/support-assistant", "token": "access",
+                          "probe": "query", "timeout": 600},
 }
 
 # dev also lets the Apigee partner-mcp proxy call the MCP servers it exposes (catalog/environments/dev.yaml).
@@ -60,15 +74,33 @@ _SPECIALIST_ON_MCP = [
     "agents/ai-coe-mortgage-specialist:agent_identity_principal",
     "layer-3-security:test_vm_sa_email",
 ]
+_ORDER_OPS_ON_MCP = [
+    "agents/order-ops-specialist:agent_identity_principal",
+    "layer-3-security:test_vm_sa_email",
+]
+_KB_ON_MCP = [
+    "agents/support-assistant:agent_identity_principal",
+    "agents/order-ops-specialist:agent_identity_principal",
+    "layer-3-security:test_vm_sa_email",
+]
 _SPECIALIST = ["agents/ai-coe-mortgage-specialist:agent_identity_principal"]
-_BOTH_AGENTS = [*_SPECIALIST, "agents/cx-mortgage-orchestrator:agent_identity_principal"]
+_SPECIALISTS = [
+    "agents/ai-coe-mortgage-specialist:agent_identity_principal",
+    "agents/order-ops-specialist:agent_identity_principal",
+]
+_ALL_AGENTS = [
+    "agents/ai-coe-mortgage-specialist:agent_identity_principal",
+    "agents/cx-mortgage-orchestrator:agent_identity_principal",
+    "agents/order-ops-specialist:agent_identity_principal",
+    "agents/support-assistant:agent_identity_principal",
+]
 # The Google APIs single agents declare (catalog google_apis, beyond the policy baseline): each
 # entry lists only the agents that declare it.
 GOOGLE_API_IAP = {
-    "aiplatform": _BOTH_AGENTS,
-    "bigquery": _SPECIALIST,
-    "bigquerystorage": _SPECIALIST,
-    "storage": _SPECIALIST,
+    "aiplatform": _ALL_AGENTS,
+    "bigquery": _SPECIALISTS,
+    "bigquerystorage": _SPECIALISTS,
+    "storage": _SPECIALISTS,
 }
 LEGACY_IAP_EGRESS = {
     "agents": {
@@ -76,17 +108,31 @@ LEGACY_IAP_EGRESS = {
             "agents/cx-mortgage-orchestrator:agent_identity_principal",
             "layer-3-security:test_vm_sa_email",
         ],
+        "order-ops-specialist": [
+            "agents/support-assistant:agent_identity_principal",
+            "layer-3-security:test_vm_sa_email",
+        ],
     },
     "mcp_servers": {
         "corporate-email": _SPECIALIST_ON_MCP,
+        "customers": _ORDER_OPS_ON_MCP,
         "income-verification": _SPECIALIST_ON_MCP,
+        "knowledge-base": _KB_ON_MCP,
         "legacy-dms": _SPECIALIST_ON_MCP,
+        "notifications": _ORDER_OPS_ON_MCP,
+        "orders": _ORDER_OPS_ON_MCP,
+        "refunds": _ORDER_OPS_ON_MCP,
     },
     "endpoints": GOOGLE_API_IAP,
 }
 # dev also declares the synthetic external target external-probe and, with model_gateway = "apigee",
 # the Apigee model gateway llm-gateway (catalog/environments/dev.yaml).
-_AGENTS = ["agents/cx-mortgage-orchestrator:agent_identity_principal", *_SPECIALIST]
+_AGENTS = [
+    "agents/cx-mortgage-orchestrator:agent_identity_principal",
+    "agents/ai-coe-mortgage-specialist:agent_identity_principal",
+    "agents/support-assistant:agent_identity_principal",
+    "agents/order-ops-specialist:agent_identity_principal",
+]
 ENV_IAP_EGRESS = {
     "prd": LEGACY_IAP_EGRESS,
     "dev": {
@@ -339,9 +385,15 @@ def _edit(repo: Path, rel: str, old: str, new: str) -> None:
 def test_repo_catalog_compiles_the_least_privilege_google_apis(env):
     google = catalog.compile_google_apis(catalog.resolve(REPO, env))
     assert {sid: (e["grant"], e["url"], e["protocol_binding"]) for sid, e in google.items()} == GOOGLE_API_ENTRIES
-    both = ["ai-coe-mortgage-specialist", "cx-mortgage-orchestrator"]
+    all_agents = [
+        "ai-coe-mortgage-specialist",
+        "cx-mortgage-orchestrator",
+        "order-ops-specialist",
+        "support-assistant",
+    ]
+    specialists = ["ai-coe-mortgage-specialist", "order-ops-specialist"]
     for sid, entry in google.items():
-        expected = both if entry["grant"] == "baseline" or sid == "aiplatform" else ["ai-coe-mortgage-specialist"]
+        expected = all_agents if entry["grant"] == "baseline" or sid == "aiplatform" else specialists
         assert entry["callers"] == expected, sid
     data = json.loads((REPO / "catalog/.resolved" / f"{env}.json").read_text())
     assert data["google_apis"] == google
@@ -353,16 +405,21 @@ def test_no_agent_reaches_a_google_api_it_doesnt_declare():
     google = catalog.compile_google_apis(resolved)
     endpoints = catalog.compile_iap_egress(resolved)["endpoints"]
     baseline = set(catalog.resolver.google_api_baseline(resolved.policy))
-    for name in ("cx-mortgage-orchestrator", "ai-coe-mortgage-specialist"):
+    for name in (
+        "cx-mortgage-orchestrator",
+        "ai-coe-mortgage-specialist",
+        "support-assistant",
+        "order-ops-specialist",
+    ):
         principal = f"agents/{name}:agent_identity_principal"
         declared = set(resolved.targets[name].get("google_apis") or []) - baseline
         reachable = {google[sid]["api"] for sid, members in endpoints.items() if sid in google and principal in members}
         assert reachable == declared, name
     for sid, entry in google.items():
         assert (sid in endpoints) == (entry["grant"] == "callers"), sid
-    # The orchestrator never reaches BigQuery or Cloud Storage.
+    # Orchestrators never reach BigQuery or Cloud Storage.
     for sid in ("bigquery", "bigquerystorage", "storage"):
-        assert endpoints[sid] == _SPECIALIST
+        assert endpoints[sid] == _SPECIALISTS
 
 
 def test_an_unknown_google_api_fails(repo):
@@ -400,8 +457,9 @@ def test_a_baseline_api_an_agent_also_declares_stays_a_baseline_entry(repo):
 
 
 def test_an_api_no_agent_declares_is_not_registered(repo):
-    _edit(repo, _SPEC_FILE, "  - storage          # the same plugin's offload of large or multimodal content "
-                            "(GCS_BUCKET)\n", "")
+    storage_line = "  - storage          # the same plugin's offload of large or multimodal content (GCS_BUCKET)\n"
+    _edit(repo, _SPEC_FILE, storage_line, "")
+    _edit(repo, "catalog/teams/ai-coe/agents/order-ops-specialist.yaml", storage_line, "")
     resolved = catalog.resolve(repo, "dev")
     assert "storage" not in catalog.compile_google_apis(resolved)
     assert "storage" not in catalog.compile_iap_egress(resolved)["endpoints"]
@@ -428,10 +486,11 @@ def test_registry_descriptions_say_why_and_who():
     resolved = catalog.resolve(REPO, "dev")
     google = catalog.compile_google_apis(resolved)
     assert google["bigquery"]["description"] == (
-        catalog.GOOGLE_APIS["bigquery"].description + " Used by: ai-coe-mortgage-specialist."
+        catalog.GOOGLE_APIS["bigquery"].description + " Used by: ai-coe-mortgage-specialist, order-ops-specialist."
     )
     assert google["telemetry"]["description"].endswith(
-        " Used by every agent (baseline): ai-coe-mortgage-specialist, cx-mortgage-orchestrator."
+        " Used by every agent (baseline): ai-coe-mortgage-specialist, cx-mortgage-orchestrator, "
+        "order-ops-specialist, support-assistant."
     )
     external = catalog.compile_external_targets(resolved)["external-probe"]
     assert external["description"].startswith("Synthetic test target with no backend.")
@@ -482,7 +541,8 @@ def test_show_answers_who_calls_via_which_gateway_and_who_pays():
 
     what_vm_calls = catalog.show(resolved, caller="test-vm")
     assert {r["target"] for r in what_vm_calls["targets"]} == {
-        "legacy-dms", "income-verification", "corporate-email", "ai-coe-mortgage-specialist"
+        "legacy-dms", "income-verification", "corporate-email", "ai-coe-mortgage-specialist",
+        "knowledge-base", "orders", "customers", "refunds", "notifications", "order-ops-specialist",
     }
     with pytest.raises(CatalogError):
         catalog.show(resolved, target="nope")
@@ -716,7 +776,10 @@ def test_attribution_block_is_in_the_committed_resolved_files():
 def test_caller_allowlists_follow_the_iam_callers():
     resolved = catalog.resolve(REPO, "dev")
     allowlists = catalog.compile_caller_allowlists(resolved)
-    assert set(allowlists) == {"legacy-dms", "income-verification", "corporate-email", "ai-coe-mortgage-specialist"}
+    assert set(allowlists) == {
+        "legacy-dms", "income-verification", "corporate-email", "ai-coe-mortgage-specialist",
+        "knowledge-base", "orders", "customers", "refunds", "notifications", "order-ops-specialist",
+    }
     by_principal = {e["principal"]: e for e in allowlists["corporate-email"]}
     assert by_principal["layer-5-workloads/apigee/platform:proxy_runtime_sa_email"]["caller"] == "apigee-partner-mcp"
     # Agent callers are allowlisted by their Agent Identity principal (the guard maps spiffe:// to it).
@@ -805,7 +868,8 @@ def test_dev_external_targets_are_registered_with_their_callers_only():
             "url": "https://apigee.{domain}/llm",
             "protocol_binding": "HTTP_JSON",
             "description": " ".join(resolved.targets["llm-gateway"]["description"].split())
-            + " Used by: cx-mortgage-orchestrator, ai-coe-mortgage-specialist.",
+            + " Used by: cx-mortgage-orchestrator, ai-coe-mortgage-specialist, "
+            + "support-assistant, order-ops-specialist.",
             "owner_team": "platform",
         },
     }

@@ -24,8 +24,26 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 CANONICAL = REPO / "packages/esmeralda/src/esmeralda/attribution.py"
-SERVICES = ("corporate-email", "income-verification", "legacy-dms")
-SERVICE_APPS = {"corporate-email": "main.py", "income-verification": "main.py", "legacy-dms": "server.py"}
+SERVICES = (
+    "corporate-email",
+    "income-verification",
+    "legacy-dms",
+    "knowledge-base",
+    "orders",
+    "customers",
+    "refunds",
+    "notifications",
+)
+SERVICE_APPS = {
+    "corporate-email": "main.py",
+    "income-verification": "main.py",
+    "legacy-dms": "server.py",
+    "knowledge-base": "main.py",
+    "orders": "main.py",
+    "customers": "main.py",
+    "refunds": "main.py",
+    "notifications": "main.py",
+}
 
 
 @pytest.mark.parametrize("service", SERVICES)
