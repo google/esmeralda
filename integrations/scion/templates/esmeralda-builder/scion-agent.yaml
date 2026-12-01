@@ -1,0 +1,15 @@
+schema_version: "1"
+description: "Esmeralda issue builder — implements one GitHub issue in an isolated clone, runs offline verification, and produces a review-ready branch or patch"
+
+agent_instructions: agents.md
+system_prompt: system-prompt.md
+
+default_harness_config: gemini-cli
+model: gemini-3.7-flash
+
+max_turns: 60
+max_model_calls: 120
+max_duration: "45m"
+
+skills:
+  - uri: esmeralda-rules
