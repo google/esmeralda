@@ -56,8 +56,9 @@ reboot. It is idempotent and restarts the hub only when the binary, unit, `setti
 ## Not in Terraform
 
 Hub *state* lives in `hub.db` on the data disk: projects, GitHub App configuration, registered role
-service accounts, experiments, harness-config edits, execution containers. Configure it in the Hub UI
-or with `integrations/scion/scripts/sync_hub.py` (see the bootstrap runbook).
+service accounts, experiments, harness-config edits, execution containers. Configure it in the Hub UI;
+the team projects are synced from the catalog with `esmeralda factory sync` (see the bootstrap runbook),
+which reads this unit's `hub_url`, `instance_name` and `zone` outputs.
 
 ## Access
 

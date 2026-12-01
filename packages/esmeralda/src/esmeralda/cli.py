@@ -904,6 +904,50 @@ def _ops_dispatch(args: argparse.Namespace) -> int:
     return 0
 
 
+def _factory(args: argparse.Namespace) -> int:
+    """``factory status | sync | start``: exit 0 ok, 1 sync failures, 2 error, 3 drift (status)."""
+    from esmeralda.ops import factory
+    from esmeralda.ops.repo import OpsError
+    from esmeralda.ops.scion_hub import HubError
+
+    try:
+        root = _resolve_root(getattr(args, "repo", None))
+        ctx = factory.load_context(
+            root, args.env, state_repo=args.state_repo, hub_url=args.hub_url,
+            vertex_project=args.vertex_project, vertex_base_url=args.vertex_base_url,
+        )
+        if args.factory_cmd == "start" and args.dry_run:
+            data = factory.start(root, ctx, None, team=args.team, agent=args.agent, issue=args.issue,
+                                 task=args.task, role=args.role, dry_run=True)
+            print(json.dumps(data, indent=2) if args.json else factory.format_start(data))
+            return 0
+        if args.factory_cmd == "sync" and args.offline:
+            data = factory.sync(root, ctx, None, team=args.team, dry_run=args.dry_run,
+                                skill_version=args.skill_version)
+            print(json.dumps(data, indent=2) if args.json else factory.format_sync(data))
+            return 0
+        with factory.connect(ctx, args.auth) as client:
+            if args.factory_cmd == "status":
+                data = factory.status(root, ctx, client, team=args.team, skill_version=args.skill_version)
+                print(json.dumps(data, indent=2) if args.json else factory.format_status(data))
+                return 0 if data["in_sync"] else 3
+            if args.factory_cmd == "sync":
+                data = factory.sync(root, ctx, client, team=args.team, dry_run=args.dry_run,
+                                    skill_version=args.skill_version)
+                print(json.dumps(data, indent=2) if args.json else factory.format_sync(data))
+                return 1 if data["failed"] else 0
+            data = factory.start(root, ctx, client, team=args.team, agent=args.agent, issue=args.issue,
+                                 task=args.task, role=args.role)
+            print(json.dumps(data, indent=2) if args.json else factory.format_start(data))
+            return 0
+    except (OpsError, HubError) as exc:
+        if getattr(args, "json", False):
+            print(json.dumps({"ok": False, "error": str(exc)}, indent=2))
+        else:
+            print(f"❌ {exc}", file=sys.stderr)
+        return 2
+
+
 def _positive_seconds(value: str) -> float:
     try:
         seconds = float(value)
@@ -1300,6 +1344,58 @@ def _parser() -> argparse.ArgumentParser:
                         "registers that are missing live (network)")
     _add_common_ops_flags(diff_p, with_env=True)
 
+    factory_p = sub.add_parser(
+        "factory",
+        help="agent factory Scion hub: drift against the catalog (status), declarative sync, start one run",
+    )
+    # Literal copies of esmeralda.ops.factory defaults (not imported here: it pulls in httpx); a test pins them.
+    factory_defaults = {"base_url": "http://127.0.0.1:8787", "skill_version": "1.1.0"}
+    factory_sub = factory_p.add_subparsers(dest="factory_cmd", required=True)
+    f_status = factory_sub.add_parser(
+        "status", help="hub health, team projects, and drift between the catalog and the hub (exit 3 on drift)"
+    )
+    f_sync = factory_sub.add_parser(
+        "sync",
+        help="publish templates, the esmeralda-rules skill, agent -> service account mapping, billed team and "
+        "model gateway env vars to every team project (idempotent; never starts agents)",
+    )
+    f_sync.add_argument("--dry-run", action="store_true", help="show what would change, change nothing")
+    f_sync.add_argument(
+        "--offline", action="store_true", help="with --dry-run: print the desired state without contacting the hub"
+    )
+    f_start = factory_sub.add_parser(
+        "start", help="start one factory agent run in a team's project, as that team's service account for it"
+    )
+    f_start.add_argument("--agent", required=True, help="factory agent (catalog factory_agents), e.g. esmeralda-lead")
+    f_start.add_argument("--issue", type=int, help="upstream issue number the run works on")
+    f_start.add_argument("--task", help="task text (with --issue: extra instructions)")
+    f_start.add_argument("--role", help="agent role (default: full for the lead, else the project default)")
+    f_start.add_argument("--dry-run", action="store_true", help="print the run request, start nothing")
+    for f_p in (f_status, f_sync, f_start):
+        f_p.add_argument(
+            "--team", required=f_p is f_start,
+            help="only this team's Scion project (team name or project slug)" if f_p is not f_start
+            else "paying team (its Scion project, catalog factory.scion_project)",
+        )
+        f_p.add_argument(
+            "--auth", choices=["auto", "iap", "tunnel", "token"], default="auto",
+            help="how to reach the IAP-protected hub: iap (you, via an IAP programmatic OAuth client), tunnel (IAP "
+            "SSH tunnel + ESMERALDA_SCION_HUB_TOKEN), token (--hub-url + token); auto: iap if configured, else tunnel",
+        )
+        f_p.add_argument("--hub-url", help="hub URL (default: factories/scion-hub output hub_url)")
+        f_p.add_argument(
+            "--state-repo", help="checkout holding the Terraform state (default: this one, else the main checkout)"
+        )
+        f_p.add_argument(
+            "--vertex-project", help="GOOGLE_CLOUD_PROJECT for model calls (default: layer-1 cx_agents_project_id)"
+        )
+        f_p.add_argument(
+            "--vertex-base-url", help=f"GOOGLE_VERTEX_BASE_URL (default: {factory_defaults['base_url']})"
+        )
+        f_p.add_argument("--skill-version", default=factory_defaults["skill_version"],
+                         help=f"esmeralda-rules version to publish (default: {factory_defaults['skill_version']})")
+        _add_common_ops_flags(f_p, with_env=True)
+
     return parser
 
 
@@ -1321,6 +1417,8 @@ def main(argv: list[str] | None = None) -> int:
         return server.main(args.repo)
     if args.cmd == "catalog":
         return _catalog(args)
+    if args.cmd == "factory":
+        return _factory(args)
     return _ops_dispatch(args)
 
 

@@ -483,45 +483,38 @@ def test_llm_gateway_module_merges_caller_workloads():
     assert "join(\",\", sort(local.caller_workload_pairs))" in main
 
 
-# ── Scion Hub sync (integrations/scion/scripts/sync_hub.py) ───────────────────
+# ── Scion Hub sync (esmeralda factory, packages/esmeralda/src/esmeralda/ops/factory.py) ──
 
 
-def _sync_hub():
-    import importlib.util
+def _factory():
+    from esmeralda.ops import factory
 
-    path = REPO_ROOT / "integrations/scion/scripts/sync_hub.py"
-    spec = importlib.util.spec_from_file_location("sync_hub", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return factory
 
 
-def test_sync_hub_discovers_agents_from_the_catalog_and_maps_their_service_accounts():
-    """sync_hub publishes one template and one FACTORY_SA_<AGENT> per catalog factory agent."""
-    hub = _sync_hub()
-    agents = hub.load_factory_agents("dev")
+def test_factory_sync_discovers_agents_from_the_catalog_and_maps_their_service_accounts():
+    """esmeralda factory publishes one template and one FACTORY_SA_<AGENT> per catalog factory agent."""
+    hub = _factory()
+    agents = hub.load_factory_agents(REPO_ROOT, "dev")
     assert set(agents) == set(EXPECTED_OWNERS)
-    assert hub.SKILL_DIR == AGENTS_DIR / "_shared/skills/esmeralda-rules"
+    assert REPO_ROOT / hub.SKILL_DIR == AGENTS_DIR / "_shared/skills/esmeralda-rules"
+    assert not (REPO_ROOT / "integrations/scion/scripts/sync_hub.py").exists(), "replaced by esmeralda factory"
     for name, agent in agents.items():
-        assert hub.template_dir(agent) == AGENTS_DIR / name
-    projects = hub.load_factory_projects("dev")
+        assert hub.template_dir(REPO_ROOT, agent) == AGENTS_DIR / name
+    projects = hub.load_factory_projects(REPO_ROOT, "dev")
     # A team project: every agent runs as that team's own account for it.
-    team_accounts = hub.project_service_accounts("esmeralda-contributors", projects, agents)
-    mapping = hub.agent_sa_mapping(team_accounts, "esm-dev-factory-mock")
+    mapping = hub.agent_sa_mapping(projects["esmeralda-contributors"]["agents"], "esm-dev-factory-mock")
     assert mapping["FACTORY_SA_ESMERALDA_SECURITY_REVIEWER"] == (
         "fa-ec-secrev-dev@esm-dev-factory-mock.iam.gserviceaccount.com"
     )
     assert len(mapping) == len(EXPECTED_OWNERS)
-    # Any other project: only the legacy per-agent accounts.
-    assert hub.project_service_accounts("esmeralda", projects, agents) == {
-        agent: f"{prefix}-dev" for agent, prefix in LEGACY_ROLE_SAS.values()}
-    with pytest.raises(ValueError, match="policy.factory.enabled"):
-        hub.load_factory_agents("prd")
+    with pytest.raises(Exception, match="policy.factory.enabled"):
+        hub.load_factory_agents(REPO_ROOT, "prd")
 
 
 def test_lead_dispatches_children_with_their_own_service_account():
     """The lead knows every agent and passes each child's FACTORY_SA_<AGENT>, never --role full."""
-    hub = _sync_hub()
+    hub = _factory()
     playbook = (AGENTS_DIR / "esmeralda-lead/agents.md").read_text()
     for name in EXPECTED_OWNERS:
         if name == "esmeralda-lead":
@@ -533,7 +526,7 @@ def test_lead_dispatches_children_with_their_own_service_account():
 
 
 def test_team_scion_projects_are_the_billing_boundary():
-    """A team declares its Scion project; it compiles to factory_projects and sync_hub bills it to the team."""
+    """A team declares its Scion project; it compiles to factory_projects, and the team pays for its runs."""
     committed = json.loads((REPO_ROOT / "catalog/.resolved/dev.json").read_text())
     project = committed["factory_projects"]["esmeralda-contributors"]
     assert {k: project[k] for k in ("team", "cost_centers", "default_cost_center")} == {
@@ -544,8 +537,8 @@ def test_team_scion_projects_are_the_billing_boundary():
     assert set(project["agents"]) == set(EXPECTED_OWNERS)
     assert list(committed["factory_projects"]) == ["esmeralda-contributors"], "cx is only a docs example"
     assert json.loads((REPO_ROOT / "catalog/.resolved/prd.json").read_text())["factory_projects"] == {}
-    hub = _sync_hub()
-    projects = hub.load_factory_projects("dev")
+    hub = _factory()
+    projects = hub.load_factory_projects(REPO_ROOT, "dev")
     assert hub.billing_env("esmeralda-contributors", projects) == {
         "ESMERALDA_BILLED_TEAM": "esmeralda-contributors",
         "ESMERALDA_BILLED_COST_CENTER": "cc-esmeralda-contributors",
