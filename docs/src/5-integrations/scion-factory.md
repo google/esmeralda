@@ -134,6 +134,8 @@ For a single-node Scion Hub (`v0.4.0-preview.5+`) running inside or connected to
      * *Harness-config restart note (`v0.4.0-preview.5`):* Restarting `scion-hub` re-syncs the global `gemini-cli` harness-config alias (`medium`) back to `gemini-3.6-flash`; keep `model: gemini-3.7-flash` explicitly set in role templates (`scion-agent.yaml`) and update **Hub Resources → Harness Configs → `gemini-cli` → `config.yaml`** if agents launch without an explicit template model.
      * See [`integrations/scion/approved-commands/README.md`](../../../integrations/scion/approved-commands/README.md) for the full policy and workflow.
 
+For every step from an empty environment to a working hub (apply order, Shared VPC changes to the installer, image and Hub UI gotchas, verification and teardown), follow the **[6.2 Scion-on-VM Bootstrap Runbook](scion-bootstrap-runbook.md)**.
+
 ---
 
 ## 5. Target Production Architecture: Private GKE Autopilot + Agent Engine

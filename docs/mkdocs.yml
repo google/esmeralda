@@ -133,6 +133,7 @@ nav:
     - "5.5 Status & Roadmap": 5-multi-cloud/05-status-and-roadmap.md
   - "6. Integrations & Agent Factory":
     - "6.1 Governed Agent Factory (Scion)": 5-integrations/scion-factory.md
+    - "6.2 Scion-on-VM Bootstrap Runbook": 5-integrations/scion-bootstrap-runbook.md
   - "Workshops":
     - "Build & Register an MCP Server": workshops/build-an-mcp-server.md
   - "7. Reference & Contributing":
