@@ -47,6 +47,22 @@ dependency "cx_mortgage_orchestrator" {
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
 }
 
+dependency "order_ops_specialist" {
+  config_path = "../../agents/order-ops-specialist"
+  mock_outputs = {
+    endpoint_url = "https://us-central1-aiplatform.googleapis.com/v1beta1/projects/mock/locations/us-central1/reasoningEngines/0"
+  }
+  mock_outputs_allowed_terraform_commands = ["validate", "plan"]
+}
+
+dependency "support_assistant" {
+  config_path = "../../agents/support-assistant"
+  mock_outputs = {
+    endpoint_url = "https://us-central1-aiplatform.googleapis.com/v1beta1/projects/mock/locations/us-central1/reasoningEngines/0"
+  }
+  mock_outputs_allowed_terraform_commands = ["validate", "plan"]
+}
+
 dependency "corporate_email" {
   config_path = "../../services/corporate-email"
   mock_outputs = {
@@ -65,6 +81,46 @@ dependency "income_verification" {
 
 dependency "legacy_dms" {
   config_path = "../../services/legacy-dms"
+  mock_outputs = {
+    service_name = "mock-service"
+  }
+  mock_outputs_allowed_terraform_commands = ["validate", "plan"]
+}
+
+dependency "knowledge_base" {
+  config_path = "../../services/knowledge-base"
+  mock_outputs = {
+    service_name = "mock-service"
+  }
+  mock_outputs_allowed_terraform_commands = ["validate", "plan"]
+}
+
+dependency "orders" {
+  config_path = "../../services/orders"
+  mock_outputs = {
+    service_name = "mock-service"
+  }
+  mock_outputs_allowed_terraform_commands = ["validate", "plan"]
+}
+
+dependency "customers" {
+  config_path = "../../services/customers"
+  mock_outputs = {
+    service_name = "mock-service"
+  }
+  mock_outputs_allowed_terraform_commands = ["validate", "plan"]
+}
+
+dependency "refunds" {
+  config_path = "../../services/refunds"
+  mock_outputs = {
+    service_name = "mock-service"
+  }
+  mock_outputs_allowed_terraform_commands = ["validate", "plan"]
+}
+
+dependency "notifications" {
+  config_path = "../../services/notifications"
   mock_outputs = {
     service_name = "mock-service"
   }
@@ -90,6 +146,11 @@ inputs = {
         "services/corporate-email"     = dependency.corporate_email.outputs.service_name
         "services/income-verification" = dependency.income_verification.outputs.service_name
         "services/legacy-dms"          = dependency.legacy_dms.outputs.service_name
+        "services/knowledge-base"      = dependency.knowledge_base.outputs.service_name
+        "services/orders"              = dependency.orders.outputs.service_name
+        "services/customers"           = dependency.customers.outputs.service_name
+        "services/refunds"             = dependency.refunds.outputs.service_name
+        "services/notifications"       = dependency.notifications.outputs.service_name
       }[entry.unit]
     } if entry.kind == "mcp"
   }
@@ -100,6 +161,8 @@ inputs = {
       endpoint_url = {
         "agents/ai-coe-mortgage-specialist" = dependency.ai_coe_mortgage_specialist.outputs.endpoint_url
         "agents/cx-mortgage-orchestrator"   = dependency.cx_mortgage_orchestrator.outputs.endpoint_url
+        "agents/order-ops-specialist"       = dependency.order_ops_specialist.outputs.endpoint_url
+        "agents/support-assistant"          = dependency.support_assistant.outputs.endpoint_url
       }[entry.unit]
       timeout_sec = try(entry.timeout, 600)
     } if contains(["a2a", "adk"], entry.kind)

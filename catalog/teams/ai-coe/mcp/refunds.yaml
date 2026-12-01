@@ -1,0 +1,19 @@
+# catalog/teams/ai-coe/mcp/refunds.yaml
+schema: esmeralda.catalog
+schema_version: 1
+
+name: refunds
+kind: mcp
+description: MCP server on Cloud Run checking refund eligibility and initiating refunds with approval thresholds (synthetic data).
+owner_team: ai-coe
+deploy: { unit: services/refunds }
+serving: { token: id, probe: mcp }
+
+# Sensitive write action: support-assistant is deliberately absent and must delegate via A2A.
+callers:
+  order-ops-specialist: {}
+  test-vm: {}
+
+observability:
+  usage_sources: [workload]
+  framework: custom

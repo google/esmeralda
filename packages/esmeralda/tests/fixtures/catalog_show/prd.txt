@@ -12,6 +12,12 @@
    ai-coe-mortgage-specialist  workload (agent)  direct  ai-coe / cc-ai-coe          [enforced]
    test-vm                     service_account   direct  platform / cc-platform      [enforced]
 
+🎯 customers · mcp · owner ai-coe
+   services/customers · route: direct
+   caller                identity          via     pays (team / cost centers)  extras
+   order-ops-specialist  workload (agent)  direct  ai-coe / cc-ai-coe          [enforced]
+   test-vm               service_account   direct  platform / cc-platform      [enforced]
+
 🎯 cx-mortgage-orchestrator · adk · owner cx
    agents/cx-mortgage-orchestrator · route: direct
    (no callers)
@@ -36,13 +42,48 @@
    ai-coe-mortgage-specialist  workload (agent)  direct  ai-coe / cc-ai-coe          [enforced]
    test-vm                     service_account   direct  platform / cc-platform      [enforced]
 
+🎯 knowledge-base · mcp · owner ai-coe
+   services/knowledge-base · route: direct
+   caller                identity          via     pays (team / cost centers)  extras
+   support-assistant     workload (agent)  direct  cx / cc-cx-br, cc-cx-mx     [enforced]
+   order-ops-specialist  workload (agent)  direct  ai-coe / cc-ai-coe          [enforced]
+   test-vm               service_account   direct  platform / cc-platform      [enforced]
+
 🎯 legacy-dms · mcp · owner ai-coe
    services/legacy-dms · route: direct
    caller                      identity          via     pays (team / cost centers)  extras
    ai-coe-mortgage-specialist  workload (agent)  direct  ai-coe / cc-ai-coe          [enforced]
    test-vm                     service_account   direct  platform / cc-platform      [enforced]
 
-Summary: 7 targets · 12 grants · 1 example
+🎯 notifications · mcp · owner ai-coe
+   services/notifications · route: direct
+   caller                identity          via     pays (team / cost centers)  extras
+   order-ops-specialist  workload (agent)  direct  ai-coe / cc-ai-coe          [enforced]
+   test-vm               service_account   direct  platform / cc-platform      [enforced]
+
+🎯 order-ops-specialist · a2a · owner ai-coe
+   agents/order-ops-specialist · route: direct
+   caller             identity          via     pays (team / cost centers)  extras
+   support-assistant  workload (agent)  direct  cx / cc-cx-br, cc-cx-mx     [enforced]
+   test-vm            service_account   direct  platform / cc-platform      [enforced]
+
+🎯 orders · mcp · owner ai-coe
+   services/orders · route: direct
+   caller                identity          via     pays (team / cost centers)  extras
+   order-ops-specialist  workload (agent)  direct  ai-coe / cc-ai-coe          [enforced]
+   test-vm               service_account   direct  platform / cc-platform      [enforced]
+
+🎯 refunds · mcp · owner ai-coe
+   services/refunds · route: direct
+   caller                identity          via     pays (team / cost centers)  extras
+   order-ops-specialist  workload (agent)  direct  ai-coe / cc-ai-coe          [enforced]
+   test-vm               service_account   direct  platform / cc-platform      [enforced]
+
+🎯 support-assistant · adk · owner cx
+   agents/support-assistant · route: direct
+   (no callers)
+
+Summary: 14 targets · 25 grants · 1 example
 
 Legend:
   route / via   direct = entry point directly to Cloud Run / Agent Runtime; apigee = Apigee gateway;

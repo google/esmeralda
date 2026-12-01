@@ -403,11 +403,22 @@ def test_image_commands_match_what_the_makefile_ran():
 
 def test_select_targets_and_aliases():
     assert [[i.name for i in b] for b in build.select("images")] == [
-        ["income-verification-api", "corporate-email", "legacy-dms", "envoy-gateway"],
-        ["ai-coe-mortgage-specialist", "cx-mortgage-orchestrator"],
+        [
+            "income-verification-api",
+            "corporate-email",
+            "legacy-dms",
+            "knowledge-base",
+            "orders",
+            "customers",
+            "refunds",
+            "notifications",
+            "envoy-gateway",
+        ],
+        ["ai-coe-mortgage-specialist", "cx-mortgage-orchestrator", "order-ops-specialist", "support-assistant"],
     ]
     assert [i.name for i in build.select("envoy")[0]] == ["envoy-gateway"]
     assert [i.name for i in build.select("income-verification")[0]] == ["income-verification-api"]
+    assert [i.name for i in build.select("service-knowledge-base")[0]] == ["knowledge-base"]
     with pytest.raises(OpsError, match="Unknown build target"):
         build.select("nope")
 
@@ -475,8 +486,8 @@ def test_build_images_runs_tests_then_services_then_agents(checkout, fake_subpro
     submitted = [
         c[-1].split(",")[0].removeprefix("--substitutions=_IMAGE=") for c in calls if c[:2] == ["gcloud", "builds"]
     ]
-    assert set(submitted[:4]) == {"income-verification-api", "corporate-email", "legacy-dms", "envoy-gateway"}
-    assert set(submitted[4:]) == {"ai-coe-mortgage-specialist", "cx-mortgage-orchestrator"}
+    assert set(submitted[: len(build.SERVICES)]) == {img.name for img in build.SERVICES}
+    assert set(submitted[len(build.SERVICES) :]) == {img.name for img in build.AGENTS}
     assert all("_TAG=dev-env-tag" in c[-1] for c in calls if c[:2] == ["gcloud", "builds"])
     assert (checkout / build.LOG_DIR / "legacy-dms.log").is_file()
 
@@ -494,12 +505,7 @@ def test_build_stops_on_test_failure_and_after_a_failed_batch(checkout, fake_sub
     failing.add("legacy-dms")
     data = build.build_images(checkout, "images", skip_tests=True)
     assert data["exit_code"] == 1 and not data["ok"]
-    assert {i["image"] for i in data["images"]} == {
-        "income-verification-api",
-        "corporate-email",
-        "legacy-dms",
-        "envoy-gateway",
-    }
+    assert {i["image"] for i in data["images"]} == {img.name for img in build.SERVICES}
     assert not any("_IMAGE=cx-mortgage-orchestrator," in c[-1] for c in calls)
     failed = next(i for i in data["images"] if i["image"] == "legacy-dms")
     assert failed["status"] == "failed" and failed["failed_command"].startswith("gcloud builds submit")
@@ -690,8 +696,9 @@ def _deployed(checkout: Path, cloud: FakeCloud, *, digests: dict[str, str] | Non
     states = checkout / "infrastructure/live/.local_states/dev"
     projects = {"mcps_project_id": "demo-mcps", "gateway_project_id": "demo-gateway"}
     (states / "layer-1-projects/terraform.tfstate").write_text(_state(1, projects))
-    for agent in ("cx-mortgage-orchestrator", "ai-coe-mortgage-specialist"):
+    for agent in (w.name for w in release.WORKLOADS if w.kind == "engine"):
         engine = f"projects/demo/locations/us-central1/reasoningEngines/{agent}"
+        (states / f"{W}/agents/{agent}/terraform.tfstate").parent.mkdir(parents=True, exist_ok=True)
         (states / f"{W}/agents/{agent}/terraform.tfstate").write_text(_state(1, {"engine_id": engine}))
         cloud.engines[agent] = f"{DEV_REPO}/{agent}@{digests[agent]}"
     for w in release.WORKLOADS:
@@ -718,8 +725,7 @@ def test_verify_images_against_the_manifest(checkout, cloud):
     assert data["expected_from"] == "release/dev.yaml (v9.9.9)"
     # envoy is not in gateways.enabled: not checked
     assert [w["workload"] for w in data["workloads"]] == [
-        "corporate-email-dev", "income-verification-dev", "legacy-dms-dev",
-        "cx-mortgage-orchestrator", "ai-coe-mortgage-specialist",
+        w.label("dev") for w in release.WORKLOADS if not w.gateway
     ]
     assert lines[0] == "🔎 Verifying running images for dev (release/dev.yaml (v9.9.9))..."
     assert lines[1] == f"  ✅ {'corporate-email-dev':<28} {DIGESTS['corporate-email'][7:19]}"
@@ -793,7 +799,8 @@ def test_deploy_layer5_ends_with_the_running_image_check(checkout, cloud, monkey
     data = deploy.deploy(checkout, "dev", steps, deploy.Options(progress=progress.append))
     verify = data["steps"][-1]
     assert data["ok"] and verify["kind"] == "verify-images" and verify["status"] == "passed"
-    assert len(verify["workloads"]) == 5 and "✅ All workloads run release/dev.yaml (v9.9.9)." in progress
+    expected_count = sum(1 for w in release.WORKLOADS if not w.gateway)
+    assert len(verify["workloads"]) == expected_count and "✅ All workloads run release/dev.yaml (v9.9.9)." in progress
 
 
 # ------------------------------------------------------------------------------------------

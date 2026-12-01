@@ -85,10 +85,13 @@ TF ?= $(shell command -v terraform 2>/dev/null || command -v tofu 2>/dev/null ||
 
 .PHONY: help bootstrap lock lock-check test test-all test-agents test-terraform test-gateway-unit test-guards test-apigee test-partner run-mcp-local \
 	test-e2e serve deploy-cicd deploy-projects deploy-networking deploy-security \
-	query deploy-foundations deploy-governance build-ai-coe-mortgage-specialist build-cx-mortgage-orchestrator build-agents \
-	build-service-income-verification build-service-corporate-email build-service-legacy-dms build-service-envoy \
-	build-services build-images deploy-workloads verify-images deploy-services deploy-ai-coe-mortgage-specialist \
-	deploy-cx-mortgage-orchestrator deploy-agents deploy-gateway deploy-entrypoint test-gateway deploy-iap-egress deploy-all destroy-all status-release \
+	query deploy-foundations deploy-governance build-ai-coe-mortgage-specialist build-cx-mortgage-orchestrator \
+	build-order-ops-specialist build-support-assistant build-agents \
+	build-service-income-verification build-service-corporate-email build-service-legacy-dms \
+	build-service-knowledge-base build-service-orders build-service-customers build-service-refunds build-service-notifications \
+	build-service-envoy build-services build-images deploy-workloads verify-images deploy-services \
+	deploy-ai-coe-mortgage-specialist deploy-cx-mortgage-orchestrator deploy-order-ops-specialist deploy-support-assistant \
+	deploy-agents deploy-gateway deploy-entrypoint test-gateway deploy-iap-egress deploy-all destroy-all status-release \
 	verify promote test-governance-chaos load-test load-test-partner docs-serve docs-build clean preflight \
 	status doctor units plan apply logs guard hooks build-package
 
@@ -240,7 +243,13 @@ build-ai-coe-mortgage-specialist: ## Build and push the AI CoE mortgage speciali
 build-cx-mortgage-orchestrator: ## Build and push the CX mortgage orchestrator image
 	@$(ESM) build cx-mortgage-orchestrator --skip-tests $(BUILD_FLAGS)
 
-build-agents: $(if $(SKIP_TESTS),,lock-check test test-terraform) ## Run tests (not the gateway harness: no envoy needed), then build both agent images concurrently (SKIP_TESTS=1 if you just ran them)
+build-order-ops-specialist: ## Build and push the Order Ops specialist (A2A) image
+	@$(ESM) build order-ops-specialist --skip-tests $(BUILD_FLAGS)
+
+build-support-assistant: ## Build and push the Support Assistant (ADK) image
+	@$(ESM) build support-assistant --skip-tests $(BUILD_FLAGS)
+
+build-agents: $(if $(SKIP_TESTS),,lock-check test test-terraform) ## Run tests (not the gateway harness: no envoy needed), then build all agent images concurrently (SKIP_TESTS=1 if you just ran them)
 	@$(ESM) build agents --skip-tests $(BUILD_FLAGS)
 
 build-service-income-verification: ## Build and push the Income Verification MCP image
@@ -251,6 +260,21 @@ build-service-corporate-email: ## Build and push the Corporate Email MCP image
 
 build-service-legacy-dms: ## Build and push the Legacy DMS MCP image
 	@$(ESM) build legacy-dms $(BUILD_FLAGS)
+
+build-service-knowledge-base: ## Build and push the Knowledge Base MCP image
+	@$(ESM) build knowledge-base $(BUILD_FLAGS)
+
+build-service-orders: ## Build and push the Orders MCP image
+	@$(ESM) build orders $(BUILD_FLAGS)
+
+build-service-customers: ## Build and push the Customers MCP image
+	@$(ESM) build customers $(BUILD_FLAGS)
+
+build-service-refunds: ## Build and push the Refunds MCP image
+	@$(ESM) build refunds $(BUILD_FLAGS)
+
+build-service-notifications: ## Build and push the Notifications MCP image
+	@$(ESM) build notifications $(BUILD_FLAGS)
 
 build-service-envoy: ## Build and push the Envoy gateway image (digest-pinned upstream Envoy, no custom code)
 	@$(ESM) build envoy-gateway $(BUILD_FLAGS)
@@ -270,8 +294,8 @@ deploy-workloads: ## Deploy Layer 5 in dependency order (every enabled unit, IAP
 verify-images: ## Check every Layer 5 workload runs the expected digest: release/<env>.yaml if present, else its tag
 	@$(ESM) build --verify --env $(ENV)
 
-deploy-services: ## Deploy the 3 MCP services on Cloud Run (+ their Agent Registry entries)
-	@$(ESM) deploy services/corporate-email services/income-verification services/legacy-dms $(DEPLOY_FLAGS)
+deploy-services: ## Deploy all MCP services on Cloud Run (+ their Agent Registry entries)
+	@$(ESM) deploy services/corporate-email services/income-verification services/legacy-dms services/knowledge-base services/orders services/customers services/refunds services/notifications $(DEPLOY_FLAGS)
 
 deploy-ai-coe-mortgage-specialist: ## Deploy the AI CoE mortgage specialist (A2A) Reasoning Engine
 	@$(ESM) deploy agents/ai-coe-mortgage-specialist $(DEPLOY_FLAGS)
@@ -279,8 +303,14 @@ deploy-ai-coe-mortgage-specialist: ## Deploy the AI CoE mortgage specialist (A2A
 deploy-cx-mortgage-orchestrator: ## Deploy the CX mortgage orchestrator Reasoning Engine
 	@$(ESM) deploy agents/cx-mortgage-orchestrator $(DEPLOY_FLAGS)
 
-deploy-agents: ## Deploy both Reasoning Engine agents (no deploy-time dependency between them)
-	@$(ESM) deploy agents/ai-coe-mortgage-specialist agents/cx-mortgage-orchestrator $(DEPLOY_FLAGS)
+deploy-order-ops-specialist: ## Deploy the Order Ops specialist (A2A) Reasoning Engine
+	@$(ESM) deploy agents/order-ops-specialist $(DEPLOY_FLAGS)
+
+deploy-support-assistant: ## Deploy the Support Assistant (ADK) Reasoning Engine
+	@$(ESM) deploy agents/support-assistant $(DEPLOY_FLAGS)
+
+deploy-agents: ## Deploy all Reasoning Engine agents (no deploy-time dependency between them)
+	@$(ESM) deploy agents/ai-coe-mortgage-specialist agents/cx-mortgage-orchestrator agents/order-ops-specialist agents/support-assistant $(DEPLOY_FLAGS)
 
 deploy-gateway: ## Deploy the built-in direct backends (gateways/direct; re-run after agents are recreated: routes use engine IDs)
 	@$(ESM) deploy gateways/direct $(DEPLOY_FLAGS)

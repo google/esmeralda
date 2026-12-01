@@ -13,6 +13,12 @@
    test-vm                     service_account   direct  platform / cc-platform      [enforced]
    apigee-partner-mcp          service_account   direct  platform / cc-platform      [enforced]
 
+🎯 customers · mcp · owner ai-coe
+   services/customers · ⚠️ route: gateway=envoy != ingress=direct
+   caller                identity          via    pays (team / cost centers)  extras
+   order-ops-specialist  workload (agent)  envoy  ai-coe / cc-ai-coe          [enforced]
+   test-vm               service_account   envoy  platform / cc-platform      [enforced]
+
 🎯 cx-mortgage-orchestrator · adk · owner cx
    agents/cx-mortgage-orchestrator · route: direct
    (no callers)
@@ -37,11 +43,18 @@
    cx-mortgage-orchestrator    workload (agent)  direct  cx / cc-cx-br, cc-cx-mx     [enforced]
 
 🎯 income-verification · mcp · owner ai-coe
-   services/income-verification · route: envoy
+   services/income-verification · ⚠️ route: gateway=envoy != ingress=direct
    caller                      identity          via    pays (team / cost centers)  extras
    ai-coe-mortgage-specialist  workload (agent)  envoy  ai-coe / cc-ai-coe          [enforced]
    test-vm                     service_account   envoy  platform / cc-platform      [enforced]
    apigee-partner-mcp          service_account   envoy  platform / cc-platform      [enforced]
+
+🎯 knowledge-base · mcp · owner ai-coe
+   services/knowledge-base · ⚠️ route: gateway=envoy != ingress=direct
+   caller                identity          via    pays (team / cost centers)  extras
+   support-assistant     workload (agent)  envoy  cx / cc-cx-br, cc-cx-mx     [enforced]
+   order-ops-specialist  workload (agent)  envoy  ai-coe / cc-ai-coe          [enforced]
+   test-vm               service_account   envoy  platform / cc-platform      [enforced]
 
 🎯 legacy-dms · mcp · owner ai-coe
    services/legacy-dms · route: direct
@@ -54,8 +67,38 @@
    caller                      identity          via     pays (team / cost centers)  extras
    cx-mortgage-orchestrator    workload (agent)  apigee  cx / cc-cx-br, cc-cx-mx     [enforced]
    ai-coe-mortgage-specialist  workload (agent)  apigee  ai-coe / cc-ai-coe          [enforced]
+   support-assistant           workload (agent)  apigee  cx / cc-cx-br, cc-cx-mx     [enforced]
+   order-ops-specialist        workload (agent)  apigee  ai-coe / cc-ai-coe          [enforced]
 
-Summary: 9 targets · 17 grants · 1 example
+🎯 notifications · mcp · owner ai-coe
+   services/notifications · ⚠️ route: gateway=envoy != ingress=direct
+   caller                identity          via    pays (team / cost centers)  extras
+   order-ops-specialist  workload (agent)  envoy  ai-coe / cc-ai-coe          [enforced]
+   test-vm               service_account   envoy  platform / cc-platform      [enforced]
+
+🎯 order-ops-specialist · a2a · owner ai-coe
+   agents/order-ops-specialist · route: direct
+   caller             identity          via     pays (team / cost centers)  extras
+   support-assistant  workload (agent)  direct  cx / cc-cx-br, cc-cx-mx     [enforced]
+   test-vm            service_account   direct  platform / cc-platform      [enforced]
+
+🎯 orders · mcp · owner ai-coe
+   services/orders · ⚠️ route: gateway=envoy != ingress=direct
+   caller                identity          via    pays (team / cost centers)  extras
+   order-ops-specialist  workload (agent)  envoy  ai-coe / cc-ai-coe          [enforced]
+   test-vm               service_account   envoy  platform / cc-platform      [enforced]
+
+🎯 refunds · mcp · owner ai-coe
+   services/refunds · ⚠️ route: gateway=envoy != ingress=direct
+   caller                identity          via    pays (team / cost centers)  extras
+   order-ops-specialist  workload (agent)  envoy  ai-coe / cc-ai-coe          [enforced]
+   test-vm               service_account   envoy  platform / cc-platform      [enforced]
+
+🎯 support-assistant · adk · owner cx
+   agents/support-assistant · route: direct
+   (no callers)
+
+Summary: 16 targets · 32 grants · 1 example · ⚠️ 6 route mismatches
 
 Legend:
   route / via   direct = entry point directly to Cloud Run / Agent Runtime; apigee = Apigee gateway;

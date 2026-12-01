@@ -119,6 +119,8 @@ _UNITS = {
     "layer-4-governance": 'org_id = lookup(local.env, "org_id", "")',
     "layer-5-workloads/agents/cx-mortgage-orchestrator": 'org_id = lookup(local.env_vars.locals, "org_id", "")',
     "layer-5-workloads/agents/ai-coe-mortgage-specialist": 'org_id = lookup(local.env_vars.locals, "org_id", "")',
+    "layer-5-workloads/agents/support-assistant": 'org_id = lookup(local.env_vars.locals, "org_id", "")',
+    "layer-5-workloads/agents/order-ops-specialist": 'org_id = lookup(local.env_vars.locals, "org_id", "")',
 }
 
 

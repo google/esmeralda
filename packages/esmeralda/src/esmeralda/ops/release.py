@@ -85,9 +85,16 @@ WORKLOADS = (
     Workload("corporate-email", "corporate-email", "cloud_run", "mcps_project_id"),
     Workload("income-verification", "income-verification-api", "cloud_run", "mcps_project_id"),
     Workload("legacy-dms", "legacy-dms", "cloud_run", "mcps_project_id"),
+    Workload("knowledge-base", "knowledge-base", "cloud_run", "mcps_project_id"),
+    Workload("orders", "orders", "cloud_run", "mcps_project_id"),
+    Workload("customers", "customers", "cloud_run", "mcps_project_id"),
+    Workload("refunds", "refunds", "cloud_run", "mcps_project_id"),
+    Workload("notifications", "notifications", "cloud_run", "mcps_project_id"),
     Workload("envoy-gateway", "envoy-gateway", "cloud_run", "gateway_project_id", gateway="envoy"),
     Workload("cx-mortgage-orchestrator", "cx-mortgage-orchestrator", "engine"),
     Workload("ai-coe-mortgage-specialist", "ai-coe-mortgage-specialist", "engine"),
+    Workload("support-assistant", "support-assistant", "engine"),
+    Workload("order-ops-specialist", "order-ops-specialist", "engine"),
 )
 
 

@@ -25,6 +25,17 @@ overrides:
       # caller's own token, so the caller guard still sees and bills the real caller.
       gateway: envoy
       callers: { apigee-partner-mcp: {} }
+    # Online store MCP servers: routed through Envoy in dev for usage metering and caller token forwarding.
+    knowledge-base:
+      gateway: envoy
+    orders:
+      gateway: envoy
+    customers:
+      gateway: envoy
+    refunds:
+      gateway: envoy
+    notifications:
+      gateway: envoy
     # Synthetic external (managed: false) target that proves per-target Agent Gateway egress for
     # targets Esmeralda doesn't deploy: it gets its own Agent Registry entry and a roles/iap.egressor
     # list with the specialist only. Nothing serves the host, so an allowed call reaches the entry
@@ -59,6 +70,8 @@ overrides:
       callers:
         cx-mortgage-orchestrator: {}
         ai-coe-mortgage-specialist: {}
+        support-assistant: {}
+        order-ops-specialist: {}
       observability:
         usage_sources: [gateway]
 # Examples:
