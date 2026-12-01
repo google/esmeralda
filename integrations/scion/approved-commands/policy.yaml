@@ -1,0 +1,127 @@
+# Declarative Approved-Commands Policy for Esmeralda (`esmeralda-dev-tester`)
+#
+# Scion's `hub.command_requests` experiment enforces identity, canonical SHA-256
+# verification, at-most-once execution, and interactive human approval on the Hub.
+# This policy defines the Esmeralda-side command contract that `esmeralda-dev-tester`
+# must follow, human approvers review against, and offline checks validate.
+
+schema_version: "1"
+policy_name: esmeralda-dev-approved-commands
+template: esmeralda-dev-tester
+
+scion:
+  required_experiments:
+    - hub.conduit
+    - hub.exec_containers
+    - hub.command_requests
+  execution_container:
+    harness_config: shell
+    # Commands must run in an isolated directory inside the approver's execution
+    # container ($HOME), never under /workspace (which may be shared with LLM agents).
+    forbidden_workdir_prefixes:
+      - /workspace
+    default_timeout: 15m
+    max_timeout: 60m
+    share_output: true
+    single_command_only: true
+    forbid_shell_metacharacters:
+      - "&&"
+      - "||"
+      - ";"
+      - "|"
+      - "`"
+      - "$("
+
+# Read-only commands allowed without human deploy approval.
+# Safe to run locally when read-only access exists, or to propose as low-risk
+# diagnostic command requests when state lives only in the approver's container.
+allow_read_only:
+  - id: esmeralda-plan-dev
+    command: "uv run --frozen esmeralda plan <unit> --env dev"
+    pattern: "^uv run --frozen esmeralda plan ([a-z0-9/_-]+|--all) --env dev( --json)?$"
+    description: "Read-only Terragrunt plan summary for a dev unit or all dev units."
+
+  - id: esmeralda-status-dev
+    command: "uv run --frozen esmeralda status --env dev"
+    pattern: "^uv run --frozen esmeralda status --env dev( --json)?$"
+    description: "Read-only environment status, image digests, and deployed outputs for dev."
+
+  - id: esmeralda-doctor-dev
+    command: "uv run --frozen esmeralda doctor --env dev"
+    pattern: "^uv run --frozen esmeralda doctor --env dev( --json)?$"
+    description: "Read-only preflight check for dev."
+
+  - id: esmeralda-units-dev
+    command: "uv run --frozen esmeralda units --env dev"
+    pattern: "^uv run --frozen esmeralda units( --layer [0-5])? --env dev( --json)?$"
+    description: "List Terragrunt units and dependency order for dev."
+
+  - id: esmeralda-logs-dev
+    command: "uv run --frozen esmeralda logs <target> --env dev"
+    pattern: "^uv run --frozen esmeralda logs [a-z0-9-]+ --env dev$"
+    description: "Read recent Cloud Logging entries for a dev agent or MCP service."
+
+  - id: esmeralda-guard
+    command: "uv run --frozen esmeralda guard --diff origin/main...HEAD"
+    pattern: "^uv run --frozen esmeralda guard (--all|--staged|--diff [A-Za-z0-9_./-]+)$"
+    description: "Public-repository sensitive-content and forbidden-path scanner."
+
+# Mutating or live-environment commands that ALWAYS require interactive human
+# approval via `scion message --command-request` and run under the approver's
+# credentials in their execution container.
+require_approval:
+  - id: esmeralda-build-dev
+    command: "uv run --frozen esmeralda build <target> --env dev"
+    pattern: "^uv run --frozen esmeralda build (agents|services|images|package|[a-z0-9-]+) --env dev$"
+    timeout: 30m
+    description: "Build and push dev container images in the shared CI/CD project."
+    prerequisites:
+      - "dev lock confirmed by esmeralda-lead"
+      - "offline tests and esmeralda guard clean"
+
+  - id: esmeralda-apply-dev
+    command: "uv run --frozen esmeralda apply <unit> --env dev"
+    pattern: "^uv run --frozen esmeralda apply [a-z0-9/_-]+ --env dev( --timeout [0-9]+)?$"
+    timeout: 20m
+    description: "Apply a single Terragrunt unit in dev with the destroy guard enforced."
+    prerequisites:
+      - "dev lock confirmed by esmeralda-lead"
+      - "read-only esmeralda plan <unit> --env dev inspected and summarized in proposal"
+
+  - id: esmeralda-verify-dev
+    command: "uv run --frozen esmeralda verify --env dev"
+    pattern: "^uv run --frozen esmeralda verify( --partner| --model-armor| --catalog-strict)? --env dev$"
+    timeout: 15m
+    description: "Run end-to-end gateway probes and remote specialist + orchestrator queries in dev."
+    prerequisites:
+      - "preceded by dev apply (or revert to main)"
+
+# Commands that are explicitly forbidden for `esmeralda-dev-tester` to run OR propose.
+deny:
+  - id: deny-prd-env
+    pattern: "(--env\\s+prd\\b|\\bENV=prd\\b)"
+    reason: "Production environments are strictly maintainer-only and never touched by agents."
+
+  - id: deny-git-push
+    pattern: "\\bgit\\b.*\\bpush\\b"
+    reason: "Dev tester never pushes branches or modifies remote Git refs."
+
+  - id: deny-terraform-destroy
+    pattern: "\\b(terraform|terragrunt|esmeralda)\\s+destroy\\b"
+    reason: "Destructive teardown is forbidden; use scoped revert-to-main applies on failure."
+
+  - id: deny-release-promote
+    pattern: "\\besmeralda\\s+release\\s+promote\\b"
+    reason: "Release promotion to prd is strictly maintainer-only."
+
+  - id: deny-allow-destroy-implicit
+    pattern: "--allow-destroy\\b"
+    reason: "Destroy-guard bypass is denied by default; requires manual maintainer intervention outside automated dev testing."
+
+  - id: deny-shell-wrappers
+    pattern: "\\b(bash|sh|zsh|python|python3)\\s+-c\\b"
+    reason: "Inline shell or script wrappers obscure the exact command bytes reviewed on the approval card."
+
+  - id: deny-uv-relock
+    pattern: "\\buv\\s+(lock|add)\\b"
+    reason: "Never re-lock uv.lock locally; use make lock / esmeralda lock in Cloud Build."
