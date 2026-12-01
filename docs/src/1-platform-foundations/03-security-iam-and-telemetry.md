@@ -7,7 +7,7 @@ description: "Least-privilege service accounts, SPIFFE agent identity grants, CM
 
 ## 1. Proving Who Is Calling Whom—Without Shared Secrets
 
-Follow a single question from a support agent assisting **Camila Rocha** with order `ORD-2026-4102`: *"What is the status of order ORD-2026-4102? and check whether his W-2 matches his application."*
+Follow a single question from a support agent assisting **Camila Rocha** with order `ORD-2026-4102`: *"What is the status of order ORD-2026-4102, and is it still eligible for a refund?"*
 
 In a naive agent deployment, `support-assistant` and `order-ops-specialist` run under a shared Google Cloud service account (or worse, hold static API keys in environment variables), and talk to internal tools over plain HTTP or `verify=False` TLS. That creates three unacceptable enterprise risks:
 1. **The Confused-Deputy Problem:** If every agent shares a single identity or an organization-wide wildcard grant, nothing stops a general-purpose consumer chatbot from bypassing the order operations specialist and querying `customers` or `orders` directly—or impersonating a human user.

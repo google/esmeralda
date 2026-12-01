@@ -9,9 +9,9 @@ description: "Why each team's agents get their own Google Cloud project: blast r
 
 When **Camila Rocha** asks about her order `ORD-2026-4102`, a single user interaction triggers work across multiple distinct organizational teams. The **Customer Experience (CX) team** runs `support-assistant`, which greets Camila and coordinates the conversation. Behind the scenes, that orchestrator delegates order operations to `order-ops-specialist`—built and maintained by the **AI Center of Excellence (AI CoE) team**—and together they call five internal **Model Context Protocol (MCP) tool servers** (`knowledge-base`, `orders`, `customers`, `refunds`, and `notifications`) maintained by the **AppDev Tools team**. Meanwhile, **NetOps** operates the private network, **PlatformOps** runs the ingress load balancer, and **SecOps** guards the encryption keys and audit logs.
 
-What happens if a bank deploys all of those teams into a single Google Cloud project? Three production failures inevitably follow:
+What happens if Garimpo deploys all of those teams into a single Google Cloud project? Three production failures inevitably follow:
 
-1. **The FinOps Attribution Blackout:** Every Gemini token consumed by the CX orchestrator and the AI CoE specialist—along with the 24/7 Cloud SQL database and scale-to-zero Cloud Run MCP tools—lands on one undifferentiated invoice. The CFO cannot tell whether consumer chat traffic or deep document underwriting is driving the monthly AI bill.
+1. **The FinOps Attribution Blackout:** Every Gemini token consumed by the CX orchestrator and the AI CoE specialist—along with the 24/7 Cloud SQL database and scale-to-zero Cloud Run MCP tools—lands on one undifferentiated invoice. The CFO cannot tell whether frontline policy questions or multi-step refund investigations are driving the monthly AI bill.
 2. **IAM Boundary Bleeding:** A tool developer granted permissions to debug an MCP server in a shared project can accidentally gain visibility into central KMS encryption keys, platform secrets, or another team's agent configurations.
 3. **API Quota Starvation:** In Google Cloud, Vertex AI and Cloud Run quotas are enforced per project. If an experimental agent enters a runaway retry loop in a shared project, it exhausts the Vertex AI token-per-minute quota and brings down every enterprise agent simultaneously.
 

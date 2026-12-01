@@ -576,7 +576,7 @@ Discovered inventory, never authorization.
   type: agent_registry
   options:
     projects: [governance, ai_coe_agents, cx_agents, mcps]
-    names: { "<registry id>": loan-helper }
+    names: { "<registry id>": pricing-helper }
 ```
 
 ### Adopting a discovered agent
@@ -591,10 +591,10 @@ as discovered inventory after a `catalog fetch`. Its lifecycle in the catalog:
 | **granted** | the catalog file lists `callers` | exactly those callers may call the agent through the gateway |
 
 ```yaml
-# catalog/teams/ai-coe/agents/loan-pricing.yaml (synthetic)
+# catalog/teams/ai-coe/agents/resale-pricing.yaml (synthetic)
 schema: esmeralda.catalog
 schema_version: 1
-name: loan-pricing
+name: resale-pricing
 kind: a2a
 owner_team: ai-coe
 deploy:
@@ -693,20 +693,20 @@ is the reference adapter for enterprise catalogs: a CMDB or API Hub adapter can 
     token_env: ESMERALDA_BACKSTAGE_TOKEN
     component_types: [agent, mcp-server, service]
     team_map: { order-ops-squad: ai-coe }        # Backstage group -> catalog team
-    names: { "Component:default/loan-helper": loan-helper-bs }
+    names: { "Component:default/pricing-helper": pricing-helper-bs }
     placeholders: [domain]                      # entry point domain in endpoints -> {domain}
 ```
 
 ```yaml
-# teams/ai-coe/agents/loan-helper.yaml (synthetic): one catalog entry joins two sources
-name: loan-helper
+# teams/ai-coe/agents/pricing-helper.yaml (synthetic): one catalog entry joins two sources
+name: pricing-helper
 kind: a2a
 owner_team: ai-coe
 deploy:
   managed: false
-  endpoint: https://loan-helper.example.com/a2a
+  endpoint: https://pricing-helper.example.com/a2a
   registry: { source: agent-registry, id: "<registry id>" }
-backstage: { source: backstage, ref: Component:default/loan-helper }
+backstage: { source: backstage, ref: Component:default/pricing-helper }
 callers:
   support-assistant: {}
 ```

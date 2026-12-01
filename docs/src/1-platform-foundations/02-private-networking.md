@@ -5,14 +5,14 @@ description: "How agents on Agent Runtime reach private services with no public 
 
 # 3.2 Private Networking, Shared VPC & Private DNS (Layer 2)
 
-## 1. How Tenant-Hosted Agents Reach Private Bank Services with Zero Public IPs
+## 1. How Tenant-Hosted Agents Reach Private Store Services with Zero Public IPs
 
-Consider what happens the moment `order-ops-specialist` handles **Camila Rocha's** order support request (`ORD-2026-4102`). To inspect Camila's order and customer W-2s and paystubs, the specialist agent must call `https://customers.esmeralda.internal/mcp` and `https://orders.esmeralda.internal/mcp`, and persist its A2A task state in a private Cloud SQL PostgreSQL database.
+Consider what happens the moment `order-ops-specialist` handles **Camila Rocha's** order support request (`ORD-2026-4102`). To look up Camila's order and her customer profile, the specialist agent must call `https://orders.esmeralda.internal/mcp` and `https://customers.esmeralda.internal/mcp`, and persist its A2A task state in a private Cloud SQL PostgreSQL database.
 
-Here is the architectural puzzle every enterprise faces when adopting managed AI runtimes: **agents deployed on Vertex AI Agent Engine (Agent Runtime) execute inside Google-managed tenant networks, not inside your corporate VPC.** How does an agent running in Google's tenant network reach an internal bank service (`*.esmeralda.internal`) without exposing database or tool ports to the public internet?
+Here is the architectural puzzle every enterprise faces when adopting managed AI runtimes: **agents deployed on Vertex AI Agent Engine (Agent Runtime) execute inside Google-managed tenant networks, not inside your corporate VPC.** How does an agent running in Google's tenant network reach an internal store service (`*.esmeralda.internal`) without exposing database or tool ports to the public internet?
 
 Historically, teams tried two flawed workarounds:
-1. **Exposing public endpoints with IP allowlists or IAM checks:** A non-starter for regulated financial institutions where internal underwriting APIs and document stores must never have public IP addresses.
+1. **Exposing public endpoints with IP allowlists or IAM checks:** A non-starter for organizations (especially in regulated industries) where internal APIs holding customer data, such as order history and customer profiles, must never have public IP addresses.
 2. **Sprawling VPC Peering meshes and Serverless VPC Access Connectors:** VPC Peering is non-transitive (Spoke A cannot reach Spoke B through a hub) and rapidly exhausts enterprise RFC 1918 IP ranges, while legacy Serverless VPC Access Connectors run fixed-size VMs in `/28` subnets that become bottlenecks during bursty agent calls.
 
 **Layer 2 solves this cleanly with three building blocks owned by NetOps in `esm-<env>-net-host-<sfx>`:**

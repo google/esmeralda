@@ -7,7 +7,7 @@ description: "Verify agents from other clouds without shared secrets: workload i
 
 Inside one Google Cloud organization, identity is easy to take for granted. When `support-assistant` calls `order-ops-specialist`, the Central Agent Gateway sees an attested SPIFFE `principal://` identity, and IAM sees a Google-issued token. Both were minted by the same platform that checks them.
 
-Now picture a new caller: an underwriting agent that a risk team runs on another cloud. It has an identity there (an IAM role, a managed identity, a Kubernetes service account), but Google Cloud did not issue it. Before that agent may touch Camila Rocha's file, Esmeralda needs to answer three questions:
+Now picture a new caller: an underwriting agent that a payments partner's risk team runs on another cloud to approve installment plans at Garimpo's checkout. It has an identity there (an IAM role, a managed identity, a Kubernetes service account), but Google Cloud did not issue it. Before that agent may read Camila Rocha's order history, Esmeralda needs to answer three questions:
 
 1. **Can the identity be verified cryptographically**, without a shared secret or a long-lived key?
 2. **Which team does it belong to**, so the call can be authorized and billed?

@@ -21,7 +21,7 @@ Follow Camila Rocha's order support request through the platform. Every arrow is
 ```mermaid
 flowchart LR
     subgraph Outside["Outside the platform"]
-        APP["Bank portal / internal app"]
+        APP["Store web app / internal app"]
         PARTNER["Partner app"]
         OTHER["Agent on another cloud"]
     end

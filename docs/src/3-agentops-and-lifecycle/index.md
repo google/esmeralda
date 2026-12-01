@@ -28,8 +28,8 @@ In many organizations, the first AI agent prototype succeeds in a single noteboo
 
 * The **Customer Experience (CX) team** wants to iterate on conversational prompts every afternoon.
 * The **AI Center of Excellence (AI CoE)** is refining order operations rules and database schemas for reusable specialist agents.
-* The **AppDev Tools team** is wrapping legacy banking systems into Model Context Protocol (MCP) microservices.
-* **SecOps and Governance** need cryptographic proof that a prompt injection cannot exfiltrate Social Security Numbers or call unauthorized endpoints.
+* The **AppDev Tools team** is wrapping legacy store systems (orders, customer accounts, refunds) into Model Context Protocol (MCP) microservices.
+* **SecOps and Governance** need cryptographic proof that a prompt injection cannot exfiltrate customer PII or call unauthorized endpoints.
 * **FinOps** needs to know which business unit is spending tokens when a front-door agent delegates work to a shared specialist agent.
 * **Partner API teams** want to package selected capabilities for external fulfillment and marketplace partners with rate limits and monetization.
 
@@ -52,7 +52,7 @@ flowchart LR
     end
 
     subgraph Track4["Track 4: AppDev Tools Team"]
-        T4["Cloud Run MCP Servers<br/>(customers, notifications,<br/>orders)"]
+        T4["Cloud Run MCP Servers<br/>(knowledge-base, orders, customers,<br/>refunds, notifications)"]
     end
 
     subgraph Track5["Track 5: AI CoE Team"]
@@ -100,7 +100,7 @@ Before diving into the repository layout and release pipeline, here are the core
 
 ## Multi-Track Coordination in Action
 
-How do these independent teams collaborate when Garimpo's customer support experience needs a new capability? Let's trace a realistic cross-team workflow where the CX team needs a reusable order operations specialist backed by a new MCP document connector:
+How do these independent teams collaborate when Garimpo's customer support experience needs a new capability? Let's trace a realistic cross-team workflow where the CX team needs a reusable order operations specialist backed by a new MCP data connector:
 
 ```mermaid
 sequenceDiagram
@@ -126,7 +126,7 @@ sequenceDiagram
 2. **Platform & Security Review**: PlatformOps and SecOps verify project boundaries, budget alerts, and identity separation.
 3. **Infrastructure Provisioning**: PlatformOps provisions the private Cloud SQL PostgreSQL instance (with its zero-bastion schema bootstrap job), GCS buckets, and service accounts in `esm-<env>-ai-coe-agents-<sfx>`.
 4. **Stable Endpoint Handoff**: The AI CoE team deploys `order-ops-specialist`, which registers its **agent card** in the governance Agent Registry. PlatformOps deploys `gateways/direct` and `entrypoint` (`uv run esmeralda deploy gateways/direct entrypoint --env <env>`) so `order-ops-specialist.esmeralda.internal` routes to the new engine. The CX team receives only the stable URL `https://order-ops-specialist.esmeralda.internal` (`A2A_AGENT_URL`).
-5. **Tool Request & Deployment**: When the specialist needs access to legacy loan files, the AppDev Tools team builds `customers` in `esm-cicd-<sfx>` and deploys it as an internal-LB Cloud Run service in `esm-<env>-mcps-<sfx>`, registered in Agent Registry as `https://customers.esmeralda.internal/mcp`.
+5. **Tool Request & Deployment**: When the specialist needs access to customer account data, the AppDev Tools team builds `customers` in `esm-cicd-<sfx>` and deploys it as an internal-LB Cloud Run service in `esm-<env>-mcps-<sfx>`, registered in Agent Registry as `https://customers.esmeralda.internal/mcp`.
 6. **Least-Privilege Access Grant**: PlatformOps lists the allowed `callers` in the `catalog` block of `env.yaml` and deploys the `iap-egress` unit (`uv run esmeralda deploy iap-egress --env <env>`), granting `roles/run.invoker` and per-target `roles/iap.egressor` only to the authorized agent identity.
 
 ---
@@ -139,8 +139,8 @@ While this open-source blueprint lives in a single repository so you can clone, 
 flowchart TD
     subgraph Repos["Decoupled Git Repositories"]
         R_Platform["platform-infra-iac.git<br/>(Platform Engineers / Terragrunt Modules)"]
-        R_Email["mcp-notifications.git<br/>(AppDev Tools Team / Tool Python Code)"]
-        R_Income["mcp-orders.git<br/>(AppDev Tools Team / Tool Python Code)"]
+        R_Notify["mcp-notifications.git<br/>(AppDev Tools Team / Tool Python Code)"]
+        R_Orders["mcp-orders.git<br/>(AppDev Tools Team / Tool Python Code)"]
         R_A2A["agent-order-ops-specialist.git<br/>(AI CoE Team / A2A Python Code)"]
         R_Root["agent-support-assistant.git<br/>(CX Team / Python ADK Code)"]
     end
@@ -152,8 +152,8 @@ flowchart TD
     end
 
     subgraph RunOps["Target Workload Deployments"]
-        Run_Email["Cloud Run: notifications"]
-        Run_Income["Cloud Run: orders"]
+        Run_Notify["Cloud Run: notifications"]
+        Run_Orders["Cloud Run: orders"]
         Run_A2A["Vertex AI: order-ops-specialist<br/>(AI CoE A2A specialist)"]
         Run_Root["Vertex AI: support-assistant<br/>(CX orchestrator)"]
     end
@@ -162,13 +162,13 @@ flowchart TD
         TG["Terragrunt live dev / prd<br/>(Refers to platform-infra-iac.git)"]
     end
 
-    R_Email & R_Income & R_A2A & R_Root -->|Build| CB
+    R_Notify & R_Orders & R_A2A & R_Root -->|Build| CB
     CB -->|Push :dev-latest + :dev-gitsha| AR_DEV
     AR_DEV -->|esmeralda release promote: copy by digest| AR_REL
-    AR_DEV -->|dev pulls by digest| Run_Email & Run_Income & Run_A2A & Run_Root
-    AR_REL -->|prd pulls by digest| Run_Email & Run_Income & Run_A2A & Run_Root
+    AR_DEV -->|dev pulls by digest| Run_Notify & Run_Orders & Run_A2A & Run_Root
+    AR_REL -->|prd pulls by digest| Run_Notify & Run_Orders & Run_A2A & Run_Root
     R_Platform -->|Commit Live Configurations| TG
-    TG -->|Deploy Infrastructure & Workload Specs| Run_Email & Run_Income & Run_A2A & Run_Root
+    TG -->|Deploy Infrastructure & Workload Specs| Run_Notify & Run_Orders & Run_A2A & Run_Root
 ```
 
 ### Directory-to-Repository Migration Map

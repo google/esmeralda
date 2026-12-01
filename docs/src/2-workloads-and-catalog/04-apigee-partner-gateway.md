@@ -5,9 +5,9 @@ description: "Expose agents and MCP tools to partners through Apigee X: API prod
 
 # 1.4 Partner API Management & Token Monetization with Apigee X
 
-In **[1.3 The Private Front Door & Pluggable Gateways](./01-ingress-gateways.md)**, we saw how internal workloads inside the bank's VPC call `*.esmeralda.internal` through the internal HTTPS load balancer (`entrypoint`), using the built-in **`direct`** backend by default. And in **[2.1 Central Agent Gateway & Private PKI](../3-agentops-and-lifecycle/01-central-agent-gateway.md)**, we will see how every internal AI agent's outbound traffic is governed by Google's **Central Agent Gateway** using attested **SPIFFE Agent Identities (`principal://`)**.
+In **[1.3 The Private Front Door & Pluggable Gateways](./01-ingress-gateways.md)**, we saw how internal workloads inside Garimpo's VPC call `*.esmeralda.internal` through the internal HTTPS load balancer (`entrypoint`), using the built-in **`direct`** backend by default. And in **[2.1 Central Agent Gateway & Private PKI](../3-agentops-and-lifecycle/01-central-agent-gateway.md)**, we will see how every internal AI agent's outbound traffic is governed by Google's **Central Agent Gateway** using attested **SPIFFE Agent Identities (`principal://`)**.
 
-But what happens when the business wants to expose Camila Rocha's order support workflow to **external B2B partners**—such as third-party real-estate portals, partner brokerage mobile apps, or external fintech aggregators?
+But what happens when the business wants to expose Camila Rocha's order support workflow to **external B2B partners**—such as resale marketplaces that list Garimpo's vintage stock, partner shipping and logistics apps, or external shopping assistants?
 
 External partners sit outside our Google Cloud organization:
 1. **They do not have internal SPIFFE identities or GCP IAM service accounts.** They authenticate with commercial **API keys (`x-api-key`)** or **OAuth 2.0 client credentials** provisioned through a developer portal.
@@ -43,7 +43,7 @@ sequenceDiagram
     participant Orch as support-assistant<br/>(SPIFFE Identity #1)
     participant AGW as Central Agent Gateway<br/>(per-target IAP + Model Armor, optional)
     participant Spec as order-ops-specialist<br/>(SPIFFE Identity #2 + 3LO)
-    participant MCP as Cloud Run MCP Servers<br/>(DMS, Income, Email)
+    participant MCP as Cloud Run MCP Servers<br/>(orders, customers, refunds)
 
     Partner->>EP: POST /partner/v1/agents/support-assistant:streamQuery<br/>(x-api-key + X-Esmeralda-User-Token)
     EP->>Apigee: Route via PSC NEG (neg-apigee-psc-<env>)
@@ -54,10 +54,10 @@ sequenceDiagram
     Note over AGW: Verify SPIFFE Identity #1 holds roles/iap.egressor on Specialist
     AGW->>Spec: Route via Entrypoint direct PSC NEG
     Note over Spec: Attests SPIFFE Identity #2 + Auth Manager 3LO user claims
-    Spec->>AGW: MCP tool calls (get_order, get_order)
+    Spec->>AGW: MCP tool calls (get_order, check_refund_eligibility)
     Note over AGW: Verify SPIFFE Identity #2 holds roles/iap.egressor on each MCP server<br/>(+ Model Armor on tools/call when enabled)
     AGW->>MCP: Forward with verified identity + 3LO user claims
-    MCP-->>Spec: Verified financial records ($185,000/yr)
+    MCP-->>Spec: Order ORD-2026-4102 details + refund eligibility
     Spec-->>Orch: Order status summary
     Orch-->>Apigee: SSE Stream chunks + usageMetadata token counts
     Note over Apigee: 5. EventFlow + extract-tokens.js parses prompt/candidate/total tokens<br/>6. LTQ-count deducts tokens from partner product quota<br/>7. PostClientFlow logs ML-interaction JSON to Cloud Logging + Analytics
@@ -116,7 +116,7 @@ Before any partner can call an agent or MCP tool, they must subscribe to an **Ap
 | API Product | Proxies Bound | Quota Attribute (`llm_token_quota`) | Purpose |
 | :--- | :--- | :--- | :--- |
 | **`agent-partner-bronze-<env>`** | `partner-agents` | `10000/minute` (configurable; `50/minute` in quota exhaustion tests) | Entry-level partner tier for B2B orchestrator queries. |
-| **`agent-partner-silver-<env>`** | `partner-agents` | `100000/minute` | Mid-tier partner product for high-volume brokerage portals. |
+| **`agent-partner-silver-<env>`** | `partner-agents` | `100000/minute` | Mid-tier partner product for high-volume marketplace integrations. |
 | **`agent-partner-gold-<env>`** | `partner-agents` | `1000000/minute` | Enterprise partner tier. |
 | **`mcp-partner-tools-<env>`** | `partner-mcp` | Standard request quota | Partner access to curated MCP tool endpoints (`/partner/v1/mcp/<service>`). |
 
@@ -181,7 +181,7 @@ Exposes the MCP servers listed as partner-exposed in the module catalog (by defa
 
 1. **API Key Verification (`VAK-Verify-Partner-Key`):** verifies the partner's API key and loads the API product's `allowed_mcp_tools` attribute.
 2. **Service allowlist (`KVM-Get-MCP-Config` + `JS-Enforce-Tool-Scope`):** reads `allowed_mcp_services` and `apex_domain` from `kvm-partner-mcp`. A path whose service is not in the allowlist (an internal agent host, `customers`, or anything else behind the entry point) stops at `RF-Not-Found` (`HTTP 404`) and is never routed.
-3. **JSON-RPC tool scope (`JS-Enforce-Tool-Scope` + `RF-Tool-Forbidden`):** parses the JSON-RPC 2.0 body; for `tools/call`, `params.name` must be in the product's `allowed_mcp_tools` (`<tool>`, `<service>:<tool>` or `*`), otherwise `HTTP 403`. Discovery (`initialize`, `tools/list`) is always allowed. The products list the real tools of the exposed servers: `get_order` (`orders`), `read_email` and, on the premium product, `send_customer_update` (`notifications`).
+3. **JSON-RPC tool scope (`JS-Enforce-Tool-Scope` + `RF-Tool-Forbidden`):** parses the JSON-RPC 2.0 body; for `tools/call`, `params.name` must be in the product's `allowed_mcp_tools` (`<tool>`, `<service>:<tool>` or `*`), otherwise `HTTP 403`. Discovery (`initialize`, `tools/list`) is always allowed. The products list the real tools of the exposed servers: `get_order` (`orders`) and `list_notifications` (`notifications`), plus `get_shipment_status` and `send_customer_update` on the premium product.
 4. **Southbound path to the entry point (`targets/default.xml` + `AM-set-target-host`):** the MCP servers only accept traffic from internal load balancers, so the proxy reaches them through the internal entry point like any agent. The `partner-mcp` unit publishes the entry point forwarding rule to Apigee with a **PSC service attachment** (`sa-esmeralda-entrypoint-apigee-<env>`, own PSC NAT subnet) and an **Apigee endpoint attachment**; the target server `ts-esmeralda-mcp` points at `apigee-southbound.<domain>` (a name covered by the entry point certificate that a private zone of the Shared VPC, DNS-peered to the Apigee organization, resolves to the endpoint attachment IP) and trusts the internal Root CA (keystore `ks-esmeralda-internal-ca`), with strict TLS (`enforce`, hostname verification). `AM-set-target-host` sets `target.header.host` to `<service>.<domain>` (with a target server, Apigee ignores a plain `Host` header) and the request goes to `/mcp` with a Google ID token of the proxy service account (`<GoogleIDToken>` with audience `https://<service>.<domain>`, the Cloud Run custom audience). The proxy service account is the catalog caller `apigee-partner-mcp`, so it gets `roles/run.invoker` on the exposed servers only where `partner_access = "apigee"`.
 
 ---

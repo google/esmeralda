@@ -15,10 +15,10 @@ This section explains how Esmeralda splits reasoning across two specialized agen
 
 ## 1. Orchestrators Meet Specialists
 
-Think of how a modern financial institution is organized:
+Think of how a growing online retailer like Garimpo is organized:
 
-* The **Customer Experience (CX) Team** builds conversational assistants for web portals, mobile apps, and loan-officer desktops. They care about user intent, tone, session continuity, and routing questions to the right department.
-* The **AI Center of Excellence (AI CoE) Team** builds deep domain capabilities—such as order operations, fraud analysis, or credit scoring—that should be built once, audited rigorously, and reused by *every* customer channel across the bank.
+* The **Customer Experience (CX) Team** builds conversational assistants for the web store, the mobile app, and support-agent desktops. They care about user intent, tone, session continuity, and routing questions to the right department.
+* The **AI Center of Excellence (AI CoE) Team** builds deep domain capabilities—such as order operations, refund processing, or fraud analysis—that should be built once, audited rigorously, and reused by *every* customer channel across the company.
 
 In Esmeralda, each team owns its own agent inside its own isolated GCP project:
 
@@ -43,19 +43,19 @@ sequenceDiagram
     participant AGW as Central Agent Gateway (Layer 4)
     participant EP as Entry Point (*.esmeralda.internal, direct)
     participant Spec as order-ops-specialist (AI CoE)
-    participant DMS as customers (Cloud Run MCP)
+    participant MCP as orders (Cloud Run MCP)
 
     Client->>Orch: 1. streamQuery ("What is the status of order ORD-2026-4102?")
     Orch->>Orch: 2. transfer_to_agent -> order_ops_specialist (RemoteA2aAgent)
     Orch->>AGW: 3. A2A task to order-ops-specialist.esmeralda.internal (caller's access token)
     AGW->>EP: 4. Agent Registry + iap.egressor check -> PSC to internal LB
     EP->>Spec: 5. Route by Host: PSC NEG to Agent Runtime, host + path rewrite
-    Spec->>AGW: 6. MCP tools/call get_order & get_order (caller's ID token)
+    Spec->>AGW: 6. MCP tools/call get_order & get_shipment_status (caller's ID token)
     AGW->>EP: 7. Same governance checks & private path
-    EP->>DMS: 8. Route by Host: serverless NEG, Cloud Run IAM checks ID token
-    DMS-->>Spec: 9. Camila Rocha's W-2, tax return & payroll verification
+    EP->>MCP: 8. Route by Host: serverless NEG, Cloud Run IAM checks ID token
+    MCP-->>Spec: 9. ORD-2026-4102 details (Vintage 1974 Vinyl LP) & shipment tracking
     Spec-->>Orch: 10. Structured A2A order status summary
-    Orch-->>Client: 11. Final verification response stream
+    Orch-->>Client: 11. Final order status response stream
 ```
 
 How each hop is authorized and how private TLS certificates work on this path is detailed in [2.1 Central Agent Gateway §4](../3-agentops-and-lifecycle/01-central-agent-gateway.md#4-life-of-a-request).
@@ -110,7 +110,7 @@ In many organizations, deploying a multi-agent workflow requires coordinating ac
 
 ### Inside the CX Support Assistant (`agents/adk-agent/main.tf`)
 
-* **Google ADK Coordinator:** Defines an ADK `Agent` named `support_assistant` (exported as `root_agent`) equipped with a `RemoteA2aAgent` sub-agent (`order_ops_specialist`). At runtime, it fetches the specialist's Agent Card from `${A2A_AGENT_URL}/v1/card` and delegates underwriting queries via `transfer_to_agent`. Because it is stateless, it provisions no database.
+* **Google ADK Coordinator:** Defines an ADK `Agent` named `support_assistant` (exported as `root_agent`) equipped with a `RemoteA2aAgent` sub-agent (`order_ops_specialist`). At runtime, it fetches the specialist's Agent Card from `${A2A_AGENT_URL}/v1/card` and delegates order, customer, refund, and notification queries via `transfer_to_agent`. Because it is stateless, it provisions no database.
 * **Entry-Point URL Pinning:** Although the specialist's Agent Card reports its internal `aiplatform.googleapis.com` resource URL, `esmeralda.a2a.remote_agent` pins every outbound RPC to `A2A_AGENT_URL` (`https://order-ops-specialist.esmeralda.internal`), ensuring all traffic flows through the Central Agent Gateway and the private entry point.
 * **Consumer, Not Owner:** The CX team never deploys or configures the specialist or the MCP servers. It only needs the specialist's internal hostname, its Agent Registry entry, and an `iap.egressor` grant for the CX project's agent identities.
 
@@ -129,7 +129,7 @@ uv run esmeralda query --agent-dir apps/agents/support-assistant --local-mcp \
 
 # Query the AI CoE specialist directly during prompt development
 uv run esmeralda query --agent-dir apps/agents/order-ops-specialist --local-mcp \
-  "Check Camila Rocha's income and tax documents."
+  "Is order ORD-2026-4102 eligible for a refund?"
 
 # Plan or apply an agent unit in dev
 uv run esmeralda plan layer-5-workloads/agents/support-assistant --env dev
@@ -175,4 +175,4 @@ curl -s --cacert /tmp/root-ca.pem -H "Authorization: Bearer ${TOKEN}" https://${
 
 ---
 
-Next, let's see how the specialist actually checks Camila Rocha's W-2s, payroll records, and loan-officer emails in **[1.2 Wrapping Enterprise Systems as MCP Tool Servers](./02-mcp-tool-servers.md)**.
+Next, let's see how the specialist actually looks up Camila Rocha's orders, checks refund eligibility, and records customer notifications in **[1.2 Wrapping Enterprise Systems as MCP Tool Servers](./02-mcp-tool-servers.md)**.
