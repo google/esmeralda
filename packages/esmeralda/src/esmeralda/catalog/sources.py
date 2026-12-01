@@ -46,7 +46,7 @@ from typing import Any, Callable
 
 from esmeralda.catalog.schema import CatalogError, check_header, load_yaml, validate
 
-SECTIONS = ("teams", "callers", "targets", "profiles")
+SECTIONS = ("teams", "callers", "targets", "profiles", "factory_agents")
 # Sections a layer may hold besides the policy: SECTIONS plus discovered (never compiled) inventory.
 LAYER_SECTIONS = (*SECTIONS, "inventory")
 
@@ -64,6 +64,8 @@ class Layer:
     callers: dict[str, dict[str, Any]] = field(default_factory=dict)
     targets: dict[str, dict[str, Any]] = field(default_factory=dict)
     profiles: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Agents of the agent factory integration (teams/<team>/factory/<agent>.yaml): catalog files only.
+    factory_agents: dict[str, dict[str, Any]] = field(default_factory=dict)
     policy: dict[str, Any] = field(default_factory=dict)
     inventory: dict[str, dict[str, Any]] = field(default_factory=dict)
     origins: dict[tuple[str, str], str] = field(default_factory=dict)
@@ -213,6 +215,13 @@ class FilesSource(Source):
     def _add_document(self, layer: Layer, doc: dict[str, Any], label: str) -> list[str]:
         if "environment" in doc or "sources" in doc:
             return [f"{label}: environment overrides and sources.yaml documents are not catalog entries"]
+        if doc.get("kind") == "factory_agent":  # one factory agent per file
+            problems = validate(self.schema, "factory_agent_document", doc, label)
+            body = {k: v for k, v in doc.items() if k not in ("schema", "schema_version", "kind", "name")}
+            problems = problems or validate(self.schema, "factory_agent", body, label)
+            if problems:
+                return problems
+            return self._add(layer, "factory_agents", doc["name"], body, label)
         if "name" in doc:  # one target per file
             problems = validate(self.schema, "target_document", doc, label)
             if problems:

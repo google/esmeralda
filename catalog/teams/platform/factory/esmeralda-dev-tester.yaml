@@ -1,0 +1,19 @@
+# catalog/teams/platform/factory/esmeralda-dev-tester.yaml: a factory agent maintained by team platform.
+schema: esmeralda.catalog
+schema_version: 1
+
+kind: factory_agent
+name: esmeralda-dev-tester
+description: >-
+  Runs live dev tests through the Scion approved commands only; holds no cloud credentials of its own.
+owner_team: platform
+# Agent code in service account ids: each team that runs the factory gets
+# fa-<team code>-devtst-<env> for this agent (billed to that team).
+short: devtst
+# The agent's first-release service account (sa-factory-dev-tester-<env>), kept until the hub cutover;
+# billed to the owner team.
+legacy_service_account_id: sa-factory-dev-tester
+quota: { tokens_per_minute: 80000, requests_per_minute: 40 }
+runtime:
+  scion:
+    template: apps/factory/agents/esmeralda-dev-tester

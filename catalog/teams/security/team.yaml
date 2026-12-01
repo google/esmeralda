@@ -1,0 +1,15 @@
+# catalog/teams/security/team.yaml: team-owned metadata. The team itself is registered in ../../teams.yaml.
+schema: esmeralda.catalog
+schema_version: 1
+
+profile:
+  team: security
+  description: >-
+    IAM least privilege, threat models and public-repository hygiene. Maintains the factory security
+    reviewer agent.
+  oncall: security-oncall
+  contacts: [security@example.com]
+  repository_paths:
+    - tests/security
+    - catalog/teams/security
+    - apps/factory/agents/esmeralda-security-reviewer

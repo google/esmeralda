@@ -126,13 +126,13 @@ variable "enable_unregistered_probe" {
 }
 
 variable "enable_agent_factory" {
-  description = "When true, provision one GCP Service Account per agent factory role (var.factory_roles) in the factory project (env.yaml integrations.enabled contains \"scion\")."
+  description = "When true, provision one GCP Service Account per agent factory agent (var.factory_agents) in the factory project (env.yaml integrations.enabled contains \"scion\")."
   type        = bool
   default     = false
 }
 
 variable "factory_hub_sa_id" {
-  description = "Account ID of the agent factory hub's service account (env.yaml integrations.scion.hub.service_account_id). Layer 3 creates it in the factory project (or adopts it, see factory_hub_adopt_existing_sa) and grants it roles/iam.serviceAccountTokenCreator on each factory role SA. Empty: no hub account, no bindings."
+  description = "Account ID of the agent factory hub's service account (env.yaml integrations.scion.hub.service_account_id). Layer 3 creates it in the factory project (or adopts it, see factory_hub_adopt_existing_sa) and grants it roles/iam.serviceAccountTokenCreator on each factory agent SA. Empty: no hub account, no bindings."
   type        = string
   default     = ""
 
@@ -160,19 +160,55 @@ variable "factory_hub_vm_sa_id" {
 }
 
 variable "factory_project_id" {
-  description = "Optional project ID where factory role service accounts are created when enable_agent_factory is true. Defaults to governance_project_id when empty."
+  description = "Optional project ID where factory agent service accounts are created when enable_agent_factory is true. Defaults to governance_project_id when empty."
   type        = string
   default     = ""
 }
 
-variable "factory_roles" {
-  description = "Agent factory roles that get a service account when enable_agent_factory is true (env.yaml integrations.scion.roles). Each must also be a caller in catalog/teams/factory/."
-  type        = list(string)
-  default     = ["builder", "reviewer", "lead", "dev-tester"]
+variable "factory_agents" {
+  description = "Legacy per-agent service accounts of the first-release factory agents (catalog factory_agents legacy_service_account_id), kept until the hub cutover: agent name => account_id (with the environment suffix), owner_team, description."
+  type = map(object({
+    account_id  = string
+    owner_team  = string
+    description = string
+  }))
+  default = {}
 
   validation {
-    condition     = alltrue([for role in var.factory_roles : contains(["builder", "reviewer", "lead", "dev-tester"], role)])
-    error_message = "factory_roles entries must be among: builder, reviewer, lead, dev-tester."
+    condition = alltrue([
+      for name, agent in var.factory_agents :
+      can(regex("^[a-z][a-z0-9-]{0,62}$", name)) && can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", agent.account_id))
+    ])
+    error_message = "factory_agents keys must be catalog names and account_id valid GCP service account ids (6-30 characters)."
+  }
+
+  validation {
+    condition     = length(distinct([for agent in values(var.factory_agents) : agent.account_id])) == length(var.factory_agents)
+    error_message = "factory_agents account_id values must be unique (one service account per agent)."
+  }
+}
+
+variable "factory_identities" {
+  description = "One service account per (paying team x agent) when enable_agent_factory is true, from the catalog (env.yaml catalog_factory_identities): \"<team>/<agent>\" => account_id (fa-<team code>-<agent code>-<env>), team (who pays), agent (workload name), owner_team."
+  type = map(object({
+    account_id = string
+    team       = string
+    agent      = string
+    owner_team = string
+  }))
+  default = {}
+
+  validation {
+    condition = alltrue([
+      for key, identity in var.factory_identities :
+      key == "${identity.team}/${identity.agent}" && can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", identity.account_id))
+    ])
+    error_message = "factory_identities keys must be <team>/<agent> and account_id valid GCP service account ids (6-30 characters)."
+  }
+
+  validation {
+    condition     = length(distinct([for i in values(var.factory_identities) : i.account_id])) == length(var.factory_identities)
+    error_message = "factory_identities account_id values must be unique."
   }
 }
 

@@ -1,0 +1,23 @@
+# catalog/teams/platform/factory/esmeralda-builder.yaml: a factory agent maintained by team platform.
+# Owner team = who maintains the agent. Each team that runs the factory (team.yaml
+# factory.scion_project) gets its own service account for this agent and pays for those runs,
+# within allowed_payers. See catalog/README.md "Factory agents".
+schema: esmeralda.catalog
+schema_version: 1
+
+kind: factory_agent
+name: esmeralda-builder
+description: >-
+  Implements one upstream issue (or one slice of it) in the project's fork, runs the offline checks
+  and opens the pull request on the fork.
+owner_team: platform
+# Agent code in service account ids: each team that runs the factory gets
+# fa-<team code>-bld-<env> for this agent (billed to that team).
+short: bld
+# The agent's first-release service account (sa-factory-builder-<env>), kept until the hub cutover;
+# billed to the owner team.
+legacy_service_account_id: sa-factory-builder
+quota: { tokens_per_minute: 120000, requests_per_minute: 60 }
+runtime:
+  scion:
+    template: apps/factory/agents/esmeralda-builder

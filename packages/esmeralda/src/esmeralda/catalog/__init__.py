@@ -38,7 +38,10 @@ who may call them, through which gateway, and who pays. It is defined by
    :func:`compile_attribution` derives the verified attribution
    block (``attribution``): the ``principal_teams`` rows (verified principal -> caller -> team),
    the shared identities, and the per-target allowlists of the in-process caller guard
-   (``esmeralda.attribution``).
+   (``esmeralda.attribution``). :func:`compile_factory_agents` lists the agent factory's agents
+   (``factory_agents``, empty unless ``policy.factory.enabled``): each agent's owner team, code,
+   quota and allowed payers; :func:`compile_factory_identities` one service account per (paying team
+   x agent), read by layer 3, the llm-gateway unit and the Scion sync.
 3. **Inspect** (:func:`show`): who can call each target, through which gateway, and who pays.
 
 External sources (Agent Registry, project labels, Backstage, custom adapters) are read from
@@ -60,11 +63,16 @@ from esmeralda.catalog.resolver import (
     compile_attribution,
     compile_caller_allowlists,
     compile_external_targets,
+    compile_factory_agents,
+    compile_factory_identities,
+    compile_factory_projects,
     compile_google_apis,
     compile_iap_egress,
     compile_principal_teams,
     compile_terraform,
     engine_urls,
+    factory_agent_ref,
+    factory_identity_ref,
     render_hcl,
     render_resolved_file,
     resolve,
@@ -91,11 +99,16 @@ __all__ = [
     "compile_attribution",
     "compile_caller_allowlists",
     "compile_external_targets",
+    "compile_factory_agents",
+    "compile_factory_identities",
+    "compile_factory_projects",
     "compile_google_apis",
     "compile_iap_egress",
     "compile_principal_teams",
     "compile_terraform",
     "engine_urls",
+    "factory_agent_ref",
+    "factory_identity_ref",
     "register_source",
     "render_hcl",
     "render_resolved_file",

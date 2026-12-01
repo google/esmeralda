@@ -52,32 +52,17 @@ output "entrypoint_ssl_certificate_id" {
 }
 
 # --------------------------------------------------------------------
-# Agent factory per-role identities (gated on enable_agent_factory)
+# Agent factory per-agent identities (gated on enable_agent_factory)
 # --------------------------------------------------------------------
 
-output "factory_role_sa_emails" {
-  description = "Map of Scion agent factory role name (builder, reviewer, lead, dev-tester) to service account email; empty when enable_agent_factory is false."
-  value       = { for role, sa in google_service_account.factory_role_sa : role => sa.email }
+output "factory_agent_emails" {
+  description = "Map of agent factory agent name to its legacy per-agent service account email (first-release agents only; empty when enable_agent_factory is false). The iap-egress unit maps each entry to the catalog reference layer-3-security:factory_<agent with underscores>_sa_email."
+  value       = { for name, sa in google_service_account.factory_agent : name => sa.email }
 }
 
-output "factory_builder_sa_email" {
-  description = "Email of the Scion factory builder service account (layer-3-security:factory_builder_sa_email), or null when enable_agent_factory is false."
-  value       = try(google_service_account.factory_role_sa["builder"].email, null)
-}
-
-output "factory_reviewer_sa_email" {
-  description = "Email of the Scion factory reviewer service account (layer-3-security:factory_reviewer_sa_email), or null when enable_agent_factory is false."
-  value       = try(google_service_account.factory_role_sa["reviewer"].email, null)
-}
-
-output "factory_lead_sa_email" {
-  description = "Email of the Scion factory lead service account (layer-3-security:factory_lead_sa_email), or null when enable_agent_factory is false."
-  value       = try(google_service_account.factory_role_sa["lead"].email, null)
-}
-
-output "factory_dev_tester_sa_email" {
-  description = "Email of the Scion factory dev-tester service account (layer-3-security:factory_dev_tester_sa_email), or null when enable_agent_factory is false."
-  value       = try(google_service_account.factory_role_sa["dev-tester"].email, null)
+output "factory_identity_emails" {
+  description = "Map of \"<team>/<agent>\" to the email of that team's service account for the agent (catalog factory_identities; empty when enable_agent_factory is false). The iap-egress unit maps each entry to layer-3-security:factory_<team>_<agent>_sa_email (dashes as underscores); the llm-gateway records <agent> as the workload."
+  value       = { for key, sa in google_service_account.factory_identity : key => sa.email }
 }
 
 output "factory_hub_sa_email" {

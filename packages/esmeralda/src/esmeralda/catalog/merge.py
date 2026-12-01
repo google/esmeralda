@@ -17,9 +17,9 @@
 Discovery never grants; adoption is a repo review:
 
 * The first enabled source is ``files`` (catalog YAML, CODEOWNERS-reviewed). It is the only source
-  that may set authorization data: target callers and grants, the ``callers`` section, identities,
-  ``policy``, teams and their cost centres, ``google_apis``, ``user_credential``, ``deploy.unit``,
-  ``serving``, ``models``, ``gateway``, ``observability``.
+  that may set authorization data: target callers and grants, the ``callers`` and ``factory_agents``
+  sections, identities, ``policy``, teams and their cost centres, ``google_apis``, ``user_credential``,
+  ``deploy.unit``, ``serving``, ``models``, ``gateway``, ``observability``.
 * Any other source contributes only what the capability allowlist of its type permits
   (:data:`SOURCE_CAPABILITIES`, capped by :data:`MAX_EXTERNAL_CAPABILITIES`). Anything else fails
   the resolve with a message naming the source and the field. ``options.fields`` in sources.yaml may
@@ -63,10 +63,10 @@ AUTHORIZATION_FIELDS: dict[str, tuple[str, ...]] = {
         "serving", "models", "google_apis", "gateway", "observability", "example",
     ),
     "teams": ("cost_centers", "external", "example"),
-    "profiles": ("team", "repository_paths"),
+    "profiles": ("team", "repository_paths", "factory"),
 }
 AUTHORIZATION_FIELDS["inventory"] = AUTHORIZATION_FIELDS["targets"]
-AUTHORIZATION_SECTIONS = ("callers", "policy")
+AUTHORIZATION_SECTIONS = ("callers", "factory_agents", "policy")
 
 # The most any non-files source may ever contribute: inventory plus attribution metadata. In
 # `targets`, the paths are the inventory fields an adopted target may take from its source.
@@ -350,6 +350,9 @@ class _Merger:
         for name in sorted(layer.callers):
             self.problems.append(f"{src}: may not set callers.{name} (callers and their identities come from "
                                  "catalog files only)")
+        for name in sorted(layer.factory_agents):
+            self.problems.append(f"{src}: may not set factory_agents.{name} (factory agents and their identities "
+                                 "come from catalog files only)")
         for name in sorted(layer.targets):
             value = layer.targets[name]
             found = self._entry_problems(src, "targets", name, value, {"targets": frozenset()})

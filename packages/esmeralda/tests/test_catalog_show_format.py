@@ -76,7 +76,7 @@ def test_json_output_is_unchanged_by_format_and_legend_flags(capsys):
                      "--repo", str(REPO)]) == 0
     assert capsys.readouterr().out == baseline
     parsed = json.loads(baseline)
-    assert parsed["env"] == "dev" and len(parsed["targets"]) == 12
+    assert parsed["env"] == "dev" and len(parsed["targets"]) == 11
 
 
 def test_route_mismatch_is_highlighted_and_matching_routes_print_once(tmp_path: Path, capsys):

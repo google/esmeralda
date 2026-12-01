@@ -350,6 +350,9 @@ def _warn(root: Path, env: str) -> None:
     """Set policy.attribution.label_mismatch: warn in environments/<env>.yaml (keeping its overrides)."""
     path = root / f"catalog/environments/{env}.yaml"
     text = path.read_text().replace("\noverrides: {}\n", "\noverrides:\n")
+    if "\n  policy:\n" in text:  # the environment already overrides the policy (e.g. factory.enabled)
+        path.write_text(text.replace("\n  policy:\n", "\n  policy:\n    attribution:\n      label_mismatch: warn\n", 1))
+        return
     policy = "  policy:\n    attribution:\n      label_mismatch: warn\n"
     path.write_text(text.replace("\noverrides:\n", "\noverrides:\n" + policy, 1) if "\noverrides:\n" in text
                     else text + "overrides:\n" + policy)

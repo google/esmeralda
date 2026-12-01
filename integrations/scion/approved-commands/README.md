@@ -55,11 +55,11 @@ Each human maintainer who will approve `dev` deploy commands sets up a personal 
 
 ## 3. Register and Run `esmeralda-dev-tester`
 
-The `esmeralda-dev-tester` template lives at `integrations/scion/templates/esmeralda-dev-tester/`. Start an agent from it (or import it into your Hub template store):
+The `esmeralda-dev-tester` template lives at `apps/factory/agents/esmeralda-dev-tester/` (declared by its owner team, platform, in `catalog/teams/platform/factory/esmeralda-dev-tester.yaml`). Start an agent from it (or import it into your Hub template store):
 
 ```bash
 scion start dev-tester-pr-123 \
-  --type ./integrations/scion/templates/esmeralda-dev-tester \
+  --type ./apps/factory/agents/esmeralda-dev-tester \
   "Validate PR #123 (<sha>) in dev. Dev lock held. Approver: <maintainer@example.com>. Workdir: /home/scion/esmeralda."
 ```
 

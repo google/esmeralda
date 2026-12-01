@@ -76,11 +76,12 @@ def test_hub_identity_is_off_by_default_and_every_resource_is_gated():
         ("google_service_account", "factory_hub_vm"),
         ("google_project_iam_member", "factory_hub"),
         ("google_service_account_iam_member", "factory_hub_vm_token_creator"),
+        ("google_service_account_iam_member", "factory_identity_hub_vm_token_creator"),
         ("google_artifact_registry_repository_iam_member", "factory_hub_ar_reader"),
     }
     assert re.search(r"count\s*=\s*local\.factory_hub_enabled \? 1 : 0", resources[("google_service_account", "factory_hub")])
     assert re.search(r"count\s*=\s*local\.factory_hub_vm_separate \? 1 : 0", resources[("google_service_account", "factory_hub_vm")])
-    assert "local.factory_hub_vm_separate ? local.factory_roles : {}" in resources[
+    assert "local.factory_hub_vm_separate ? local.factory_agents : {}" in resources[
         ("google_service_account_iam_member", "factory_hub_vm_token_creator")
     ]
     # The project-role and reader maps are built only from the gated member map.
@@ -101,11 +102,16 @@ def test_hub_identity_is_least_privilege():
     }, roles
     for forbidden in ("serviceAccountAdmin", "aiplatform.user", "artifactregistry.writer", "roles/owner", "roles/editor"):
         assert forbidden not in clean
-    # Token creator is granted per role account, never project-wide.
+    # Token creator is granted per agent account, never project-wide.
     project_roles = re.search(r"factory_hub_project_roles = \[([^\]]*)\]", clean).group(1)
     assert "serviceAccountTokenCreator" not in project_roles
     token_creator = _resources(HUB_TF.read_text())[("google_service_account_iam_member", "factory_hub_vm_token_creator")]
-    assert "google_service_account.factory_role_sa[each.key].name" in token_creator
+    assert "google_service_account.factory_agent[each.key].name" in token_creator
+    identity_token_creator = _resources(HUB_TF.read_text())[
+        ("google_service_account_iam_member", "factory_identity_hub_vm_token_creator")
+    ]
+    assert "local.factory_hub_vm_separate ? local.factory_identities : {}" in identity_token_creator
+    assert "google_service_account.factory_identity[each.key].name" in identity_token_creator
 
 
 def test_hub_account_adoption_is_an_explicit_one_time_import():

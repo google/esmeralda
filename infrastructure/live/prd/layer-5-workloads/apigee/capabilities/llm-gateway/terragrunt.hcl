@@ -15,9 +15,9 @@ locals {
   # roles/iap.egressor policy at the Central Agent Gateway (iap-egress unit).
   caller_refs = try(local.env.catalog_iap_egress.endpoints["llm-gateway"], [])
 
-  # Agent factory integration (env.yaml integrations.enabled contains "scion"): its per-role service
-  # accounts call models too, each recorded as the workload esmeralda-<role> (the catalog caller name
-  # in catalog/teams/factory/callers.yaml, billed to team factory through principal_teams).
+  # Agent factory integration (env.yaml integrations.enabled contains "scion"): each (team x agent)
+  # service account (and each legacy per-agent account) calls models too, recorded as the workload
+  # <agent name> and billed through principal_teams to the team that runs it.
   factory_enabled = contains(try(local.env.integrations.enabled, []), "scion")
 }
 
@@ -70,8 +70,9 @@ dependency "networking" {
 dependency "security" {
   config_path = "../../../../layer-3-security"
   mock_outputs = {
-    test_vm_sa_email       = "sa-test-vm-mock@mock.iam.gserviceaccount.com"
-    factory_role_sa_emails = {}
+    test_vm_sa_email        = "sa-test-vm-mock@mock.iam.gserviceaccount.com"
+    factory_agent_emails    = {}
+    factory_identity_emails = {}
   }
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
   mock_outputs_merge_strategy_with_state  = "shallow"
@@ -115,14 +116,17 @@ inputs = {
     }[ref]
   }
   # Service account callers (Google ID tokens): the test VM, for probes, and the agent factory's
-  # per-role service accounts when the scion integration is enabled.
+  # (team x agent) and legacy per-agent service accounts when the scion integration is enabled.
   allowed_callers = compact(concat(
     [try(dependency.security.outputs.test_vm_sa_email, "")],
-    local.factory_enabled ? sort(values(try(dependency.security.outputs.factory_role_sa_emails, {}))) : [],
+    local.factory_enabled ? sort(values(try(dependency.security.outputs.factory_agent_emails, {}))) : [],
+    local.factory_enabled ? sort(values(try(dependency.security.outputs.factory_identity_emails, {}))) : [],
   ))
-  caller_workloads = local.factory_enabled ? {
-    for role, email in try(dependency.security.outputs.factory_role_sa_emails, {}) : email => "esmeralda-${role}"
-  } : {}
+  # Usage records name the agent (workload); the account says which team pays (principal_teams).
+  caller_workloads = local.factory_enabled ? merge(
+    { for agent, email in try(dependency.security.outputs.factory_agent_emails, {}) : email => agent },
+    { for key, email in try(dependency.security.outputs.factory_identity_emails, {}) : email => split("/", key)[1] },
+  ) : {}
   model_projects = [
     dependency.projects.outputs.cx_agents_project_id,
     dependency.projects.outputs.ai_coe_agents_project_id,

@@ -54,7 +54,7 @@ The running narrative follows a support agent asking *"What is the status of ord
 
 ## 6. Integrations & Agent Factory
 
-- [6.1 Governed Agent Factory (Scion Integration)](https://google.github.io/esmeralda/5-integrations/scion-factory/): two-plane governance for autonomous coding agents in Scion with Esmeralda per-role factory identities, Apigee `llm-gateway` OIDC proxy, Envoy MCP bridge, GitHub triggers, Approved Commands, and private GKE Autopilot.
+- [6.1 Governed Agent Factory (Scion Integration)](https://google.github.io/esmeralda/5-integrations/scion-factory/): two-plane governance for autonomous coding agents in Scion with team-owned factory agents (one identity each), Apigee `llm-gateway` OIDC proxy, Envoy MCP bridge, GitHub triggers, Approved Commands, and private GKE Autopilot.
 
 ## 7. Reference & Contributing
 

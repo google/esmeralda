@@ -1,5 +1,5 @@
 schema_version: "1"
-description: "Esmeralda factory lead — plans a bigger upstream issue, dispatches esmeralda-builder (and reviewer) agents in the same project, tracks them, and escalates decisions to maintainers"
+description: "Esmeralda factory lead — plans an upstream issue, dispatches the factory agents (architect, builder, mcp-builder, reviewer, security-reviewer, dev-tester) in the same project with their own service accounts, tracks them, and escalates decisions to maintainers"
 
 agent_instructions: agents.md
 system_prompt: system-prompt.md

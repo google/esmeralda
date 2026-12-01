@@ -56,7 +56,7 @@ variable "gateway_host" {
 }
 
 variable "allowed_callers" {
-  description = "Other verified caller principals allowed to call models (service accounts, e.g. the test VM's or factory role SAs): the email (or subject) of the Google ID token they send. Agents go in agent_principals."
+  description = "Other verified caller principals allowed to call models (service accounts, e.g. the test VM's or the factory agents' SAs): the email (or subject) of the Google ID token they send. Agents go in agent_principals."
   type        = list(string)
   default     = []
 }

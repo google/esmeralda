@@ -91,7 +91,6 @@ integrations = {
         proxy_image   = "scion-hub-iap-proxy"
       }
     }
-    roles = ["builder", "reviewer", "lead", "dev-tester"]
   }
 }
 ```
@@ -100,17 +99,30 @@ integrations = {
 | :--- | :--- | :--- |
 | `subnet_cidr` | **Yes** | A `/24` that overlaps none of your Shared VPC ranges (core, proxy-only, PSC, PSC interface, PSA, partner NAT). Check with `gcloud compute networks subnets list --project=<net-host-project-id>`. |
 | `hub.network_tag` | **Yes** | The hub VM's network tag; the layer-2 firewall rule targets it. |
-| `hub.service_account_id` | **Yes** | Account ID (the part before `@`) of the hub's service account. Layer 3 **creates** it in the factory project, with `serviceAccountTokenCreator` on each role account, logging / monitoring / trace writer and repository-scoped Artifact Registry reader. For an environment whose hub account an earlier out-of-band install created, set `hub.adopt_existing_service_account = true`: layer 3 imports it once instead of creating it. |
+| `hub.service_account_id` | **Yes** | Account ID (the part before `@`) of the hub's service account. Layer 3 **creates** it in the factory project, with `serviceAccountTokenCreator` on each factory agent account, logging / monitoring / trace writer and repository-scoped Artifact Registry reader. For an environment whose hub account an earlier out-of-band install created, set `hub.adopt_existing_service_account = true`: layer 3 imports it once instead of creating it. |
 | `hub.vm` | **Yes** | The Terraform-managed hub (section 3). `hub.vm.service_account_id` (optional) runs the VM as a second account with the same grants, to stand up a second hub next to the first (a test or a blue/green cutover). |
-| `roles` | No | Any subset of the four roles. Each must also be a caller in `catalog/teams/factory/callers.yaml`. |
 
-Then clear the catalog `example` flag so the role accounts compile into `principal_teams`, and regenerate the resolved catalog. `make test-guards` fails when the toggle and this override disagree:
+The factory's agents are not listed in `env.yaml`: each is declared by its owner team in `catalog/teams/<team>/factory/<agent>.yaml` (see [6.1](scion-factory.md#2-team-owned-factory-agents-identities-finops)). Turn the factory on in the catalog too, so the agents compile into `factory_agents` (one layer-3 service account each) and `principal_teams` (their owner teams), and regenerate the resolved catalog. `make test-guards` fails when the toggle and this override disagree:
 
 ```yaml
-# catalog/environments/<env>.yaml, under overrides.targets
-factory-llm:
-  example: false
+# catalog/environments/<env>.yaml, under overrides
+policy:
+  factory:
+    enabled: true
 ```
+
+Teams that start factory runs declare their own Scion project (the billing boundary) in `catalog/teams/<team>/team.yaml`:
+
+```yaml
+profile:
+  team: <team>
+  factory:
+    scion_project: <team>-factory
+    short: <team code>          # up to 6 characters: accounts fa-<team code>-<agent code>-<env>
+```
+
+Layer 3 then creates one service account per (team × agent) for that team (billed to it in
+`principal_teams`), and both hub service accounts get `serviceAccountTokenCreator` on each.
 
 ```bash
 uv run --frozen esmeralda catalog resolve --env <env> --write
@@ -128,7 +140,7 @@ The hub's service account is a layer-3 resource, and the token-creator bindings 
 ```mermaid
 flowchart LR
     L1["1. layer-1-projects"] --> L2["2. layer-2-networking"]
-    L2 --> L3["3. layer-3-security<br/>(role SAs + hub SA + bindings)"]
+    L2 --> L3["3. layer-3-security<br/>(agent SAs + hub SA + bindings)"]
     L3 --> LLM["4. llm-gateway"]
     LLM --> IAP["5. iap-egress"]
     L3 --> HUB["6. factories/scion-hub<br/>(VM + IAP proxy)"]
@@ -198,7 +210,7 @@ All in the Hub web UI (through the IAP proxy URL), signed in as the `admin_email
 
 In **Project Settings → Project Resources → GCP Service Accounts**, register each role account (`sa-factory-<role>-<env>@<factory-project-id>.iam.gserviceaccount.com`, the layer-3 outputs) and click **Verify**: verification succeeds only after layer 3 has granted the hub's account `serviceAccountTokenCreator` on it. Then turn on **Assign Service Account** for the project and make one of them the **default** (we use the builder's). Role templates can name another role account. *(Verified live: a sandbox in assign mode got an ID token for the builder account, see section 6.)*
 
-Optional: sync the skill, project environment variables and role templates declaratively with [`integrations/scion/scripts/sync_hub.py`](../../../integrations/scion/scripts/sync_hub.py) (`--dry-run` first, as in [6.1](scion-factory.md)). The model calls need `GOOGLE_CLOUD_PROJECT` set to a project listed in the `llm-gateway` `model_projects` (today the agent projects, for example `esm-<env>-cx-agents-<sfx>`), and `GOOGLE_CLOUD_LOCATION=global`.
+Optional: sync the skill, project environment variables, agent templates and the agent → service account mapping (to every team project with `--all-team-projects`) declaratively with [`integrations/scion/scripts/sync_hub.py`](../../../integrations/scion/scripts/sync_hub.py) (`--dry-run` first, as in [6.1](scion-factory.md)). The model calls need `GOOGLE_CLOUD_PROJECT` set to a project listed in the `llm-gateway` `model_projects` (today the agent projects, for example `esm-<env>-cx-agents-<sfx>`), and `GOOGLE_CLOUD_LOCATION=global`.
 
 ### 5.5 GitHub App
 
@@ -377,7 +389,7 @@ The VM build only produces Scion's `core-base`, `scion-base` and the default har
      localhost/scion/scion-gemini-cli:v0.4.0-preview.5
    ```
    This overwrites the stock tag. If you rebuild later, rebuild step 1 first (or pin `BASE_IMAGE` to the stock image digest), or the derived image ends up layered on itself.
-6. **Gotcha: a hub restart resets the harness config.** The hub keeps a copy of harness configs in its database and, on `sudo systemctl restart scion-hub.service`, re-syncs it to the upstream defaults (the `medium` alias goes back to the older model). After every restart, re-check **Hub Resources → Harness Configs → `gemini-cli`** in the UI, and keep `model: gemini-3.7-flash` explicit in the role templates (`integrations/scion/templates/*/scion-agent.yaml`) so agents don't depend on the alias.
+6. **Gotcha: a hub restart resets the harness config.** The hub keeps a copy of harness configs in its database and, on `sudo systemctl restart scion-hub.service`, re-syncs it to the upstream defaults (the `medium` alias goes back to the older model). After every restart, re-check **Hub Resources → Harness Configs → `gemini-cli`** in the UI, and keep `model: gemini-3.7-flash` explicit in the agent templates (`apps/factory/agents/*/scion-agent.yaml`) so agents don't depend on the alias.
 
 *(Done live by hand: steps 1 to 6 in `dev`. Verified live: the harness config at `/home/scion/.scion/harness-configs/gemini-cli/config.yaml` with `image`, `model` and the `medium` alias set as in step 4. Cloud Build of the image, `.cloudbuild/scion-gemini-cli.yaml`, is the intended path but was not used for the VM.)*
 

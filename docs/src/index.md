@@ -64,7 +64,7 @@ Throughout the documentation, we follow a single real-world scenario (**Garimpo'
 ??? abstract "6. Integrations & Agent Factory"
     *Best for Platform Engineers, AI Tooling Teams, and Engineering Leads.*
 
-    * **[6.1 Governed Agent Factory (Scion Integration)](./5-integrations/scion-factory.md)** — Two-plane governance for autonomous coding agents in Scion: per-role factory identities, Apigee `llm-gateway` OIDC proxy, Envoy MCP bridge, fail-closed GitHub triggers, human-in-the-loop Approved Commands, and private GKE Autopilot.
+    * **[6.1 Governed Agent Factory (Scion Integration)](./5-integrations/scion-factory.md)** — Two-plane governance for autonomous coding agents in Scion: team-owned factory agents with one identity each, Apigee `llm-gateway` OIDC proxy, Envoy MCP bridge, fail-closed GitHub triggers, human-in-the-loop Approved Commands, and private GKE Autopilot.
 
 ??? abstract "7. Reference & Contributing"
     *Best for Contributors and AI Coding Agents.*

@@ -172,38 +172,101 @@
       {
         "caller": "esmeralda-builder",
         "cost_centers": [
-          "cc-platform-factory"
+          "cc-platform"
         ],
-        "principal": "layer-3-security:factory_builder_sa_email",
+        "principal": "layer-3-security:factory_esmeralda_builder_sa_email",
         "principal_type": "service_account",
-        "team": "factory"
+        "team": "platform"
+      },
+      {
+        "caller": "esmeralda-architect",
+        "cost_centers": [
+          "cc-esmeralda-contributors"
+        ],
+        "principal": "layer-3-security:factory_esmeralda_contributors_esmeralda_architect_sa_email",
+        "principal_type": "service_account",
+        "team": "esmeralda-contributors"
+      },
+      {
+        "caller": "esmeralda-builder",
+        "cost_centers": [
+          "cc-esmeralda-contributors"
+        ],
+        "principal": "layer-3-security:factory_esmeralda_contributors_esmeralda_builder_sa_email",
+        "principal_type": "service_account",
+        "team": "esmeralda-contributors"
       },
       {
         "caller": "esmeralda-dev-tester",
         "cost_centers": [
-          "cc-platform-factory"
+          "cc-esmeralda-contributors"
         ],
-        "principal": "layer-3-security:factory_dev_tester_sa_email",
+        "principal": "layer-3-security:factory_esmeralda_contributors_esmeralda_dev_tester_sa_email",
         "principal_type": "service_account",
-        "team": "factory"
+        "team": "esmeralda-contributors"
       },
       {
         "caller": "esmeralda-lead",
         "cost_centers": [
-          "cc-platform-factory"
+          "cc-esmeralda-contributors"
         ],
-        "principal": "layer-3-security:factory_lead_sa_email",
+        "principal": "layer-3-security:factory_esmeralda_contributors_esmeralda_lead_sa_email",
         "principal_type": "service_account",
-        "team": "factory"
+        "team": "esmeralda-contributors"
+      },
+      {
+        "caller": "esmeralda-mcp-builder",
+        "cost_centers": [
+          "cc-esmeralda-contributors"
+        ],
+        "principal": "layer-3-security:factory_esmeralda_contributors_esmeralda_mcp_builder_sa_email",
+        "principal_type": "service_account",
+        "team": "esmeralda-contributors"
       },
       {
         "caller": "esmeralda-reviewer",
         "cost_centers": [
-          "cc-platform-factory"
+          "cc-esmeralda-contributors"
         ],
-        "principal": "layer-3-security:factory_reviewer_sa_email",
+        "principal": "layer-3-security:factory_esmeralda_contributors_esmeralda_reviewer_sa_email",
         "principal_type": "service_account",
-        "team": "factory"
+        "team": "esmeralda-contributors"
+      },
+      {
+        "caller": "esmeralda-security-reviewer",
+        "cost_centers": [
+          "cc-esmeralda-contributors"
+        ],
+        "principal": "layer-3-security:factory_esmeralda_contributors_esmeralda_security_reviewer_sa_email",
+        "principal_type": "service_account",
+        "team": "esmeralda-contributors"
+      },
+      {
+        "caller": "esmeralda-dev-tester",
+        "cost_centers": [
+          "cc-platform"
+        ],
+        "principal": "layer-3-security:factory_esmeralda_dev_tester_sa_email",
+        "principal_type": "service_account",
+        "team": "platform"
+      },
+      {
+        "caller": "esmeralda-lead",
+        "cost_centers": [
+          "cc-ai-coe"
+        ],
+        "principal": "layer-3-security:factory_esmeralda_lead_sa_email",
+        "principal_type": "service_account",
+        "team": "ai-coe"
+      },
+      {
+        "caller": "esmeralda-reviewer",
+        "cost_centers": [
+          "cc-platform"
+        ],
+        "principal": "layer-3-security:factory_esmeralda_reviewer_sa_email",
+        "principal_type": "service_account",
+        "team": "platform"
       },
       {
         "caller": "test-vm",
@@ -323,6 +386,239 @@
       "protocol_binding": "HTTP_JSON",
       "registry": "endpoint",
       "url": "https://apigee.{domain}/llm"
+    }
+  },
+  "factory_agents": {
+    "esmeralda-architect": {
+      "allowed_payers": [
+        "ai-coe",
+        "architecture",
+        "cx",
+        "esmeralda-contributors",
+        "platform",
+        "security"
+      ],
+      "cost_centers": [
+        "cc-architecture"
+      ],
+      "description": "Writes the solution design for an issue and checks it against the Esmeralda contracts (catalog, gateway adapters, layers) before builders start; writes drafts only.",
+      "owner_team": "architecture",
+      "quota": {
+        "requests_per_minute": 40,
+        "tokens_per_minute": 80000
+      },
+      "scion_template": "apps/factory/agents/esmeralda-architect",
+      "short": "arch"
+    },
+    "esmeralda-builder": {
+      "allowed_payers": [
+        "ai-coe",
+        "architecture",
+        "cx",
+        "esmeralda-contributors",
+        "platform",
+        "security"
+      ],
+      "cost_centers": [
+        "cc-platform"
+      ],
+      "description": "Implements one upstream issue (or one slice of it) in the project's fork, runs the offline checks and opens the pull request on the fork.",
+      "legacy_principal": "layer-3-security:factory_esmeralda_builder_sa_email",
+      "legacy_service_account_id": "sa-factory-builder-dev",
+      "owner_team": "platform",
+      "quota": {
+        "requests_per_minute": 60,
+        "tokens_per_minute": 120000
+      },
+      "scion_template": "apps/factory/agents/esmeralda-builder",
+      "short": "bld"
+    },
+    "esmeralda-dev-tester": {
+      "allowed_payers": [
+        "ai-coe",
+        "architecture",
+        "cx",
+        "esmeralda-contributors",
+        "platform",
+        "security"
+      ],
+      "cost_centers": [
+        "cc-platform"
+      ],
+      "description": "Runs live dev tests through the Scion approved commands only; holds no cloud credentials of its own.",
+      "legacy_principal": "layer-3-security:factory_esmeralda_dev_tester_sa_email",
+      "legacy_service_account_id": "sa-factory-dev-tester-dev",
+      "owner_team": "platform",
+      "quota": {
+        "requests_per_minute": 40,
+        "tokens_per_minute": 80000
+      },
+      "scion_template": "apps/factory/agents/esmeralda-dev-tester",
+      "short": "devtst"
+    },
+    "esmeralda-lead": {
+      "allowed_payers": [
+        "ai-coe",
+        "architecture",
+        "cx",
+        "esmeralda-contributors",
+        "platform",
+        "security"
+      ],
+      "cost_centers": [
+        "cc-ai-coe"
+      ],
+      "description": "Reads an upstream issue, plans and splits it, and dispatches the other factory agents (each with its own service account), then reports to the maintainers.",
+      "legacy_principal": "layer-3-security:factory_esmeralda_lead_sa_email",
+      "legacy_service_account_id": "sa-factory-lead-dev",
+      "owner_team": "ai-coe",
+      "quota": {
+        "requests_per_minute": 90,
+        "tokens_per_minute": 200000
+      },
+      "scion_template": "apps/factory/agents/esmeralda-lead",
+      "short": "lead"
+    },
+    "esmeralda-mcp-builder": {
+      "allowed_payers": [
+        "ai-coe",
+        "architecture",
+        "cx",
+        "esmeralda-contributors",
+        "platform",
+        "security"
+      ],
+      "cost_centers": [
+        "cc-ai-coe"
+      ],
+      "description": "Builds or changes MCP servers following the Garimpo pattern (apps/services/_template, catalog entry and callers, layer-5 unit, gateway routing) and opens the pull request on the fork.",
+      "owner_team": "ai-coe",
+      "quota": {
+        "requests_per_minute": 60,
+        "tokens_per_minute": 120000
+      },
+      "scion_template": "apps/factory/agents/esmeralda-mcp-builder",
+      "short": "mcpbld"
+    },
+    "esmeralda-reviewer": {
+      "allowed_payers": [
+        "ai-coe",
+        "architecture",
+        "cx",
+        "esmeralda-contributors",
+        "platform",
+        "security"
+      ],
+      "cost_centers": [
+        "cc-platform"
+      ],
+      "description": "Reviews a pull request against its issue and the repository standards and writes a review draft; never approves or merges.",
+      "legacy_principal": "layer-3-security:factory_esmeralda_reviewer_sa_email",
+      "legacy_service_account_id": "sa-factory-reviewer-dev",
+      "owner_team": "platform",
+      "quota": {
+        "requests_per_minute": 30,
+        "tokens_per_minute": 60000
+      },
+      "scion_template": "apps/factory/agents/esmeralda-reviewer",
+      "short": "rev"
+    },
+    "esmeralda-security-reviewer": {
+      "allowed_payers": [
+        "ai-coe",
+        "architecture",
+        "cx",
+        "esmeralda-contributors",
+        "platform",
+        "security"
+      ],
+      "cost_centers": [
+        "cc-security"
+      ],
+      "description": "Reviews pull requests that touch IAM, gateways or data: least privilege, threat model, public-repository hygiene and the sensitive-content guard; writes a review draft only.",
+      "owner_team": "security",
+      "quota": {
+        "requests_per_minute": 30,
+        "tokens_per_minute": 60000
+      },
+      "scion_template": "apps/factory/agents/esmeralda-security-reviewer",
+      "short": "secrev"
+    }
+  },
+  "factory_identities": {
+    "esmeralda-contributors/esmeralda-architect": {
+      "agent": "esmeralda-architect",
+      "default_cost_center": "cc-esmeralda-contributors",
+      "owner_team": "architecture",
+      "principal": "layer-3-security:factory_esmeralda_contributors_esmeralda_architect_sa_email",
+      "service_account_id": "fa-ec-arch-dev",
+      "team": "esmeralda-contributors"
+    },
+    "esmeralda-contributors/esmeralda-builder": {
+      "agent": "esmeralda-builder",
+      "default_cost_center": "cc-esmeralda-contributors",
+      "owner_team": "platform",
+      "principal": "layer-3-security:factory_esmeralda_contributors_esmeralda_builder_sa_email",
+      "service_account_id": "fa-ec-bld-dev",
+      "team": "esmeralda-contributors"
+    },
+    "esmeralda-contributors/esmeralda-dev-tester": {
+      "agent": "esmeralda-dev-tester",
+      "default_cost_center": "cc-esmeralda-contributors",
+      "owner_team": "platform",
+      "principal": "layer-3-security:factory_esmeralda_contributors_esmeralda_dev_tester_sa_email",
+      "service_account_id": "fa-ec-devtst-dev",
+      "team": "esmeralda-contributors"
+    },
+    "esmeralda-contributors/esmeralda-lead": {
+      "agent": "esmeralda-lead",
+      "default_cost_center": "cc-esmeralda-contributors",
+      "owner_team": "ai-coe",
+      "principal": "layer-3-security:factory_esmeralda_contributors_esmeralda_lead_sa_email",
+      "service_account_id": "fa-ec-lead-dev",
+      "team": "esmeralda-contributors"
+    },
+    "esmeralda-contributors/esmeralda-mcp-builder": {
+      "agent": "esmeralda-mcp-builder",
+      "default_cost_center": "cc-esmeralda-contributors",
+      "owner_team": "ai-coe",
+      "principal": "layer-3-security:factory_esmeralda_contributors_esmeralda_mcp_builder_sa_email",
+      "service_account_id": "fa-ec-mcpbld-dev",
+      "team": "esmeralda-contributors"
+    },
+    "esmeralda-contributors/esmeralda-reviewer": {
+      "agent": "esmeralda-reviewer",
+      "default_cost_center": "cc-esmeralda-contributors",
+      "owner_team": "platform",
+      "principal": "layer-3-security:factory_esmeralda_contributors_esmeralda_reviewer_sa_email",
+      "service_account_id": "fa-ec-rev-dev",
+      "team": "esmeralda-contributors"
+    },
+    "esmeralda-contributors/esmeralda-security-reviewer": {
+      "agent": "esmeralda-security-reviewer",
+      "default_cost_center": "cc-esmeralda-contributors",
+      "owner_team": "security",
+      "principal": "layer-3-security:factory_esmeralda_contributors_esmeralda_security_reviewer_sa_email",
+      "service_account_id": "fa-ec-secrev-dev",
+      "team": "esmeralda-contributors"
+    }
+  },
+  "factory_projects": {
+    "esmeralda-contributors": {
+      "agents": {
+        "esmeralda-architect": "fa-ec-arch-dev",
+        "esmeralda-builder": "fa-ec-bld-dev",
+        "esmeralda-dev-tester": "fa-ec-devtst-dev",
+        "esmeralda-lead": "fa-ec-lead-dev",
+        "esmeralda-mcp-builder": "fa-ec-mcpbld-dev",
+        "esmeralda-reviewer": "fa-ec-rev-dev",
+        "esmeralda-security-reviewer": "fa-ec-secrev-dev"
+      },
+      "cost_centers": [
+        "cc-esmeralda-contributors"
+      ],
+      "default_cost_center": "cc-esmeralda-contributors",
+      "team": "esmeralda-contributors"
     }
   },
   "generated_by": "esmeralda catalog resolve --env dev --write",

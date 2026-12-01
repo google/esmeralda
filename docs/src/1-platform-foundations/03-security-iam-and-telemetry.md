@@ -81,7 +81,7 @@ In a naive agent deployment, `support-assistant` and `order-ops-specialist` run 
   5. `sa-esmeralda-envoy-<env>`: Envoy adapter runtime (used when `envoy` is in `gateways.enabled`). The former Kong service account (`sa-esmeralda-kong-<env>`) is gone with Kong; the default `direct` backend has no runtime identity.
   6. `sa-esmeralda-test-vm-<env>`: Private test VM identity with scoped invoker permissions.
 
-  The CI/CD identities `sa-esmeralda-builder` and `sa-esmeralda-promoter` are created in the shared Layer 0 project, not here. When `enable_agent_factory = true`, Layer 3 ([`factory_identities.tf`](../../../infrastructure/modules/3-security/factory_identities.tf)) also provisions four per-role Scion factory service accounts (`builder`, `reviewer`, `lead`, `dev-tester`) billed under team `factory`; see **[6.1 Governed Agent Factory (Scion)](../5-integrations/scion-factory.md)**.
+  The CI/CD identities `sa-esmeralda-builder` and `sa-esmeralda-promoter` are created in the shared Layer 0 project, not here. When `enable_agent_factory = true`, Layer 3 ([`factory_identities.tf`](../../../infrastructure/modules/3-security/factory_identities.tf)) also provisions one service account per (paying team × factory agent) declared in the catalog (`fa-<team code>-<agent code>-<env>`), each attributed to the team whose Scion project runs it; see **[6.1 Governed Agent Factory (Scion)](../5-integrations/scion-factory.md)**.
 
 ### Outbound tokens and the Agent Gateway
 

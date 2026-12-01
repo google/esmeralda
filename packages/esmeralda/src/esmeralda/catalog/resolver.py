@@ -244,6 +244,10 @@ class Resolved:
         return self.document["targets"]
 
     @property
+    def factory_agents(self) -> dict[str, Any]:
+        return self.document.get("factory_agents") or {}
+
+    @property
     def policy(self) -> dict[str, Any]:
         return self.document["policy"]
 
@@ -734,6 +738,214 @@ def _check_attribution(doc: dict[str, Any], env: str) -> list[str]:
 
 
 # ------------------------------------------------------------------------------------------
+# agent factory (factory_agents, factory_projects, factory_identities)
+# ------------------------------------------------------------------------------------------
+
+# GCP service account ids: 6-30 characters, lower-case letters, digits and dashes, starting with a
+# letter and not ending with a dash.
+_SA_ACCOUNT_ID = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
+# Prefix of the (team x agent) service account ids: fa-<team code>-<agent code>-<env>.
+FACTORY_SA_PREFIX = "fa"
+# Unit output maps of the factory service account emails, mapped by the iap-egress unit to the
+# references factory_identity_ref() and factory_agent_ref() return.
+FACTORY_IDENTITY_OUTPUT = "factory_identity_emails"  # "<team>/<agent>" -> email
+FACTORY_LEGACY_OUTPUT = "factory_agent_emails"  # "<agent>" -> email (legacy per-agent accounts)
+
+
+def factory_enabled(policy: dict[str, Any]) -> bool:
+    """``policy.factory.enabled``: whether this environment compiles its factory agents."""
+    return bool((policy.get("factory") or {}).get("enabled", False))
+
+
+def factory_identity_account_id(team_short: str, agent_short: str, env: str) -> str:
+    """The service account id of a team's own identity for an agent: ``fa-<team>-<agent>-<env>``."""
+    return f"{FACTORY_SA_PREFIX}-{team_short}-{agent_short}-{env}"
+
+
+def factory_identity_ref(team: str, agent: str) -> str:
+    """``layer-3-security:factory_<team>_<agent>_sa_email`` (dashes as underscores): the reference of
+    a team's service account for an agent, resolved by the iap-egress unit from the
+    ``factory_identity_emails`` map output (key ``<team>/<agent>``)."""
+    return f"layer-3-security:factory_{team.replace('-', '_')}_{agent.replace('-', '_')}_sa_email"
+
+
+def factory_agent_ref(name: str) -> str:
+    """``layer-3-security:factory_<agent>_sa_email``: the reference of an agent's legacy per-agent
+    service account, resolved by the iap-egress unit from the ``factory_agent_emails`` map output."""
+    return f"layer-3-security:factory_{name.replace('-', '_')}_sa_email"
+
+
+def _team_factory(doc: dict[str, Any], team: str) -> dict[str, Any]:
+    return ((doc.get("profiles") or {}).get(team) or {}).get("factory") or {}
+
+
+def _internal_teams(teams: dict[str, Any]) -> list[str]:
+    return sorted(t for t, e in teams.items() if not e.get("example") and not e.get("external"))
+
+
+def _payers(doc: dict[str, Any], agent: dict[str, Any]) -> list[str]:
+    return sorted(agent.get("allowed_payers") or _internal_teams(doc["teams"]))
+
+
+def _factory_teams(doc: dict[str, Any]) -> list[str]:
+    """Teams that run the factory: a non-example team whose profile declares factory.scion_project."""
+    return [t for t in sorted(doc.get("profiles") or {})
+            if _team_factory(doc, t).get("scion_project") and not (doc["teams"].get(t) or {}).get("example")]
+
+
+def _check_factory_agents(doc: dict[str, Any], origins: dict[tuple[str, str], str], env: str) -> list[str]:
+    """Factory agents and team projects: teams exist, unique codes and projects, every (team x agent)
+    service account id valid (<= 30 characters) and unique, no name shared with a caller or target."""
+    problems: list[str] = []
+    teams = doc["teams"]
+    agents = doc.get("factory_agents") or {}
+    codes: dict[str, str] = {}
+    ids: dict[str, str] = {}
+
+    def claim(account_id: str, what: str, label: str) -> None:
+        if not _SA_ACCOUNT_ID.match(account_id):
+            problems.append(f"{label}: service account id '{account_id}' ({what}) is not a valid GCP account id "
+                            "(6-30 characters: lower-case letters, digits, dashes); use shorter codes")
+        if account_id in ids:
+            problems.append(f"{label}: service account id '{account_id}' is also the id of {ids[account_id]}")
+        ids.setdefault(account_id, what)
+
+    for name in sorted(agents):
+        agent = agents[name]
+        origin = origins.get(("factory_agents", name))
+        label = f"factory agent '{name}'" + (f" ({origin})" if origin else "")
+        if agent["owner_team"] not in teams:
+            problems.append(f"{label}: unknown owner_team '{agent['owner_team']}' (register it in catalog/teams.yaml)")
+        for payer in agent.get("allowed_payers") or []:
+            if payer not in teams:
+                problems.append(f"{label}: unknown team '{payer}' in allowed_payers")
+        if agent["short"] in codes:
+            problems.append(f"{label}: agent code '{agent['short']}' is also the code of '{codes[agent['short']]}'")
+        codes.setdefault(agent["short"], name)
+        if agent.get("legacy_service_account_id"):
+            claim(f"{agent['legacy_service_account_id']}-{env}", f"legacy account of {name}", label)
+        if name in doc["callers"] or name in doc["targets"]:
+            problems.append(f"{label}: the name '{name}' is also a catalog caller or target")
+        template = ((agent.get("runtime") or {}).get("scion") or {}).get("template")
+        if template and template.rsplit("/", 1)[-1] != name:
+            problems.append(f"{label}: runtime.scion.template '{template}' must end with the agent name")
+
+    projects: dict[str, str] = {}
+    team_codes: dict[str, str] = {}
+    for team in _factory_teams(doc):
+        factory = _team_factory(doc, team)
+        label = f"team '{team}' (factory)"
+        project, short = factory["scion_project"], factory.get("short", "")
+        if project in projects:
+            problems.append(f"{label}: scion_project '{project}' is also the Scion project of team "
+                            f"'{projects[project]}' (one team per project: the project is the billing boundary)")
+        projects.setdefault(project, team)
+        if short in team_codes:
+            problems.append(f"{label}: team code '{short}' is also the code of team '{team_codes[short]}'")
+        team_codes.setdefault(short, team)
+        for name in sorted(agents):
+            if team in _payers(doc, agents[name]):
+                claim(factory_identity_account_id(short, agents[name]["short"], env), f"{team}/{name}", label)
+    return problems
+
+
+def _active_factory_agents(resolved: Resolved) -> list[str]:
+    """Factory agents compiled in this environment: none unless policy.factory.enabled; examples aside."""
+    if not factory_enabled(resolved.policy):
+        return []
+    return [n for n in sorted(resolved.factory_agents) if not resolved.factory_agents[n].get("example")]
+
+
+def compile_factory_agents(resolved: Resolved) -> dict[str, dict[str, Any]]:
+    """The ``factory_agents`` map of ``catalog/.resolved/<env>.json``: what each agent is and who owns it.
+
+    One entry per active factory agent (:func:`_active_factory_agents`): ``owner_team`` and its
+    ``cost_centers`` (reports join the agent name to them: ``factory_agent_owners``), ``short`` (agent
+    code), ``quota`` (declared; the llm-gateway enforces one quota per verified caller for now),
+    ``allowed_payers`` (explicit: every internal, non-example team when unset), ``description``,
+    ``scion_template`` and, for the first-release agents, ``legacy_service_account_id`` (with the
+    environment suffix) and its ``legacy_principal``. Empty when the factory is off.
+    """
+    out: dict[str, dict[str, Any]] = {}
+    for name in _active_factory_agents(resolved):
+        agent = resolved.factory_agents[name]
+        team = agent["owner_team"]
+        entry: dict[str, Any] = {
+            "owner_team": team,
+            "cost_centers": list((resolved.teams.get(team) or {}).get("cost_centers") or []),
+            "short": agent["short"],
+            "quota": dict(agent.get("quota") or {}),
+            "allowed_payers": _payers(resolved.document, agent),
+            "description": " ".join(str(agent.get("description") or "").split()),
+            "scion_template": ((agent.get("runtime") or {}).get("scion") or {}).get("template", ""),
+        }
+        if agent.get("legacy_service_account_id"):
+            entry["legacy_service_account_id"] = f"{agent['legacy_service_account_id']}-{resolved.env}"
+            entry["legacy_principal"] = factory_agent_ref(name)
+        out[name] = entry
+    return out
+
+
+def compile_factory_identities(resolved: Resolved) -> dict[str, dict[str, Any]]:
+    """The ``factory_identities`` map: one service account per (paying team x agent), layer 3 creates.
+
+    Keyed ``<team>/<agent>`` for every team that runs the factory (:func:`_factory_teams`) and every
+    active agent whose ``allowed_payers`` include it: ``team`` (who pays: its principal_teams row),
+    ``agent`` (the llm-gateway workload name), ``owner_team`` (from the agent declaration),
+    ``service_account_id`` (``fa-<team code>-<agent code>-<env>``), ``principal`` (reference) and the
+    team's ``default_cost_center``. Empty when the factory is off.
+    """
+    agents = _active_factory_agents(resolved)
+    out: dict[str, dict[str, Any]] = {}
+    if not agents:
+        return out
+    doc = resolved.document
+    for team in _factory_teams(doc):
+        short = _team_factory(doc, team)["short"]
+        cost_centers = list((resolved.teams.get(team) or {}).get("cost_centers") or [])
+        for name in agents:
+            agent = resolved.factory_agents[name]
+            if team not in _payers(doc, agent):
+                continue
+            out[f"{team}/{name}"] = {
+                "team": team,
+                "agent": name,
+                "owner_team": agent["owner_team"],
+                "service_account_id": factory_identity_account_id(short, agent["short"], resolved.env),
+                "principal": factory_identity_ref(team, name),
+                "default_cost_center": cost_centers[0],
+            }
+    return out
+
+
+def compile_factory_projects(resolved: Resolved) -> dict[str, dict[str, Any]]:
+    """The ``factory_projects`` map of ``catalog/.resolved/<env>.json``: the teams' Scion projects.
+
+    One Scion project per team is the billing boundary of factory runs: a run started in a team's
+    project (``profiles.<team>.factory.scion_project``) is billed to that team, its agents running as
+    the team's own service accounts. Entry, keyed by project slug: ``team``, its ``cost_centers``,
+    ``default_cost_center`` (the first) and ``agents`` (agent -> service account id of the team's
+    identity for it). Empty when the factory is off. sync_hub.py publishes ``ESMERALDA_BILLED_TEAM``,
+    the default cost centre and the agent -> service account mapping on each project; enforcement at
+    the gateway is not part of this map.
+    """
+    identities = compile_factory_identities(resolved)
+    if not factory_enabled(resolved.policy):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    doc = resolved.document
+    for team in _factory_teams(doc):
+        cost_centers = list((resolved.teams.get(team) or {}).get("cost_centers") or [])
+        out[_team_factory(doc, team)["scion_project"]] = {
+            "team": team,
+            "cost_centers": cost_centers,
+            "default_cost_center": cost_centers[0],
+            "agents": {i["agent"]: i["service_account_id"] for i in identities.values() if i["team"] == team},
+        }
+    return out
+
+
+# ------------------------------------------------------------------------------------------
 # resolve
 # ------------------------------------------------------------------------------------------
 
@@ -846,12 +1058,14 @@ def resolve(root: Path, env: str, *, strict_findings: bool = True) -> Resolved:
         "profiles": acc.profiles,
         "callers": acc.callers,
         "targets": acc.targets,
+        "factory_agents": acc.factory_agents,
         "policy": acc.policy,
         "inventory": acc.inventory,
     }
     overrides = env_doc.get("overrides") or {}
-    before = {section: copy.deepcopy(doc[section]) for section in ("teams", "callers", "targets", "policy")}
-    for section in ("teams", "callers", "targets", "policy"):
+    sections = ("teams", "callers", "targets", "factory_agents", "policy")
+    before = {section: copy.deepcopy(doc[section]) for section in sections}
+    for section in sections:
         if overrides.get(section):
             doc[section] = _override(doc[section], overrides[section])
     doc["provenance"] = apply_override_provenance(
@@ -863,7 +1077,7 @@ def resolve(root: Path, env: str, *, strict_findings: bool = True) -> Resolved:
     problems = validate(schema, "resolved", doc, label)
     if problems:
         raise CatalogError(problems)
-    problems = _check_references(doc, origins) + _check_attribution(doc, env)
+    problems = _check_references(doc, origins) + _check_attribution(doc, env) + _check_factory_agents(doc, origins, env)
     if problems:
         raise CatalogError(problems)
     findings = [
@@ -1285,6 +1499,13 @@ def compile_principal_teams(resolved: Resolved) -> list[dict[str, Any]]:
         found = _principal(entry["identity"])
         if found:
             add(found[0], found[1], name, entry["team"])
+    # Agent factory (policy.factory.enabled): each (team x agent) service account under the team that
+    # pays (its Scion project's team); the legacy per-agent accounts under the agent's owner team.
+    for identity in compile_factory_identities(resolved).values():
+        add(identity["principal"], PRINCIPAL_TYPE["service_account"], identity["agent"], identity["team"])
+    for name, agent in compile_factory_agents(resolved).items():
+        if agent.get("legacy_principal"):
+            add(agent["legacy_principal"], PRINCIPAL_TYPE["service_account"], name, agent["owner_team"])
     if problems:
         raise CatalogError(problems)
     return [rows[p] for p in sorted(rows)]
@@ -1430,6 +1651,9 @@ def render_resolved_file(resolved: Resolved) -> str:
         "google_apis": compile_google_apis(resolved),
         "iap_egress": compile_iap_egress(resolved),
         "attribution": compile_attribution(resolved),
+        "factory_agents": compile_factory_agents(resolved),
+        "factory_identities": compile_factory_identities(resolved),
+        "factory_projects": compile_factory_projects(resolved),
     }
     adopted = compile_adopted_targets(resolved)
     if adopted:  # omitted without adopted agents, so such catalogs compile byte-identically

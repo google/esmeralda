@@ -245,6 +245,9 @@
   "comment": "Generated from catalog/ (see catalog/README.md). Do not edit by hand.",
   "environment": "prd",
   "external_targets": {},
+  "factory_agents": {},
+  "factory_identities": {},
+  "factory_projects": {},
   "generated_by": "esmeralda catalog resolve --env prd --write",
   "google_apis": {
     "aiplatform": {

@@ -14,15 +14,33 @@
 # limitations under the License.
 """Declarative, idempotent sync of Esmeralda's Scion factory config to a Hub.
 
-Syncs project-scoped environment variables, GCP service account (in ``assign``
-mode), the ``esmeralda-rules`` skill, and the three role templates
-(``esmeralda-builder``, ``esmeralda-reviewer``, ``esmeralda-lead``).
+Syncs project-scoped environment variables, the ``esmeralda-rules`` skill
+(``apps/factory/agents/_shared/skills/``), one template per factory agent, and
+the agent -> service account mapping:
+
+- The agents come from the catalog: ``catalog/.resolved/<env>.json``
+  ``factory_agents`` (declared by each owner team in
+  ``catalog/teams/<team>/factory/<agent>.yaml``); each agent's template is its
+  ``scion_template`` directory under ``apps/factory/agents/``.
+- For every agent, a Hub project gets ``FACTORY_SA_<AGENT>`` (agent name upper
+  case, dashes as underscores) = the email of the service account the agent runs
+  as in that project: in a team's own Scion project (catalog
+  ``factory_projects``, the billing boundary), the team's account for the agent
+  (``fa-<team>-<agent>-<env>``, billed to the team); elsewhere the legacy
+  per-agent account where one exists. The lead dispatches each child with
+  ``--service-account "$FACTORY_SA_<AGENT>"``, so nobody picks service accounts
+  by hand. Team projects also get ``ESMERALDA_BILLED_TEAM`` and
+  ``ESMERALDA_BILLED_COST_CENTER``.
+- Optionally (``--register-agent-sas``, cli mode) every service account of the
+  project is registered and verified on it; the project default identity is
+  only changed by ``--service-account``.
 
 Supports two transport modes:
 - ``cli`` (default): invokes the ``scion`` CLI.
 - ``api``: calls the Scion Hub REST API directly using ``SCION_HUB_TOKEN`` from
   the environment (works with narrow-scoped User Access Tokens that grant
-  ``skill:*`` and ``template:*`` without requiring ``project:read``).
+  ``skill:*`` and ``template:*``; publishing the agent -> SA env vars also needs
+  project update rights).
 
 This script NEVER starts any agents and NEVER hardcodes environment-specific
 project IDs, service accounts, or credentials.
@@ -46,14 +64,80 @@ from typing import Any
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 SCION_ROOT = SCRIPT_DIR.parent
-SKILL_DIR = SCION_ROOT / "skills" / "esmeralda-rules"
-TEMPLATES_DIR = SCION_ROOT / "templates"
-TEMPLATE_NAMES = (
-    "esmeralda-builder",
-    "esmeralda-reviewer",
-    "esmeralda-lead",
-)
+REPO_ROOT = SCION_ROOT.parent.parent
+AGENTS_DIR = REPO_ROOT / "apps" / "factory" / "agents"
+SKILL_DIR = AGENTS_DIR / "_shared" / "skills" / "esmeralda-rules"
+RESOLVED_DIR = REPO_ROOT / "catalog" / ".resolved"
+# Template files that stay in the repository (offline checks), never uploaded to the Hub.
+TEMPLATE_EXCLUDED_DIRS = ("tests",)
 SA_EMAIL_RE = re.compile(r"^[^@]+@([^.]+)\.iam\.gserviceaccount\.com$")
+ENV_KEY_RE = re.compile(r"[^A-Z0-9]")
+
+
+def load_factory_agents(env: str, resolved_dir: Path = RESOLVED_DIR) -> dict[str, dict[str, Any]]:
+    """The factory agents of ``env`` (``catalog/.resolved/<env>.json`` ``factory_agents``).
+
+    Fails when the environment compiles no agent (the catalog's ``policy.factory.enabled`` is off)
+    or when an agent's template directory is missing.
+    """
+    path = resolved_dir / f"{env}.json"
+    if not path.is_file():
+        raise FileNotFoundError(f"{path} not found: run `esmeralda catalog resolve --env {env} --write`")
+    agents = json.loads(path.read_text(encoding="utf-8")).get("factory_agents") or {}
+    if not agents:
+        raise ValueError(
+            f"catalog/.resolved/{env}.json has no factory_agents: the catalog's policy.factory.enabled "
+            f"is off for {env} (catalog/environments/{env}.yaml)"
+        )
+    for name, agent in agents.items():
+        tpl = template_dir(agent)
+        if not (tpl / "scion-agent.yaml").is_file():
+            raise FileNotFoundError(f"factory agent {name}: missing template {tpl / 'scion-agent.yaml'}")
+    return agents
+
+
+def load_factory_projects(env: str, resolved_dir: Path = RESOLVED_DIR) -> dict[str, dict[str, Any]]:
+    """The teams' Scion projects of ``env`` (``factory_projects``: slug -> team, default cost centre).
+
+    One Scion project per team is the billing boundary: runs started in it are billed to the team.
+    """
+    path = resolved_dir / f"{env}.json"
+    return json.loads(path.read_text(encoding="utf-8")).get("factory_projects") or {}
+
+
+def template_dir(agent: dict[str, Any]) -> Path:
+    """Repository directory of an agent's Scion template (its catalog ``scion_template``)."""
+    return REPO_ROOT / agent["scion_template"]
+
+
+def agent_env_var(name: str) -> str:
+    """Hub project env var holding an agent's service account email: ``FACTORY_SA_<AGENT>``."""
+    return "FACTORY_SA_" + ENV_KEY_RE.sub("_", name.upper())
+
+
+def sa_email(account_id: str, factory_project: str) -> str:
+    """Email of a factory service account (layer 3 creates them in the factory project)."""
+    return f"{account_id}@{factory_project}.iam.gserviceaccount.com"
+
+
+def project_service_accounts(
+    project: str, projects: dict[str, dict[str, Any]], agents: dict[str, dict[str, Any]]
+) -> dict[str, str]:
+    """Agent -> service account id the agents of a Scion project run as.
+
+    A team's project (catalog ``factory_projects``): the team's own account for each agent it may pay
+    for (``fa-<team>-<agent>-<env>``), so the team pays for the whole run tree. Any other project: the
+    legacy per-agent accounts of the first-release agents (billed to their owner teams).
+    """
+    if project in projects:
+        return dict(sorted(projects[project]["agents"].items()))
+    return {name: a["legacy_service_account_id"] for name, a in sorted(agents.items())
+            if a.get("legacy_service_account_id")}
+
+
+def agent_sa_mapping(service_accounts: dict[str, str], factory_project: str) -> dict[str, str]:
+    """``FACTORY_SA_<AGENT>`` -> service account email, for every agent of the project."""
+    return {agent_env_var(name): sa_email(sa, factory_project) for name, sa in sorted(service_accounts.items())}
 
 
 def infer_gcp_project(sa_email: str) -> str:
@@ -67,13 +151,15 @@ def infer_gcp_project(sa_email: str) -> str:
     return match.group(1)
 
 
-def collect_directory_files(directory: Path) -> list[dict[str, Any]]:
+def collect_directory_files(directory: Path, exclude_dirs: tuple[str, ...] = ()) -> list[dict[str, Any]]:
     """Collect regular files under ``directory`` with size, sha256, and mode."""
     files: list[dict[str, Any]] = []
     for path in sorted(directory.rglob("*")):
         if not path.is_file() or path.is_symlink():
             continue
         rel = path.relative_to(directory).as_posix()
+        if rel.split("/", 1)[0] in exclude_dirs:
+            continue
         data = path.read_bytes()
         digest = hashlib.sha256(data).hexdigest()
         mode = "0755" if os.access(path, os.X_OK) else "0644"
@@ -247,9 +333,10 @@ def sync_service_account_cli(
     sa_gcp_project: str,
     sa_display_name: str,
     dry_run: bool,
+    set_default: bool = True,
 ) -> None:
-    """Register the GCP SA on the project, verify it, and set assign mode."""
-    print("\n==> Syncing project GCP service account (assign mode)")
+    """Register the GCP SA on the project, verify it, and (by default) set it as assign-mode default."""
+    print(f"\n==> Syncing project GCP service account {sa_email}" + (" (assign mode default)" if set_default else ""))
     existing_id: str | None = None
 
     if not dry_run:
@@ -315,6 +402,8 @@ def sync_service_account_cli(
         hub=hub,
         dry_run=dry_run,
     )
+    if not set_default:
+        return
     run_scion(
         [
             "project",
@@ -424,16 +513,13 @@ def sync_templates_cli(
     scion_bin: str,
     hub: str | None,
     project: str,
+    agents: dict[str, dict[str, Any]],
     dry_run: bool,
 ) -> None:
-    """Sync the three Esmeralda role templates to project scope."""
-    print("\n==> Syncing role templates")
-    for name in TEMPLATE_NAMES:
-        tpl_dir = TEMPLATES_DIR / name
-        if not (tpl_dir / "scion-agent.yaml").is_file():
-            raise FileNotFoundError(
-                f"Missing template config: {tpl_dir / 'scion-agent.yaml'}"
-            )
+    """Sync one template per catalog factory agent to project scope."""
+    print("\n==> Syncing factory agent templates")
+    for name in sorted(agents):
+        tpl_dir = template_dir(agents[name])
         run_scion(
             [
                 "templates",
@@ -446,6 +532,25 @@ def sync_templates_cli(
                 "--project",
                 project,
             ],
+            scion_bin=scion_bin,
+            hub=hub,
+            dry_run=dry_run,
+        )
+
+
+def sync_agent_sa_env_cli(
+    *,
+    scion_bin: str,
+    hub: str | None,
+    project: str,
+    mapping: dict[str, str],
+    dry_run: bool,
+) -> None:
+    """Publish FACTORY_SA_<AGENT> = <agent SA email> on the Scion project (not secrets: SA emails)."""
+    print("\n==> Syncing agent -> service account mapping (FACTORY_SA_*)")
+    for key, email in mapping.items():
+        run_scion(
+            ["hub", "env", "set", f"--project={project}", f"{key}={email}"],
             scion_bin=scion_bin,
             hub=hub,
             dry_run=dry_run,
@@ -657,16 +762,13 @@ def sync_templates_api(
     *,
     project_id: str,
     harness: str,
+    agents: dict[str, dict[str, Any]],
 ) -> None:
-    """Sync the three Esmeralda role templates via the Scion Hub REST API."""
-    print("\n==> Syncing role templates (Hub API)")
-    for name in TEMPLATE_NAMES:
-        tpl_dir = TEMPLATES_DIR / name
-        if not (tpl_dir / "scion-agent.yaml").is_file():
-            raise FileNotFoundError(
-                f"Missing template config: {tpl_dir / 'scion-agent.yaml'}"
-            )
-        files = collect_directory_files(tpl_dir)
+    """Sync one template per catalog factory agent via the Scion Hub REST API."""
+    print("\n==> Syncing factory agent templates (Hub API)")
+    for name in sorted(agents):
+        tpl_dir = template_dir(agents[name])
+        files = collect_directory_files(tpl_dir, TEMPLATE_EXCLUDED_DIRS)
         by_path = {f["path"]: f for f in files}
 
         query = urllib.parse.urlencode(
@@ -739,6 +841,23 @@ def sync_templates_api(
             f"  Synced template {name} "
             f"(files={len(files)}, hash={finalized.get('contentHash', 'ok')})."
         )
+
+
+def sync_agent_sa_env_api(
+    client: HubAPIClient,
+    *,
+    project_id: str,
+    mapping: dict[str, str],
+) -> None:
+    """Publish FACTORY_SA_<AGENT> = <agent SA email> on the project via the Hub REST API."""
+    print("\n==> Syncing agent -> service account mapping (FACTORY_SA_*, Hub API)")
+    for key, email in mapping.items():
+        client.request_json(
+            "PUT",
+            f"/api/v1/projects/{urllib.parse.quote(project_id)}/env/{key}",
+            {"value": email},
+        )
+        print(f"  {key}={email}")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -825,6 +944,40 @@ def build_parser() -> argparse.ArgumentParser:
         help="Ensure project-scoped GITHUB_TOKEN secret is not present (cli mode)",
     )
     parser.add_argument(
+        "--env",
+        default=os.environ.get("ESMERALDA_ENV", "dev"),
+        help="Environment whose catalog factory agents are synced (catalog/.resolved/<env>.json; default: dev)",
+    )
+    parser.add_argument(
+        "--factory-project",
+        default=os.environ.get("ESMERALDA_FACTORY_PROJECT"),
+        help=(
+            "GCP project ID of the factory (layer-1 output factory_project_id), where layer 3 created the "
+            "agent service accounts; inferred from --service-account when omitted. Without it the "
+            "FACTORY_SA_* mapping is skipped"
+        ),
+    )
+    parser.add_argument(
+        "--register-agent-sas",
+        action="store_true",
+        help="Register and verify every agent service account on the Hub project (cli mode; default SA unchanged)",
+    )
+    parser.add_argument(
+        "--team-project",
+        action="append",
+        default=[],
+        metavar="SLUG",
+        help=(
+            "Scion project of a team (catalog factory_projects) to sync instead of --project; repeatable. "
+            "Each also gets ESMERALDA_BILLED_TEAM and ESMERALDA_BILLED_COST_CENTER (cli mode)"
+        ),
+    )
+    parser.add_argument(
+        "--all-team-projects",
+        action="store_true",
+        help="Sync every team Scion project in the catalog's factory_projects (cli mode)",
+    )
+    parser.add_argument(
         "--scion-bin",
         default="scion",
         help="Path to the scion CLI binary (default: scion)",
@@ -837,9 +990,124 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def billing_env(project: str, projects: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """``ESMERALDA_BILLED_TEAM`` / ``ESMERALDA_BILLED_COST_CENTER`` of a team's Scion project ({} if none)."""
+    entry = projects.get(project)
+    if not entry:
+        return {}
+    return {"ESMERALDA_BILLED_TEAM": entry["team"], "ESMERALDA_BILLED_COST_CENTER": entry["default_cost_center"]}
+
+
+def target_projects(args: argparse.Namespace, projects: dict[str, dict[str, Any]]) -> list[str]:
+    """The Scion projects to sync: --team-project / --all-team-projects (catalog), else --project."""
+    if args.all_team_projects:
+        if not projects:
+            raise ValueError(f"catalog/.resolved/{args.env}.json declares no team Scion project (factory_projects)")
+        return sorted(projects)
+    for slug in args.team_project:
+        if slug not in projects:
+            known = ", ".join(sorted(projects)) or "(none)"
+            raise ValueError(f"--team-project {slug}: not a team Scion project in the catalog (known: {known})")
+    return list(dict.fromkeys(args.team_project)) or [args.project]
+
+
+def set_env_cli(*, scion_bin: str, hub: str | None, project: str, values: dict[str, str], title: str,
+                dry_run: bool) -> None:
+    """Set plain (non-secret) project env vars."""
+    if not values:
+        return
+    print(f"\n==> Syncing {title}")
+    for key, value in values.items():
+        run_scion(
+            ["hub", "env", "set", f"--project={project}", f"{key}={value}"],
+            scion_bin=scion_bin,
+            hub=hub,
+            dry_run=dry_run,
+        )
+
+
+def sync_project_cli(
+    args: argparse.Namespace,
+    *,
+    project: str,
+    agents: dict[str, dict[str, Any]],
+    service_accounts: dict[str, str],
+    billing: dict[str, str],
+    factory_project: str,
+) -> None:
+    """Everything the cli mode syncs on one Scion project (never starts agents)."""
+    mapping = agent_sa_mapping(service_accounts, factory_project) if factory_project else {}
+    payer = f" (billed team {billing['ESMERALDA_BILLED_TEAM']})" if billing else ""
+    print(f"\n######## Scion project {project}{payer}")
+    sync_env_vars_cli(
+        scion_bin=args.scion_bin,
+        hub=args.hub,
+        project=project,
+        vertex_project=args.vertex_project,
+        vertex_location=args.vertex_location,
+        vertex_base_url=args.vertex_base_url,
+        extra_ca_certs=args.extra_ca_certs,
+        dry_run=args.dry_run,
+    )
+    set_env_cli(scion_bin=args.scion_bin, hub=args.hub, project=project, values=billing,
+                title="billed team (ESMERALDA_BILLED_TEAM, ESMERALDA_BILLED_COST_CENTER)", dry_run=args.dry_run)
+
+    if args.remove_github_token:
+        ensure_no_github_token_cli(scion_bin=args.scion_bin, hub=args.hub, project=project, dry_run=args.dry_run)
+
+    if args.service_account:
+        sync_service_account_cli(
+            scion_bin=args.scion_bin,
+            hub=args.hub,
+            project=project,
+            sa_email=args.service_account,
+            sa_gcp_project=args.sa_gcp_project or infer_gcp_project(args.service_account),
+            sa_display_name=args.sa_display_name,
+            dry_run=args.dry_run,
+        )
+
+    if args.register_agent_sas:
+        for name, account_id in service_accounts.items():
+            sync_service_account_cli(
+                scion_bin=args.scion_bin,
+                hub=args.hub,
+                project=project,
+                sa_email=sa_email(account_id, factory_project),
+                sa_gcp_project=factory_project,
+                sa_display_name=f"Esmeralda factory agent {name}",
+                dry_run=args.dry_run,
+                set_default=False,
+            )
+
+    set_env_cli(scion_bin=args.scion_bin, hub=args.hub, project=project, values=mapping,
+                title="agent -> service account mapping (FACTORY_SA_*)", dry_run=args.dry_run)
+    sync_skill_cli(scion_bin=args.scion_bin, hub=args.hub, project=project, skill_version=args.skill_version,
+                   dry_run=args.dry_run)
+    sync_templates_cli(scion_bin=args.scion_bin, hub=args.hub, project=project, agents=agents, dry_run=args.dry_run)
+    sync_project_defaults_cli(
+        scion_bin=args.scion_bin,
+        hub=args.hub,
+        project=project,
+        default_harness_config=args.default_harness_config,
+        dry_run=args.dry_run,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+
+    try:
+        agents = load_factory_agents(args.env)
+        projects = load_factory_projects(args.env)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+    factory_project = args.factory_project or (
+        infer_gcp_project(args.service_account) if args.service_account else ""
+    )
+    print(f"Factory agents ({args.env}): {', '.join(sorted(agents))}")
+    if not factory_project:
+        print("  No --factory-project: the FACTORY_SA_* mapping is not published (agents fall back to the default SA).")
 
     if args.mode == "api":
         if not args.hub:
@@ -861,7 +1129,14 @@ def main(argv: list[str] | None = None) -> int:
             client,
             project_id=args.project_id,
             harness=args.default_harness_config or "gemini-cli",
+            agents=agents,
         )
+        # --project names the slug of the project --project-id points at: a team project gets its billing vars.
+        accounts = project_service_accounts(args.project, projects, agents)
+        mapping = agent_sa_mapping(accounts, factory_project) if factory_project else {}
+        env_values = {**mapping, **billing_env(args.project, projects)}
+        if env_values:
+            sync_agent_sa_env_api(client, project_id=args.project_id, mapping=env_values)
         print("\nSync complete (Hub API mode). No agents were started.")
         return 0
 
@@ -869,62 +1144,24 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(
             "--vertex-project (or ESMERALDA_VERTEX_PROJECT) is required for --mode cli"
         )
+    if args.register_agent_sas and not factory_project:
+        parser.error("--register-agent-sas needs --factory-project (or --service-account to infer it)")
+    try:
+        targets = target_projects(args, projects)
+    except ValueError as exc:
+        parser.error(str(exc))
 
-    sync_env_vars_cli(
-        scion_bin=args.scion_bin,
-        hub=args.hub,
-        project=args.project,
-        vertex_project=args.vertex_project,
-        vertex_location=args.vertex_location,
-        vertex_base_url=args.vertex_base_url,
-        extra_ca_certs=args.extra_ca_certs,
-        dry_run=args.dry_run,
-    )
-
-    if args.remove_github_token:
-        ensure_no_github_token_cli(
-            scion_bin=args.scion_bin,
-            hub=args.hub,
-            project=args.project,
-            dry_run=args.dry_run,
+    for project in targets:
+        sync_project_cli(
+            args,
+            project=project,
+            agents=agents,
+            service_accounts=project_service_accounts(project, projects, agents),
+            billing=billing_env(project, projects),
+            factory_project=factory_project,
         )
 
-    if args.service_account:
-        sa_gcp_project = args.sa_gcp_project or infer_gcp_project(args.service_account)
-        sync_service_account_cli(
-            scion_bin=args.scion_bin,
-            hub=args.hub,
-            project=args.project,
-            sa_email=args.service_account,
-            sa_gcp_project=sa_gcp_project,
-            sa_display_name=args.sa_display_name,
-            dry_run=args.dry_run,
-        )
-
-    sync_skill_cli(
-        scion_bin=args.scion_bin,
-        hub=args.hub,
-        project=args.project,
-        skill_version=args.skill_version,
-        dry_run=args.dry_run,
-    )
-
-    sync_templates_cli(
-        scion_bin=args.scion_bin,
-        hub=args.hub,
-        project=args.project,
-        dry_run=args.dry_run,
-    )
-
-    sync_project_defaults_cli(
-        scion_bin=args.scion_bin,
-        hub=args.hub,
-        project=args.project,
-        default_harness_config=args.default_harness_config,
-        dry_run=args.dry_run,
-    )
-
-    print("\nSync complete. No agents were started.")
+    print(f"\nSync complete ({len(targets)} project(s)). No agents were started.")
     return 0
 
 
