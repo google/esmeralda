@@ -362,8 +362,8 @@ def _agent_name(ctx: Any, run: _Run | None, default: str) -> str:
 
 def _tool_server(tool: Any) -> str | None:
     """Best-effort MCP server name of an ADK tool: an explicit name attribute, else the first
-    label of the MCP connection URL host (``income-verification.esmeralda.internal`` →
-    ``income-verification``). None for function tools."""
+    label of the MCP connection URL host (``orders.esmeralda.internal`` →
+    ``orders``). None for function tools."""
     for attr in ("server_name", "_server_name", "toolset_name"):
         value = getattr(tool, attr, None)
         if isinstance(value, str) and value:

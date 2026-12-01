@@ -54,7 +54,7 @@ _READ_ONLY = {"read_only_hint": True, "destructive_hint": False, "idempotent_hin
 
 # Module level (not inside build_server) so the tool signatures resolve under `from __future__ import annotations`.
 Env = Annotated[str, Field(description="environment directory under infrastructure/live, e.g. dev or prd")]
-Agent = Annotated[str, Field(description="agent directory under apps/agents, e.g. cx-mortgage-orchestrator")]
+Agent = Annotated[str, Field(description="agent directory under apps/agents, e.g. support-assistant")]
 
 
 def _missing_fastmcp() -> OpsError:

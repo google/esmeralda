@@ -7,7 +7,7 @@ schema_version: 1
 
 teams:
   example-partner:
-    description: Synthetic external partner (mortgage broker) billed for its calls.
+    description: Synthetic external retail partner billed for its calls.
     cost_centers: [cc-partner-example]
     country: MX
     external: true

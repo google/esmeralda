@@ -83,7 +83,7 @@ variable "principal_teams_extra_columns" {
 
 variable "slo_mcp_services" {
   type        = list(string)
-  default     = ["corporate-email", "income-verification", "legacy-dms"]
+  default     = ["knowledge-base", "orders", "customers", "refunds", "notifications"]
   nullable    = false
   description = "MCP servers (catalog names) that get Cloud Run availability and latency SLOs; the Cloud Run service is <name>-<environment>."
 }
@@ -227,7 +227,7 @@ variable "custom_semantic_governance_policies" {
   }))
   default     = {}
   nullable    = false
-  description = "Optional custom Natural Language Constraint (NLC) policies merged into the manifest with the default mortgage underwriting policies (manifest only, not enforced)"
+  description = "Optional custom Natural Language Constraint (NLC) policies merged into the manifest with the default Garimpo policies (manifest only, not enforced)"
 }
 
 

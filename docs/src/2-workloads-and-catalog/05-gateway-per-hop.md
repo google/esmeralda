@@ -16,7 +16,7 @@ Esmeralda has several components that can sit in a request path: the **entry poi
 
 ## 1. The Hops at a Glance
 
-Follow Julian Sterling's mortgage request through the platform. Every arrow is a hop, and every hop has exactly one default gateway.
+Follow Camila Rocha's order support request through the platform. Every arrow is a hop, and every hop has exactly one default gateway.
 
 ```mermaid
 flowchart LR
@@ -29,8 +29,8 @@ flowchart LR
     subgraph Esm["Esmeralda"]
         EP["Entry point<br/>(internal HTTPS LB, direct)"]
         APIGEE["Apigee X<br/>(optional: Enterprise profile)"]
-        ORCH["cx-mortgage-orchestrator"]
-        SPEC["ai-coe-mortgage-specialist"]
+        ORCH["support-assistant"]
+        SPEC["order-ops-specialist"]
         AGW["Central Agent Gateway<br/>(Agent Registry + per-target IAP)"]
         MCP["MCP tool servers"]
     end

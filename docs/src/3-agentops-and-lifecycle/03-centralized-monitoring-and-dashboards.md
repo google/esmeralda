@@ -8,8 +8,8 @@ description: "Attribute every Gemini token to the calling team with OpenTelemetr
 Imagine it is the first Monday of the month. The bank's **Chief Financial Officer (CFO)** and **VP of Engineering** sit down to review the cloud bill for the new AI mortgage platform.
 
 In a naive multi-agent deployment, that meeting turns into an argument within five minutes:
-* The **AI Center of Excellence (AI CoE)** owns the project `esm-<env>-ai-coe-agents-<sfx>`, where `ai-coe-mortgage-specialist` runs. Because the specialist performs the heavy underwriting reasoning and calls three MCP tools (`legacy-dms`, `income-verification`, `corporate-email`), most of the Gemini token spend appears on the AI CoE project's GCP invoice.
-* Yet the AI CoE team didn't initiate a single one of those requests! Every underwriting call was triggered on behalf of **Julian Sterling** and thousands of other applicants talking to `cx-mortgage-orchestrator`, owned by the **Customer Experience (CX) team** in `esm-<env>-cx-agents-<sfx>`.
+* The **AI Center of Excellence (AI CoE)** owns the project `esm-<env>-ai-coe-agents-<sfx>`, where `order-ops-specialist` runs. Because the specialist performs the heavy order-operations reasoning and calls four MCP tools (`orders`, `customers`, `refunds`, `notifications`), most of the Gemini token spend appears on the AI CoE project's GCP invoice.
+* Yet the AI CoE team didn't initiate a single one of those requests! Every order support call was triggered on behalf of **Camila Rocha** and thousands of other customers talking to `support-assistant`, owned by the **Customer Experience (CX) team** in `esm-<env>-cx-agents-<sfx>`.
 * Worse, when a request slows down or a prompt loop spikes token consumption at 3:00 AM, SREs shouldn't have to SSH into five separate GCP projects—or grant application developers broad access to production database logs—just to reconstruct a single conversation.
 
 How do we give FinOps **per-request, team-attributed token chargeback across project boundaries**, give Engineering **near-real-time Golden Signals and runaway-loop alerts**, and give SecOps **centralized audit log views and an archival bucket configured for long-term retention**—all while preserving strict project isolation?
@@ -18,18 +18,18 @@ Esmeralda solves this in **Layer 4 (`infrastructure/modules/4-governance`)** wit
 
 ---
 
-## Tracing Julian Sterling's Mortgage Query Across Two Teams' Budgets
+## Tracing Camila Rocha's Order Support Query Across Two Teams' Budgets
 
-When Julian Sterling asks `cx-mortgage-orchestrator` to check his loan status, here is how Esmeralda tracks both the technical latency and the financial cost across project boundaries:
+When Camila Rocha asks `support-assistant` to check his loan status, here is how Esmeralda tracks both the technical latency and the financial cost across project boundaries:
 
 1. **Caller Context Propagation (`caller.project_id`, `caller.agent_name`):**
-   When `cx-mortgage-orchestrator` (in `esm-<env>-cx-agents-<sfx>`) calls `ai-coe-mortgage-specialist` (in `esm-<env>-ai-coe-agents-<sfx>`) over A2A, the `esmeralda` library attaches W3C OpenTelemetry baggage carrying `caller.project_id` and `caller.agent_name`. Inside the specialist container, `BaggageSpanProcessor` ([`telemetry.py`](../../../packages/esmeralda/src/esmeralda/telemetry.py)) automatically copies those attributes onto every child Cloud Trace span—including the specialist's Gemini model calls and MCP tool calls.
+   When `support-assistant` (in `esm-<env>-cx-agents-<sfx>`) calls `order-ops-specialist` (in `esm-<env>-ai-coe-agents-<sfx>`) over A2A, the `esmeralda` library attaches W3C OpenTelemetry baggage carrying `caller.project_id` and `caller.agent_name`. Inside the specialist container, `BaggageSpanProcessor` ([`telemetry.py`](../../../packages/esmeralda/src/esmeralda/telemetry.py)) automatically copies those attributes onto every child Cloud Trace span—including the specialist's Gemini model calls and MCP tool calls.
 2. **One usage record per model call, tool call and gateway request (`esmeralda.usage`):**
    Every producer writes the same structured JSON record: the agents (any framework, through the `esmeralda` library), and any gateway that adopts the contract (`source = gateway`; the Apigee partner proxies and the Apigee LLM gateway do). Each record carries `"schema": "esmeralda.usage"`, a `schema_version`, the `event` (`llm.call`, `tool.call`, `agent.invocation`, `gateway.request`), `source` (`gateway` or `workload`), the serving `workload`, the `caller` (`principal`, `team`, `verified`), OpenTelemetry GenAI token counts (`gen_ai."usage.input_tokens"`, ...), tool details and the W3C `trace_id`. The contract lives in `contracts/usage-event.schema.json`.
 3. **A sink keyed on the record type, not on a log name:**
    A Layer 4 sink in every project routes `jsonPayload.schema = "esmeralda.usage"` into a dedicated BigQuery dataset (`esmeralda_usage_<env>`), wherever the record was logged (Agent Engine stdout, Cloud Run, Apigee, the Cloud Logging API).
 4. **Gateway and workload records joined, billed to the verified team (`vw_monthly_agent_chargeback` & `vw_request_level_telemetry`):**
-   In BigQuery, the views join the gateway and workload records of one request on `trace_id`, prefer the gateway's tokens and caller identity, calculate the USD cost of Julian's request, quantify how much Gemini context caching saved (`cache_hit_ratio_pct`), and roll up monthly chargeback by **verified team**, agent and model.
+   In BigQuery, the views join the gateway and workload records of one request on `trace_id`, prefer the gateway's tokens and caller identity, calculate the USD cost of Camila's request, quantify how much Gemini context caching saved (`cache_hit_ratio_pct`), and roll up monthly chargeback by **verified team**, agent and model.
 
 ---
 
@@ -143,7 +143,7 @@ flowchart TD
 
 ### MCP Server Traces and Metrics (OTLP Export)
 
-The MCP servers (`apps/services/*/otel_setup.py`) export OpenTelemetry traces and metrics over OTLP/gRPC straight to the Google Cloud Telemetry API (`telemetry.googleapis.com:443`), authenticated as their own workload service account (`roles/telemetry.writer`, `roles/cloudtrace.agent`, `roles/monitoring.metricWriter`). No collector sits in between. `legacy-dms` exports metrics only (its span exporter is off). Their usage records (`esmeralda.usage`, written by the caller guard) go to stdout and Cloud Logging, independent of OTLP.
+The MCP servers (`apps/services/*/otel_setup.py`) export OpenTelemetry traces and metrics over OTLP/gRPC straight to the Google Cloud Telemetry API (`telemetry.googleapis.com:443`), authenticated as their own workload service account (`roles/telemetry.writer`, `roles/cloudtrace.agent`, `roles/monitoring.metricWriter`). No collector sits in between. `customers` exports metrics only (its span exporter is off). Their usage records (`esmeralda.usage`, written by the caller guard) go to stdout and Cloud Logging, independent of OTLP.
 
 To send this telemetry through an OpenTelemetry Collector instead, deploy the collector with Terraform and pass its endpoint to the service units as `otlp_endpoint` (`telemetry.otlp_endpoint` in `env.yaml`, or the collector unit's output). Only then does the `mcp-service` module set `OTEL_EXPORTER_OTLP_ENDPOINT`: `http://` means plaintext gRPC, `https://` means TLS, and no Google credentials are attached (the collector authenticates upstream). With `otlp_endpoint` empty (the default in `dev` and `prd`), the variable is not set. `make test-guards` (`tests/guards/test_otlp_endpoint_guards.py`) fails on a literal OTLP endpoint in a module, a unit, an `env.yaml` or a service's telemetry setup.
 
@@ -263,18 +263,18 @@ Filters audit logs for security-critical methods:
 
 ### Agent Analytics Events and Views (`modules/8_agent_analytics_views`)
 
-Agents that run the ADK BigQuery Agent Analytics plugin (today `ai-coe-mortgage-specialist`, set up in `apps/agents/<agent>/plugins/bq_analytics.py`) stream one row per agent event (user message, LLM request and response, tool calls, agent transfers, A2A interactions...) into `esmeralda_telemetry_logs_<env>.<agent with underscores>_events`. The agent modules set `EVENTS_PROJECT_ID`, `EVENTS_DATASET_ID` and `EVENTS_TABLE_ID`; the plugin creates the table on the agent's first start (partitioned by `timestamp`, clustered by `event_type`, `agent`, `user_id`) and writes through the Storage Write API. The agent identity only holds `roles/bigquery.dataEditor` on the governance project.
+Agents that run the ADK BigQuery Agent Analytics plugin (today `order-ops-specialist`, set up in `apps/agents/<agent>/plugins/bq_analytics.py`) stream one row per agent event (user message, LLM request and response, tool calls, agent transfers, A2A interactions...) into `esmeralda_telemetry_logs_<env>.<agent with underscores>_events`. The agent modules set `EVENTS_PROJECT_ID`, `EVENTS_DATASET_ID` and `EVENTS_TABLE_ID`; the plugin creates the table on the agent's first start (partitioned by `timestamp`, clustered by `event_type`, `agent`, `user_id`) and writes through the Storage Write API. The agent identity only holds `roles/bigquery.dataEditor` on the governance project.
 
 The plugin can also create one view per event type, but it does that with `CREATE OR REPLACE VIEW` query jobs at every start, which would need `roles/bigquery.jobUser` on the governance project. That role can only be granted per project, so it would let the agent run SQL over every governance dataset. The agents therefore run the plugin with `create_views=False`, and Layer 4 creates the same views in Terraform:
 
-* **Names:** `v_<agent with underscores>_<event type>`, for example `v_ai_coe_mortgage_specialist_llm_response` or `v_ai_coe_mortgage_specialist_tool_completed`, one per event type the plugin defines (27 in google-adk 2.14). The agent prefix keeps several agents' views apart in the shared dataset.
+* **Names:** `v_<agent with underscores>_<event type>`, for example `v_order_ops_specialist_llm_response` or `v_order_ops_specialist_tool_completed`, one per event type the plugin defines (27 in google-adk 2.14). The agent prefix keeps several agents' views apart in the shared dataset.
 * **Columns:** the plugin's own: the common columns (`timestamp`, `event_id`, `event_type`, `agent`, `session_id`, `invocation_id`, `user_id`, `trace_id`, `span_id`, `parent_span_id`, `status`, `error_message`, `is_truncated`) plus the event's JSON payload unnested into typed columns (for `LLM_RESPONSE`: `usage_prompt_tokens`, `usage_completion_tokens`, `total_ms`, `ttft_ms`, `model_version`, `finish_reason`...). They are copied from google-adk into `event_views.json`; `tests/governance/test_agent_analytics_views.py` fails when the installed google-adk defines different views (refresh the file as its docstring says, then re-apply Layer 4).
 * **Which agents:** the Layer 4 input `agent_event_tables` in `infrastructure/live/<env>/layer-4-governance/terragrunt.hcl`. A new agent that runs the plugin sets `create_views=False` and adds its `<agent>_events` table there.
 * **New environments:** BigQuery can't create a view over a table that doesn't exist yet, so Terraform only plans the views of the configured tables that already exist (the `agent_event_tables_missing` output lists the others). Re-apply Layer 4 after the first deploy of an agent that writes events: `uv run esmeralda deploy --layer 4 --env <env>`.
 
 ```sql
 SELECT agent, model_version, COUNT(*) AS responses, SUM(usage_total_tokens) AS tokens, AVG(ttft_ms) AS avg_ttft_ms
-FROM `esm-<env>-governance-<sfx>.esmeralda_telemetry_logs_<env>.v_ai_coe_mortgage_specialist_llm_response`
+FROM `esm-<env>-governance-<sfx>.esmeralda_telemetry_logs_<env>.v_order_ops_specialist_llm_response`
 WHERE timestamp > TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 1 DAY)
 GROUP BY agent, model_version;
 ```
@@ -357,7 +357,7 @@ All tiles are PromQL over the usage metrics:
 | `esmeralda-agents-<env>` (all Agent Engine agents) | `availability`: 99.5% non-5xx queries; `latency`: 95% under 10,000 ms (end to end, streamed queries included) | `aiplatform.googleapis.com/reasoning_engine/request_count`, `.../request_latencies` |
 
 > [!NOTE]
-> The former platform SLOs pointed at `cx-mortgage-orchestrator` as a Cloud Run service, but it runs on Agent Engine, so they never had data. The agent SLOs now use the Agent Engine platform metrics, which every Reasoning Engine emits whatever its framework.
+> The former platform SLOs pointed at `support-assistant` as a Cloud Run service, but it runs on Agent Engine, so they never had data. The agent SLOs now use the Agent Engine platform metrics, which every Reasoning Engine emits whatever its framework.
 
 ### Cloud Data Loss Prevention (DLP) PII Template
 

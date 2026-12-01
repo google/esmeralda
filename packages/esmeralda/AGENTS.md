@@ -40,4 +40,4 @@ The top-level `esmeralda` namespace exports only `prepare`, `finalize`, `create_
 
 - `make test-agents` runs this package's tests together with the agents'; alone: `uv run --package esmeralda --extra dev pytest packages/esmeralda/tests/`.
 - Tests are offline (no GCP calls): mock credentials and HTTP. Add a test in `tests/` for every behaviour change.
-- After a change that affects serving, auth or headers, also run `make query AGENT=cx-mortgage-orchestrator` locally and, once deployed, with `TARGET=remote ENV=<env>`.
+- After a change that affects serving, auth or headers, also run `make query AGENT=support-assistant` locally and, once deployed, with `TARGET=remote ENV=<env>`.

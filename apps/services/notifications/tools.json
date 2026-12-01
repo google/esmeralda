@@ -1,0 +1,80 @@
+{
+  "tools": [
+    {
+      "name": "send_customer_update",
+      "description": "Send a synthetic status update notification to a Garimpo customer.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer identifier (for example, CUST-1001)."
+          },
+          "subject": {
+            "type": "string",
+            "description": "Notification subject line."
+          },
+          "message": {
+            "type": "string",
+            "description": "Notification body text."
+          },
+          "channel": {
+            "type": "string",
+            "description": "Delivery channel (email, sms, or push).",
+            "default": "email"
+          }
+        },
+        "required": [
+          "customer_id",
+          "subject",
+          "message"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "create_support_ticket_note",
+      "description": "Append an internal support ticket note for an order to the audit log.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Order identifier (for example, ORD-2026-4102)."
+          },
+          "summary": {
+            "type": "string",
+            "description": "Concise summary of the support action taken."
+          },
+          "category": {
+            "type": "string",
+            "description": "Support category (for example, general, refunds, warranty, shipping).",
+            "default": "general"
+          }
+        },
+        "required": [
+          "order_id",
+          "summary"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_notifications",
+      "description": "List all notifications previously recorded for a customer.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer identifier (for example, CUST-1001)."
+          }
+        },
+        "required": [
+          "customer_id"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

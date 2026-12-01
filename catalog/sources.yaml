@@ -42,7 +42,7 @@ sources:
       base_url: https://backstage.example.com   # https only
       token_env: ESMERALDA_BACKSTAGE_TOKEN      # env or ~/.config/esmeralda/env (or token_secret: <secret version>)
       component_types: [agent, mcp-server, service]
-      # team_map: { mortgage-squad: ai-coe }    # Backstage group -> catalog team (default: same name)
+      # team_map: { store-ops-squad: ai-coe }   # Backstage group -> catalog team (default: same name)
 
   # Team attribution from the labels of the environment's projects (attribution only: never callers,
   # teams or cost centres). `esmeralda catalog fetch --env <env> --source project-labels` writes

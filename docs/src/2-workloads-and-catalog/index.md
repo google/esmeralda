@@ -5,7 +5,7 @@ description: "The workloads of a governed multi-agent platform: ADK and A2A agen
 
 # 1.0 Workloads, Catalog & Gateways — Overview (Layer 5)
 
-In the [Overview](../index.md), our loan officer asked a simple question: ***"Can you verify Julian Sterling's income?"***
+In the [Overview](../index.md), our support agent asked a simple question: ***"What is the status of order ORD-2026-4102?"***
 
 Before we look at the security checkpoints (Section 2) or the cloud landing zone beneath the floor (Section 3), **Section 1 introduces the cast of workloads on stage (`layer-5-workloads`)**—the agents, tool microservices, and private front door that collaborate to answer that question—and shows how a single declarative **service catalog** (`catalog` in `env.yaml`) wires them together without coupling the teams that build them.
 
@@ -13,15 +13,15 @@ Before we look at the security checkpoints (Section 2) or the cloud landing zone
 
 ## 1. Four Teams, One Seamless Conversation
 
-Imagine how a traditional bank processes Julian Sterling's mortgage application. A customer relationship manager takes the borrower's request, hands the file to a specialized mortgage underwriter, and the underwriter checks three internal systems: the document vault (W-2s and tax returns), the payroll verification service, and corporate email.
+Imagine how a traditional bank processes Garimpo's order support request (`ORD-2026-4102`). A customer relationship manager takes the borrower's request, hands the file to a specialized mortgage underwriter, and the underwriter checks three internal systems: the document vault (W-2s and tax returns), the payroll verification service, and corporate email.
 
 Esmeralda mirrors that exact organizational structure in software. Instead of cramming every prompt, database credential, and API integration into one giant "Mega-Agent," **Layer 5 splits the work across four independent tracks**, each living in its own isolated GCP project:
 
-| Track / Team | Role in Julian Sterling's Request | GCP Project | Layer 5 Units |
+| Track / Team | Role in Camila Rocha's Request | GCP Project | Layer 5 Units |
 | :--- | :--- | :--- | :--- |
-| **CX Product Team** | Owns the customer conversation. Builds the **orchestrator** agent (`cx-mortgage-orchestrator`, Google ADK) that greets the loan officer and delegates specialized work. | `esm-<env>-cx-agents-<sfx>` | `agents/cx-mortgage-orchestrator` |
-| **AI CoE Team** | Owns reusable domain intelligence. Builds the **mortgage specialist** (`ai-coe-mortgage-specialist`), published over the **Agent-to-Agent (A2A)** protocol so any business unit can invoke it. | `esm-<env>-ai-coe-agents-<sfx>` | `agents/ai-coe-mortgage-specialist` |
-| **Backend / MCP Tools Team** | Wraps core enterprise systems as standardized **Model Context Protocol (MCP)** microservices on private Cloud Run. | `esm-<env>-mcps-<sfx>` | `services/legacy-dms`, `services/income-verification`, `services/corporate-email` |
+| **CX Product Team** | Owns the customer conversation. Builds the **orchestrator** agent (`support-assistant`, Google ADK) that greets the support agent and delegates specialized work. | `esm-<env>-cx-agents-<sfx>` | `agents/support-assistant` |
+| **AI CoE Team** | Owns reusable domain intelligence. Builds the **order operations specialist** (`order-ops-specialist`), published over the **Agent-to-Agent (A2A)** protocol so any business unit can invoke it. | `esm-<env>-ai-coe-agents-<sfx>` | `agents/order-ops-specialist` |
+| **Backend / MCP Tools Team** | Wraps core enterprise systems as standardized **Model Context Protocol (MCP)** microservices on private Cloud Run. | `esm-<env>-mcps-<sfx>` | `services/customers`, `services/orders`, `services/notifications` |
 | **Gateway / PlatformOps Team** | Operates the private front door (**entry point** at `*.esmeralda.internal`), routing traffic via the built-in `direct` backend or optional adapters (`envoy`, `apigee`). | `esm-<env>-gateway-<sfx>` | `entrypoint`, `gateways/direct`, `gateways/envoy` |
 
 > [!NOTE]
@@ -32,7 +32,7 @@ Neither agent team needs network peering or IAM admin rights in the other's proj
 ```mermaid
 flowchart TB
     subgraph CX["CX Team Project (modules/5-workloads/agents/adk-agent)"]
-        Orch["cx-mortgage-orchestrator<br/>(Reasoning Engine, BYOC)"]
+        Orch["support-assistant<br/>(Reasoning Engine, BYOC)"]
     end
 
     AGW["Central Agent Gateway<br/>(Governance Project, Layer 4)"]
@@ -46,18 +46,18 @@ flowchart TB
     end
 
     subgraph CoE["AI CoE Team Project (modules/5-workloads/agents/a2a-agent)"]
-        Spec["ai-coe-mortgage-specialist<br/>(Reasoning Engine, BYOC)"]
+        Spec["order-ops-specialist<br/>(Reasoning Engine, BYOC)"]
         DB[(Cloud SQL Postgres)]
         Spec -.-> DB
     end
 
     subgraph MCPServers["MCPs Project (modules/5-workloads/services/* + serverless NEGs)"]
-        M1["corporate-email"]
-        M2["income-verification"]
-        M3["legacy-dms"]
+        M1["notifications"]
+        M2["orders"]
+        M3["customers"]
     end
 
-    Orch ==>|"1. A2A: ai-coe-mortgage-specialist.esmeralda.internal"| AGW
+    Orch ==>|"1. A2A: order-ops-specialist.esmeralda.internal"| AGW
     Spec ==>|"2. MCP: #60;svc#62;.esmeralda.internal/mcp"| AGW
     AGW ==> EP
     PSC ==>|"Host + path rewrite, caller's access token"| Spec
@@ -72,8 +72,8 @@ Why separate orchestrators, specialists, MCP tools, and gateways into distinct L
 
 | Decision | Why We Made It | What We Avoided |
 | :--- | :--- | :--- |
-| **ADR-04: Standalone MCP Microservices Instead of In-Process Python Functions** | Exposes every enterprise connector (`legacy-dms`, `income-verification`, `corporate-email`) as an independent FastMCP service on Cloud Run that scales to zero and has its own IAM invoker list and `Agent Registry` entry. | Redeploying and re-evaluating the entire AI agent every time a backend SQL query or API schema changes; granting the agent raw database credentials. |
-| **ADR-05: Multi-Agent Delegation (A2A) Over a Single Mega-Prompt** | Splits customer conversation (`cx-mortgage-orchestrator`) from domain underwriting (`ai-coe-mortgage-specialist`) using the open A2A protocol and published Agent Cards. | Context-window pollution, inflated token costs, degraded tool-selection accuracy, and duplicate underwriting logic across multiple customer channels. |
+| **ADR-04: Standalone MCP Microservices Instead of In-Process Python Functions** | Exposes every enterprise connector (`knowledge-base`, `orders`, `customers`, `refunds`, `notifications`) as an independent FastMCP service on Cloud Run that scales to zero and has its own IAM invoker list and `Agent Registry` entry. | Redeploying and re-evaluating the entire AI agent every time a backend SQL query or API schema changes; granting the agent raw database credentials. |
+| **ADR-05: Multi-Agent Delegation (A2A) Over a Single Mega-Prompt** | Splits customer conversation (`support-assistant`) from domain order operations (`order-ops-specialist`) using the open A2A protocol and published Agent Cards. | Context-window pollution, inflated token costs, degraded tool-selection accuracy, and duplicate underwriting logic across multiple customer channels. |
 | **ADR-06: Automated VPC-Internal Database Bootstrapping** | Provisions the specialist's private Cloud SQL PostgreSQL instance alongside an ephemeral VPC-bound Cloud Run Job (`<agent>-db-bootstrap-<env>`) that grants IAM database privileges automatically during deployment. | Public database IPs, manual `psql` steps from developer laptops, or long-lived bastion VMs. |
 | **Declarative Service Catalog (`catalog` in `env.yaml`)** | Defines every private host, its workload kind (`mcp`, `a2a`, `adk`), its credential type (`id` vs `access`), its health probe, and its authorized `callers` in one file. | Scattering hostname mappings, IAM invoker bindings, and smoke-test scripts across dozens of unrelated Terraform files. |
 
@@ -85,8 +85,8 @@ Why separate orchestrators, specialists, MCP tools, and gateways into distinct L
 
 When you deploy Layer 5 (`uv run esmeralda deploy --layer 5 --env dev`, shortcut `make deploy-workloads ENV=dev`), the CLI applies every enabled unit one by one in the order derived from their Terragrunt dependency blocks, each through the destroy guard, and stops at the first failure. The order has six stages:
 
-1. **AI Reasoning Engines** (`agents/ai-coe-mortgage-specialist`, `agents/cx-mortgage-orchestrator`) — Deploys the BYOC containers on Vertex AI Agent Runtime, binds them to the Layer 4 Central Agent Gateway, and registers the specialist's `A2A_AGENT_CARD`.
-2. **MCP Tool Services** (`services/{legacy-dms,income-verification,corporate-email}`) — Deploys the private Cloud Run containers and registers their `TOOL_SPEC` schemas (`tools.json`) in the central **Agent Registry**. They come after the agents because they read each agent's identity for `run.invoker` and their caller guard.
+1. **AI Reasoning Engines** (`agents/order-ops-specialist`, `agents/support-assistant`) — Deploys the BYOC containers on Vertex AI Agent Runtime, binds them to the Layer 4 Central Agent Gateway, and registers the specialist's `A2A_AGENT_CARD`.
+2. **MCP Tool Services** (`services/{customers,orders,notifications}`) — Deploys the private Cloud Run containers and registers their `TOOL_SPEC` schemas (`tools.json`) in the central **Agent Registry**. They come after the agents because they read each agent's identity for `run.invoker` and their caller guard.
 3. **Gateway Backends** (`gateways/direct` always, plus any enabled adapter in `gateways.enabled` such as `gateways/envoy`) — Creates the serverless NEGs and Private Service Connect NEGs pointing at the deployed services and agent engine IDs.
 4. **Private Entry Point** (`entrypoint`) — Configures the internal HTTPS load balancer (`*.esmeralda.internal`) using the reserved IP and DNS zone from Layer 2 and the internal Root CA leaf certificate from Layer 3.
 5. **Verification Test VM** (`test-vm`) — Provisions the private IAP-tunneled runner VM used by `uv run esmeralda verify` (`make test-gateway`) to probe every catalog route from inside the Shared VPC.
@@ -103,17 +103,17 @@ You can inspect, test, build, deploy, and verify every Layer 5 workload directly
 uv run esmeralda units --env dev
 uv run esmeralda status --env dev
 
-# Run Julian Sterling's underwriting query locally (--local-mcp starts and stops the local MCP servers)
-uv run esmeralda query --agent-dir apps/agents/cx-mortgage-orchestrator --local-mcp \
-  "Can you verify Julian Sterling's income?"
+# Run Camila Rocha's order support query locally (--local-mcp starts and stops the local MCP servers)
+uv run esmeralda query --agent-dir apps/agents/support-assistant --local-mcp \
+  "What is the status of order ORD-2026-4102?"
 
 # Plan or apply a specific Layer 5 workload unit (with destroy-guard protection)
-uv run esmeralda plan layer-5-workloads/services/income-verification --env dev
-uv run esmeralda apply layer-5-workloads/services/income-verification --env dev
+uv run esmeralda plan layer-5-workloads/services/orders --env dev
+uv run esmeralda apply layer-5-workloads/services/orders --env dev
 
 # Build and push one image, then deploy its unit
-uv run esmeralda build income-verification-api
-uv run esmeralda deploy services/income-verification --env dev
+uv run esmeralda build orders-service
+uv run esmeralda deploy services/orders --env dev
 
 # Plan all of Layer 5 read-only, then deploy it
 uv run esmeralda deploy --layer 5 --env dev --dry-run
@@ -127,13 +127,13 @@ uv run esmeralda verify --env dev
 
 ## Subsections in Section 1
 
-Follow Julian Sterling's request through the five subsections of Section 1:
+Follow Camila Rocha's request through the five subsections of Section 1:
 
 1. **[1.1 Two Teams, Two Agents — Orchestration vs. Specialization (ADK & A2A)](./03-ai-agents-and-database.md)**
-   * Meet `cx-mortgage-orchestrator` (Google ADK) and `ai-coe-mortgage-specialist` (A2A).
+   * Meet `support-assistant` (Google ADK) and `order-ops-specialist` (A2A).
    * Why they live in separate GCP projects, how BYOC on Vertex AI Agent Runtime works, and how the zero-bastion Cloud SQL task store is bootstrapped.
 2. **[1.2 Wrapping Enterprise Systems as MCP Tool Servers](./02-mcp-tool-servers.md)**
-   * Meet `legacy-dms`, `income-verification`, and `corporate-email` on private Cloud Run.
+   * Meet `knowledge-base`, `orders`, `customers`, `refunds`, and `notifications` on private Cloud Run.
    * How `tools.json` contracts register in the Agent Registry, how caller ID tokens flow end-to-end, and how developers test tools locally.
 3. **[1.3 The Private Front Door & Pluggable Gateways](./01-ingress-gateways.md)**
    * How the `*.esmeralda.internal` entry point routes traffic with the built-in `direct` backend (zero extra proxy VMs).

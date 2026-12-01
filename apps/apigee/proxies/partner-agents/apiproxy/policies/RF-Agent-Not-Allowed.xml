@@ -7,7 +7,7 @@
 <RaiseFault name="RF-Agent-Not-Allowed" continueOnError="false" enabled="true">
   <DisplayName>RF-Agent-Not-Allowed</DisplayName>
   <!-- Enforces the server-side partner agent allowlist derived from the service
-       catalog (expose_to_partners = true, e.g. cx-mortgage-orchestrator). Direct
+       catalog (expose_to_partners = true, e.g. support-assistant). Direct
        partner requests to internal specialist agents are rejected at the gateway. -->
   <FaultResponse>
     <Set>

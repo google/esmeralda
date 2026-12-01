@@ -1,0 +1,43 @@
+{
+  "tools": [
+    {
+      "name": "search_policies",
+      "description": "Search Garimpo support policies and FAQs by keyword and optional category.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search keywords (e.g. 'return window', 'refund threshold', 'shipping delay')."
+          },
+          "category": {
+            "type": "string",
+            "description": "Optional policy category filter ('returns', 'refunds', 'warranty', 'shipping', 'privacy', 'cancellation'). Leave empty to search all categories.",
+            "default": ""
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_policy",
+      "description": "Fetch the full text and rules of a Garimpo policy by its ID.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "policy_id": {
+            "type": "string",
+            "description": "Policy identifier (e.g. 'POL-RETURNS', 'POL-REFUNDS', 'POL-WARRANTY', 'POL-SHIPPING', 'POL-PRIVACY', 'POL-CANCELLATION')."
+          }
+        },
+        "required": [
+          "policy_id"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

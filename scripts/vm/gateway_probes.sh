@@ -21,7 +21,8 @@
 #   ENTRY_IP       entry point IP (every request is pinned to it with --resolve)
 #   ROUTES         one "<host> <probe> <token> <backend>" line per catalog host
 #   CA_PEM         internal Root CA certificate (PEM)
-#   QUERY_BODY     body of `query` probes (the ADK request `esmeralda query --url` sends)
+#   QUERY_BODY     default body of `query` probes (the ADK request `esmeralda query --url` sends)
+#   QUERY_BODIES   optional JSON object mapping <host> -> request body for `query` probes (falls back to QUERY_BODY)
 #   PROBE_SA       unregistered-caller probe identity (empty: skip the unregistered-caller probes)
 #   MISMATCH_MODE  catalog attribution policy declared_mismatch (reject | bill_own_team)
 #   UNMAPPED_MODE  catalog attribution policy unmapped_caller (deny | flag)
@@ -95,6 +96,30 @@ print(" ".join(texts[-1].split())[:120])
 PY
 }
 
+# Selects the per-host JSON body for `query` probes from QUERY_BODIES when provided, falling back to QUERY_BODY.
+query_body_for() {
+  local target_host="$1"
+  if [ -n "${QUERY_BODIES:-}" ]; then
+    python3 - "${target_host}" "${QUERY_BODIES}" "${QUERY_BODY}" <<'PY'
+import json, sys
+host, bodies_raw, fallback = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    bodies = json.loads(bodies_raw)
+except ValueError:
+    bodies = {}
+body = bodies.get(host) if isinstance(bodies, dict) else None
+if isinstance(body, dict):
+    print(json.dumps(body, separators=(",", ":"), ensure_ascii=False))
+elif isinstance(body, str) and body:
+    print(body)
+else:
+    print(fallback)
+PY
+  else
+    printf '%s\n' "${QUERY_BODY}"
+  fi
+}
+
 METADATA="http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default"
 while read -r host probe kind backend; do
   [ -n "${host}" ] || continue
@@ -114,8 +139,10 @@ while read -r host probe kind backend; do
     mcp) code="$(curl "${args[@]}" -X POST -H 'Content-Type: application/json' \
            -H 'Accept: application/json, text/event-stream' -d "${MCP_INIT}" "https://${host}/mcp" 2>"${WORK}/err")" ;;
     a2a) code="$(curl "${args[@]}" "https://${host}/v1/card" 2>"${WORK}/err")" ;;
-    query) code="$(curl "${args[@]}" -m 120 -X POST -H 'Content-Type: application/json' \
-             -d "${QUERY_BODY}" "https://${host}/api/stream_reasoning_engine" 2>"${WORK}/err")" ;;
+    query)
+      qbody="$(query_body_for "${host}")"
+      code="$(curl "${args[@]}" -m 120 -X POST -H 'Content-Type: application/json' \
+             -d "${qbody}" "https://${host}/api/stream_reasoning_engine" 2>"${WORK}/err")" ;;
     *)   code="$(curl "${args[@]}" "https://${host}/" 2>"${WORK}/err")" ;;
   esac
   code="${code:-000}"

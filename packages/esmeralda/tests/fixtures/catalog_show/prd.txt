@@ -1,48 +1,68 @@
 📇 Catalog 'prd' · policy: unmapped_caller=deny, declared_mismatch=reject
 
-🎯 ai-coe-mortgage-specialist · a2a · owner ai-coe
-   agents/ai-coe-mortgage-specialist · route: direct
-   caller                    identity          via     pays (team / cost centers)  extras
-   cx-mortgage-orchestrator  workload (agent)  direct  cx / cc-cx-br, cc-cx-mx     [enforced]
-   test-vm                   service_account   direct  platform / cc-platform      [enforced]
-
-🎯 corporate-email · mcp · owner ai-coe
-   services/corporate-email · route: direct
-   caller                      identity          via     pays (team / cost centers)  extras
-   ai-coe-mortgage-specialist  workload (agent)  direct  ai-coe / cc-ai-coe          [enforced]
-   test-vm                     service_account   direct  platform / cc-platform      [enforced]
-
-🎯 cx-mortgage-orchestrator · adk · owner cx
-   agents/cx-mortgage-orchestrator · route: direct
-   (no callers)
+🎯 customers · mcp · owner ai-coe
+   services/customers · route: direct
+   caller                identity          via     pays (team / cost centers)  extras
+   order-ops-specialist  workload (agent)  direct  ai-coe / cc-ai-coe          [enforced]
+   test-vm               service_account   direct  platform / cc-platform      [enforced]
 
 🎯 example-core-banking · http · owner platform
    https://core-banking.example.com · route: apigee · [example] [not compiled]
-   caller                      identity          via     pays (team / cost centers)  extras
-   ai-coe-mortgage-specialist  workload (agent)  apigee  ai-coe / cc-ai-coe          product=tier-internal
-                                                                                     [declared only]
-   aws-underwriter             federated         apigee  example-cloud-underwriting  product=tier-premium
-                                                         / cc-underwriting-example   [declared only]
+   caller                identity          via     pays (team / cost centers)  extras
+   order-ops-specialist  workload (agent)  apigee  ai-coe / cc-ai-coe          product=tier-internal [declared only]
+   aws-underwriter       federated         apigee  example-cloud-underwriting  product=tier-premium [declared only]
+                                                   / cc-underwriting-example
+
+🎯 factory-llm · model · owner factory
+   https://aiplatform.googleapis.com · route: apigee · [example] [not compiled]
+   caller                identity         via     pays (team / cost centers)     extras
+   esmeralda-builder     service_account  apigee  factory / cc-platform-factory  quota=120000tpm,60rpm [declared only]
+   esmeralda-reviewer    service_account  apigee  factory / cc-platform-factory  quota=60000tpm,30rpm [declared only]
+   esmeralda-lead        service_account  apigee  factory / cc-platform-factory  quota=200000tpm,90rpm [declared only]
+   esmeralda-dev-tester  service_account  apigee  factory / cc-platform-factory  quota=80000tpm,40rpm [declared only]
 
 🎯 gemini-flash · model · owner platform
    https://aiplatform.googleapis.com · route: direct · registry: Google API entry (agents opt in via google_apis)
-   caller                      identity          via     pays (team / cost centers)  extras
-   ai-coe-mortgage-specialist  workload (agent)  direct  ai-coe / cc-ai-coe          [enforced]
-   cx-mortgage-orchestrator    workload (agent)  direct  cx / cc-cx-br, cc-cx-mx     [enforced]
+   caller                identity          via     pays (team / cost centers)  extras
+   order-ops-specialist  workload (agent)  direct  ai-coe / cc-ai-coe          [enforced]
+   support-assistant     workload (agent)  direct  cx / cc-cx-br, cc-cx-mx     [enforced]
 
-🎯 income-verification · mcp · owner ai-coe
-   services/income-verification · route: direct
-   caller                      identity          via     pays (team / cost centers)  extras
-   ai-coe-mortgage-specialist  workload (agent)  direct  ai-coe / cc-ai-coe          [enforced]
-   test-vm                     service_account   direct  platform / cc-platform      [enforced]
+🎯 knowledge-base · mcp · owner ai-coe
+   services/knowledge-base · route: direct
+   caller                identity          via     pays (team / cost centers)  extras
+   support-assistant     workload (agent)  direct  cx / cc-cx-br, cc-cx-mx     [enforced]
+   order-ops-specialist  workload (agent)  direct  ai-coe / cc-ai-coe          [enforced]
+   test-vm               service_account   direct  platform / cc-platform      [enforced]
 
-🎯 legacy-dms · mcp · owner ai-coe
-   services/legacy-dms · route: direct
-   caller                      identity          via     pays (team / cost centers)  extras
-   ai-coe-mortgage-specialist  workload (agent)  direct  ai-coe / cc-ai-coe          [enforced]
-   test-vm                     service_account   direct  platform / cc-platform      [enforced]
+🎯 notifications · mcp · owner ai-coe
+   services/notifications · route: direct
+   caller                identity          via     pays (team / cost centers)  extras
+   order-ops-specialist  workload (agent)  direct  ai-coe / cc-ai-coe          [enforced]
+   test-vm               service_account   direct  platform / cc-platform      [enforced]
 
-Summary: 7 targets · 12 grants · 1 example
+🎯 order-ops-specialist · a2a · owner ai-coe
+   agents/order-ops-specialist · route: direct
+   caller             identity          via     pays (team / cost centers)  extras
+   support-assistant  workload (agent)  direct  cx / cc-cx-br, cc-cx-mx     [enforced]
+   test-vm            service_account   direct  platform / cc-platform      [enforced]
+
+🎯 orders · mcp · owner ai-coe
+   services/orders · route: direct
+   caller                identity          via     pays (team / cost centers)  extras
+   order-ops-specialist  workload (agent)  direct  ai-coe / cc-ai-coe          [enforced]
+   test-vm               service_account   direct  platform / cc-platform      [enforced]
+
+🎯 refunds · mcp · owner ai-coe
+   services/refunds · route: direct
+   caller                identity          via     pays (team / cost centers)  extras
+   order-ops-specialist  workload (agent)  direct  ai-coe / cc-ai-coe          [enforced]
+   test-vm               service_account   direct  platform / cc-platform      [enforced]
+
+🎯 support-assistant · adk · owner cx
+   agents/support-assistant · route: direct
+   (no callers)
+
+Summary: 10 targets · 21 grants · 2 examples
 
 Legend:
   route / via   direct = entry point directly to Cloud Run / Agent Runtime; apigee = Apigee gateway;

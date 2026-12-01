@@ -140,8 +140,8 @@ def test_files_only_catalog_resolved_file_is_byte_identical(env):
 def test_files_only_provenance_is_entry_level_from_files():
     resolved = catalog.resolve(REPO, "dev")
     assert resolved.inventory == {} and resolved.adopted == {}
-    assert resolved.provenance["targets.legacy-dms"] == {
-        "source": "catalog-files", "origin": "catalog/teams/ai-coe/mcp/legacy-dms.yaml",
+    assert resolved.provenance["targets.orders"] == {
+        "source": "catalog-files", "origin": "catalog/teams/ai-coe/mcp/orders.yaml",
     }
     assert all(key.count(".") == 1 for key in resolved.provenance), "files-only: no field-level provenance"
     assert {r["source"] for r in resolved.provenance.values()} <= {"catalog-files", "environments/dev.yaml"}
@@ -301,9 +301,9 @@ def test_pin_adopts_and_fills_unset_inventory_fields(repo, adapter):
 
 
 def test_name_match_without_pin_is_an_error(repo, adapter):
-    adapter("agent_registry", _inject("inventory", "legacy-dms", {"kind": "mcp", "description": "squat"}))
+    adapter("agent_registry", _inject("inventory", "orders", {"kind": "mcp", "description": "squat"}))
     _add_source(repo, "registry", "agent_registry")
-    assert "registry: inventory.legacy-dms has the name of catalog target 'legacy-dms'" in _problems(repo)
+    assert "registry: inventory.orders has the name of catalog target 'orders'" in _problems(repo)
 
 
 def test_pinned_id_missing_from_the_source_is_an_error(repo, adapter):

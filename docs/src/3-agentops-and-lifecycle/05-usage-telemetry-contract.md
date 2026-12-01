@@ -28,17 +28,17 @@ wherever they exist.
   "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
   "span_id": "00f067aa0ba902b7",
   "source": "workload",
-  "workload": {"name": "ai-coe-mortgage-specialist", "team": "ai-coe", "runtime": "agent_engine",
+  "workload": {"name": "order-ops-specialist", "team": "ai-coe", "runtime": "agent_engine",
                "framework": "adk", "cloud": "gcp"},
   "caller": {"verified": false,
-             "declared": {"project_id": "example-cx-project", "agent_name": "cx_mortgage_orchestrator"}},
+             "declared": {"project_id": "example-cx-project", "agent_name": "support_assistant"}},
   "gen_ai": {"system": "gcp.vertex_ai", "operation.name": "generate_content",
              "request.model": "gemini-flash", "response.model": "gemini-flash-001",
              "usage.input_tokens": 1840, "usage.output_tokens": 312,
              "usage.cached_tokens": 1024, "usage.reasoning_tokens": 96,
-             "agent.name": "mortgage_specialist", "conversation.id": "session-julian-sterling-001"},
+             "agent.name": "order_ops_specialist", "conversation.id": "session-ord-2026-4102"},
   "status": "ok",
-  "dimensions": {"loan_product": "fixed_30y"},
+  "dimensions": {"support_category": "order_status"},
   "latency_ms": 1432.5
 }
 ```
@@ -151,10 +151,10 @@ usage.record_llm_call(
     output_tokens=312,
     cached_tokens=1024,
     latency_ms=1432.5,
-    dimensions={"loan_product": "fixed_30y"},
+    dimensions={"support_category": "order_status"},
 )
-usage.record_tool_call(name="verify_income", server="income-verification", status="ok", duration_ms=218.4)
-usage.record_agent_invocation(agent_name="mortgage_specialist", latency_ms=4105.0)
+usage.record_tool_call(name="get_order", server="orders", status="ok", duration_ms=218.4)
+usage.record_agent_invocation(agent_name="order_ops_specialist", latency_ms=4105.0)
 ```
 
 The module functions use a process-wide `UsageRecorder`; create your own to choose the transport,

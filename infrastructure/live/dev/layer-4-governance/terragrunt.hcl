@@ -55,7 +55,9 @@ inputs = {
   # Agents that stream BigQuery Agent Analytics events (plugin with create_views=False): Terraform creates
   # the per-event-type views over their <agent>_events tables. A table appears on the agent's first
   # start; the views follow on the next apply of this unit.
-  agent_event_tables = ["ai_coe_mortgage_specialist_events"]
+  agent_event_tables = [
+    "order_ops_specialist_events",
+  ]
 
   # Envoy ingress gateway alerts (5xx ratio, token fetch failures) when envoy is in gateways.enabled
   ingress_gateway_service_name = contains(local.env_vars.locals.gateways.enabled, "envoy") ? "envoy-gateway-${local.env_vars.locals.environment}" : ""
@@ -67,8 +69,6 @@ inputs = {
   vpc_name             = element(split("/", dependency.networking.outputs.network_id), 4)
   internal_root_ca_pem = dependency.security.outputs.internal_ca_cert_pem
   agent_invoker_sa_emails = [
-    dependency.security.outputs.cx_mortgage_orchestrator_sa_email,
-    dependency.security.outputs.ai_coe_mortgage_specialist_sa_email,
     dependency.security.outputs.test_vm_sa_email
   ]
   agent_project_ids = [

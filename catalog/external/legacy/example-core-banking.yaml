@@ -13,7 +13,7 @@ gateway: apigee
 example: true
 
 callers:
-  ai-coe-mortgage-specialist: { gateway: apigee, product: tier-internal }
+  order-ops-specialist: { gateway: apigee, product: tier-internal }
   aws-underwriter: { gateway: apigee, product: tier-premium }
 
 observability:

@@ -103,35 +103,71 @@ resource "google_project_service_identity" "agentplatform_sa" {
 }
 
 # --------------------------------------------------------------------
-# B. Core AI Platform Agent Identity (A2A Legacy Runtime Fallback SA)
+# B. AI CoE & CX Agent Runtime Robot Permissions
 # --------------------------------------------------------------------
-# Always provisioned so Layer 4/5 IAM consumers receive a valid service account email,
-# with zero destruction of SAs in use. Runtime IAM roles are gated by enable_agent_identity = false.
-resource "google_service_account" "ai_coe_mortgage_specialist_sa" {
-  account_id   = "sa-ai-coe-mortgage-spec-${var.environment}"
-  display_name = "AI CoE Mortgage Specialist Agent Workload Service Account"
-  project      = var.ai_coe_agents_project_id
+# Forget the legacy mortgage fallback service accounts and their bindings from Layer 3 state
+# without destroying the live remote objects during this cutover release.
+removed {
+  from = google_service_account.ai_coe_mortgage_specialist_sa
+  lifecycle {
+    destroy = false
+  }
 }
 
-# Legacy SA runtime roles (gated by enable_agent_identity = false).
-resource "google_project_iam_member" "ai_coe_mortgage_specialist_roles" {
-  for_each = var.enable_agent_identity ? toset([
-    "roles/logging.logWriter",
-    ]) : toset([
-    "roles/aiplatform.user",
-    "roles/logging.logWriter",
-    "roles/monitoring.metricWriter",
-    "roles/cloudtrace.agent",
-    "roles/telemetry.writer",
-    "roles/storage.objectAdmin",
-    "roles/serviceusage.serviceUsageConsumer",
-    "roles/browser",
-    "roles/cloudapiregistry.viewer",
-    "roles/iam.serviceAccountTokenCreator"
-  ])
-  project = var.ai_coe_agents_project_id
-  role    = each.key
-  member  = "serviceAccount:${google_service_account.ai_coe_mortgage_specialist_sa.email}"
+removed {
+  from = google_project_iam_member.ai_coe_mortgage_specialist_roles
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = google_service_account_iam_member.ai_coe_mortgage_specialist_token_creator
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = google_compute_subnetwork_iam_member.ai_coe_mortgage_specialist_subnet_user
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = google_service_account.cx_mortgage_orchestrator_sa
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = google_project_iam_member.cx_mortgage_orchestrator_roles
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = google_service_account_iam_member.cx_mortgage_orchestrator_token_creator
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = google_compute_subnetwork_iam_member.cx_mortgage_orchestrator_subnet_user
+  lifecycle {
+    destroy = false
+  }
+}
+
+removed {
+  from = google_service_account_iam_member.cx_mortgage_orchestrator_impersonates_ai_coe_mortgage_specialist
+  lifecycle {
+    destroy = false
+  }
 }
 
 # Allow Vertex AI Reasoning Engine robots to act as A2A Service Account and create tokens
@@ -156,48 +192,6 @@ resource "google_project_iam_member" "ai_coe_agents_vertex_token_creator" {
   member  = each.value
 }
 
-# Grant Token Creator on the SA so it and Vertex AI agents can generate OIDC tokens via IAM API
-resource "google_service_account_iam_member" "ai_coe_mortgage_specialist_token_creator" {
-  for_each = var.enable_agent_identity ? toset([]) : toset([
-    "serviceAccount:${google_service_account.ai_coe_mortgage_specialist_sa.email}",
-    "serviceAccount:service-${data.google_project.ai_coe_agents.number}@gcp-sa-aiplatform-re.iam.gserviceaccount.com",
-    "serviceAccount:service-${data.google_project.ai_coe_agents.number}@gcp-sa-aiplatform.iam.gserviceaccount.com"
-  ])
-  service_account_id = google_service_account.ai_coe_mortgage_specialist_sa.name
-  role               = "roles/iam.serviceAccountTokenCreator"
-  member             = each.value
-}
-
-# --------------------------------------------------------------------
-# C. CX mortgage orchestrator identity (Legacy Runtime Fallback SA)
-# --------------------------------------------------------------------
-# Always provisioned so Layer 4/5 IAM consumers always receive a valid service account email,
-# with zero destruction of SAs in use. Runtime IAM roles are gated by enable_agent_identity = false.
-resource "google_service_account" "cx_mortgage_orchestrator_sa" {
-  account_id   = "sa-cx-mortgage-orch-${var.environment}"
-  display_name = "CX Mortgage Orchestrator Agent Workload Service Account"
-  project      = var.cx_agents_project_id
-}
-
-# Full-parity roles derived from the monolithic test-sa setup (gated by enable_agent_identity = false)
-resource "google_project_iam_member" "cx_mortgage_orchestrator_roles" {
-  for_each = var.enable_agent_identity ? toset([]) : toset([
-    "roles/aiplatform.user",
-    "roles/storage.objectAdmin",
-    "roles/logging.logWriter",
-    "roles/monitoring.metricWriter",
-    "roles/cloudtrace.agent",
-    "roles/serviceusage.serviceUsageConsumer",
-    "roles/telemetry.writer",
-    "roles/browser",
-    "roles/cloudapiregistry.viewer",
-    "roles/iam.serviceAccountTokenCreator"
-  ])
-  project = var.cx_agents_project_id
-  role    = each.key
-  member  = "serviceAccount:${google_service_account.cx_mortgage_orchestrator_sa.email}"
-}
-
 # Allow Vertex AI Reasoning Engine robots to act as Root Service Account and create tokens
 resource "google_project_iam_member" "cx_agents_vertex_sa_user" {
   for_each = toset([
@@ -217,18 +211,6 @@ resource "google_project_iam_member" "cx_agents_vertex_token_creator" {
   project = var.cx_agents_project_id
   role    = "roles/iam.serviceAccountTokenCreator"
   member  = each.value
-}
-
-# Grant Token Creator on the SA so it and Vertex AI agents can generate OIDC tokens via IAM API
-resource "google_service_account_iam_member" "cx_mortgage_orchestrator_token_creator" {
-  for_each = var.enable_agent_identity ? toset([]) : toset([
-    "serviceAccount:${google_service_account.cx_mortgage_orchestrator_sa.email}",
-    "serviceAccount:service-${data.google_project.cx_agents.number}@gcp-sa-aiplatform-re.iam.gserviceaccount.com",
-    "serviceAccount:service-${data.google_project.cx_agents.number}@gcp-sa-aiplatform.iam.gserviceaccount.com"
-  ])
-  service_account_id = google_service_account.cx_mortgage_orchestrator_sa.name
-  role               = "roles/iam.serviceAccountTokenCreator"
-  member             = each.value
 }
 
 # Grant required runtime roles to A2A Reasoning Engine P6SA (-re) robot
@@ -318,16 +300,6 @@ resource "google_project_iam_member" "re_net_host_user" {
 
 
 
-# STRICT SERVICE-TO-SERVICE IMPERSONATION BINDING (Legacy SA fallback):
-# CX mortgage orchestrator may mint ID tokens as the AI CoE mortgage specialist
-# to securely invoke upstream cross-project Reasoning Engines privately.
-resource "google_service_account_iam_member" "cx_mortgage_orchestrator_impersonates_ai_coe_mortgage_specialist" {
-  count              = var.enable_agent_identity ? 0 : 1
-  service_account_id = google_service_account.ai_coe_mortgage_specialist_sa.name
-  role               = "roles/iam.serviceAccountTokenCreator"
-  member             = "serviceAccount:${google_service_account.cx_mortgage_orchestrator_sa.email}"
-}
-
 # --------------------------------------------------------------------
 # D. Test VM Dedicated Identity (For SSH Jumpbox Connectivity Testing)
 # --------------------------------------------------------------------
@@ -381,10 +353,15 @@ resource "google_project_iam_member" "test_vm_mcp_invoker" {
 }
 
 # Grant run.invoker in the AI CoE agents project so operators can trigger bootstrappers or SQL tools
-resource "google_project_iam_member" "test_vm_ai_coe_mortgage_specialist_invoker" {
+resource "google_project_iam_member" "test_vm_ai_coe_agents_invoker" {
   project = var.ai_coe_agents_project_id
   role    = "roles/run.invoker"
   member  = "serviceAccount:${google_service_account.test_vm_sa.email}"
+}
+
+moved {
+  from = google_project_iam_member.test_vm_ai_coe_mortgage_specialist_invoker
+  to   = google_project_iam_member.test_vm_ai_coe_agents_invoker
 }
 
 # Grant Token Creator to the SA on itself so developers can generate identity tokens
@@ -410,29 +387,5 @@ resource "google_service_account_iam_member" "probe_unregistered_test_vm_token_c
   service_account_id = google_service_account.probe_unregistered_sa[0].name
   role               = "roles/iam.serviceAccountTokenCreator"
   member             = "serviceAccount:${google_service_account.test_vm_sa.email}"
-}
-
-# --------------------------------------------------------------------
-# Direct VPC Egress Subnet User Permissions
-# --------------------------------------------------------------------
-
-# Grant Network User role to the A2A Agent Service Account on the backend subnet
-# (used by the a2a-agent Cloud SQL schema_bootstrap job and legacy SA mode)
-resource "google_compute_subnetwork_iam_member" "ai_coe_mortgage_specialist_subnet_user" {
-  project    = var.net_host_project_id
-  region     = var.region
-  subnetwork = var.backend_subnet_id
-  role       = "roles/compute.networkUser"
-  member     = "serviceAccount:${google_service_account.ai_coe_mortgage_specialist_sa.email}"
-}
-
-# Grant Network User role to the CX mortgage orchestrator service account on the backend subnet
-resource "google_compute_subnetwork_iam_member" "cx_mortgage_orchestrator_subnet_user" {
-  count      = var.enable_agent_identity ? 0 : 1
-  project    = var.net_host_project_id
-  region     = var.region
-  subnetwork = var.backend_subnet_id
-  role       = "roles/compute.networkUser"
-  member     = "serviceAccount:${google_service_account.cx_mortgage_orchestrator_sa.email}"
 }
 

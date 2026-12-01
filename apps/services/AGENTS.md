@@ -6,12 +6,12 @@ adapter image (see its `README.md`), not an MCP server.
 
 ## Server conventions
 
-- One directory per server (`corporate-email`, `income-verification`, `legacy-dms`), each a uv workspace member listed in the root `pyproject.toml`.
-- FastMCP app mounted at `/mcp` (streamable HTTP, stateless, JSON responses) inside a Starlette app with a `/health` route; served by uvicorn on port 8080 in the container. Follow `income-verification/main.py`.
+- One directory per server (`knowledge-base`, `orders`, `customers`, `refunds`, `notifications`), each a uv workspace member listed in the root `pyproject.toml`.
+- FastMCP app mounted at `/mcp` (streamable HTTP, stateless, JSON responses) inside a Starlette app with a `/health` route; served by uvicorn on port 8080 in the container. Follow `orders/main.py`.
 - Telemetry through the local `otel_setup.py` (`init_telemetry`, `trace_tool`).
 - `tools.json` lists the tools (`name`, `description`, `inputSchema`). It is published as the server's Agent Registry tool spec, so keep it in sync with the `@mcp.tool()` functions.
 - Unit tests next to the code (`test_main.py` / `test_server.py`), wired into `make test`.
-- Data is synthetic only (e.g. the fictional Sterling applicants). Never add real personal data.
+- Data is synthetic only (e.g. the fictional Garimpo customers such as Camila Rocha). Never add real personal data.
 - `Dockerfile`: `python:3.12-slim`, uv copied from the pinned `ghcr.io/astral-sh/uv` image, `requirements.lock` installed with `--require-hashes`, non-root user. Keep that uv version in sync with `.github/workflows/*.yml`.
 
 ## Deployment contract (`infrastructure/modules/5-workloads/services/<name>/`)
@@ -28,4 +28,4 @@ adapter image (see its `README.md`), not an MCP server.
 1. `apps/services/<name>/` (app, `tools.json`, tests, `pyproject.toml`, `Dockerfile`, `.dockerignore`); add it to the workspace members, then `make lock` and commit `uv.lock`.
 2. Make targets: `build-service-<name>` (and `build-services`), tests in `make test`, ports in `make run-mcp-local` and the agents' `local_env`.
 3. Module + live units (dev and prd) under `layer-5-workloads/services/<name>`, an entry in the gateway's `agent_endpoints` (`probe = "mcp"`), and the `iap-egress` registry list.
-4. Verify: `make test`, `make test-terraform`, then after deploy `make test-gateway ENV=<env>` and a real `make query AGENT=cx-mortgage-orchestrator TARGET=remote ENV=<env>`.
+4. Verify: `make test`, `make test-terraform`, then after deploy `make test-gateway ENV=<env>` and a real `make query AGENT=support-assistant TARGET=remote ENV=<env>`.

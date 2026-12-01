@@ -97,7 +97,7 @@ def test_every_registry_resource_sets_a_description():
 def test_units_pass_the_catalog_descriptions(env):
     """MCP and A2A agent units read their registry description from the compiled catalog."""
     data = _resolved(env)
-    pattern = re.compile(r"^\s*registry_description\s*=\s*try\(local\.(env_vars\.locals\.)?catalog\[local\.name\]"
+    pattern = re.compile(r"^\s*(?:registry_)?description\s*=\s*try\(local\.(env_vars\.locals\.)?catalog\[local\.name\]"
                          r"\.description", re.MULTILINE)
     for entry in data["catalog"].values():
         if entry["kind"] not in ("mcp", "a2a"):

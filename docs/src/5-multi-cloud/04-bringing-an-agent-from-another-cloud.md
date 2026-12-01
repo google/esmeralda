@@ -7,7 +7,7 @@ description: "Worked example: a synthetic underwriting agent on another cloud ca
 
 The previous three subsections introduced the pieces one at a time. Now let's watch them work together on a single, concrete onboarding.
 
-**The scenario (synthetic):** a risk team called **Example Cloud Underwriting** runs an underwriting agent, `aws-underwriter`, on another cloud. It is built with LangGraph and calls its own cloud's models. For mortgage applications like Julian Sterling's, it wants a second opinion from the AI CoE's `ai-coe-mortgage-specialist` before it issues a recommendation.
+**The scenario (synthetic):** a risk team called **Example Cloud Underwriting** runs an underwriting agent, `aws-underwriter`, on another cloud. It is built with LangGraph and calls its own cloud's models. For mortgage applications like Camila Rocha's, it wants a second opinion from the AI CoE's `order-ops-specialist` before it issues a recommendation.
 
 By the end of this walkthrough:
 
@@ -23,8 +23,8 @@ By the end of this walkthrough:
 | :--- | :--- | :--- | :--- |
 | `aws-underwriter` | Another cloud (LangGraph, `runtime: external`) | OIDC token from `https://oidc.example.com`, subject `example-underwriter-role` | Example Cloud Underwriting |
 | Apigee partner front door (`partner.esmeralda.internal`) | Esmeralda gateway project | Apigee's own service identity toward targets | Gateway / Partner team |
-| `ai-coe-mortgage-specialist` | Vertex AI Agent Runtime | SPIFFE Agent Identity | AI CoE |
-| `income-verification`, `legacy-dms` | Private Cloud Run | IAM | AppDev Tools |
+| `order-ops-specialist` | Vertex AI Agent Runtime | SPIFFE Agent Identity | AI CoE |
+| `orders`, `customers`, `refunds`, `notifications` | Private Cloud Run | IAM | AppDev Tools |
 
 ```mermaid
 sequenceDiagram
@@ -32,14 +32,14 @@ sequenceDiagram
     participant UW as aws-underwriter<br/>(another cloud)
     participant IdP as Cloud OIDC issuer<br/>(oidc.example.com)
     participant AX as Apigee partner-agents<br/>(+ cross-cloud shared flow)
-    participant Spec as ai-coe-mortgage-specialist
+    participant Spec as order-ops-specialist
     participant AGW as Central Agent Gateway
     participant MCP as MCP servers
     participant BQ as BigQuery usage views
 
     UW->>IdP: Request workload token (aud = partner front door)
     IdP-->>UW: Signed JWT (iss, sub, aud, exp)
-    UW->>AX: POST /partner/v1/agents/ai-coe-mortgage-specialist/v1/message:send<br/>x-api-key + x-cross-cloud-issuer + x-cross-cloud-token + traceparent
+    UW->>AX: POST /partner/v1/agents/order-ops-specialist/v1/message:send<br/>x-api-key + x-cross-cloud-issuer + x-cross-cloud-token + traceparent
     Note over AX: Strip x-verified-* → VerifyAPIKey → verify JWT via JWKS<br/>→ caller.identity = iss#sub → owner_identity match<br/>→ product allows specialist → LLMTokenQuota
     AX->>Spec: A2A message (Apigee credential, verified identity header, traceparent)
     Spec->>AGW: MCP tool calls (verify income, search documents)
@@ -87,14 +87,14 @@ callers:
 The AI CoE owns its specialist's catalog entry, so the AI CoE decides who may call it. It adds the new caller, pins the gateway and the API product, and caps its token rate:
 
 ```yaml
-# catalog/teams/ai-coe/agents/ai-coe-mortgage-specialist.yaml (excerpt)
-name: ai-coe-mortgage-specialist
+# catalog/teams/ai-coe/agents/order-ops-specialist.yaml (excerpt)
+name: order-ops-specialist
 kind: a2a
 owner_team: ai-coe
-deploy: { unit: agents/ai-coe-mortgage-specialist }
+deploy: { unit: agents/order-ops-specialist }
 serving: { token: access, probe: a2a }
 callers:
-  cx-mortgage-orchestrator: { cost_centers: [cc-cx-br, cc-cx-mx] }
+  support-assistant: { cost_centers: [cc-cx-br, cc-cx-mx] }
   aws-underwriter:
     gateway: apigee
     product: gold
@@ -103,7 +103,7 @@ callers:
   test-vm: {}
 observability:
   usage_sources: [gateway, workload]
-  dimensions: [loan_product]
+  dimensions: [support_category]
 ```
 
 Then they resolve and inspect the result:
@@ -179,13 +179,13 @@ From the other cloud, the request looks like any A2A call, plus three headers:
 
 ```bash
 # Illustrative. Token values are never logged or stored by Esmeralda.
-curl -sS https://partner.esmeralda.internal/partner/v1/agents/ai-coe-mortgage-specialist/v1/message:send \
+curl -sS https://partner.esmeralda.internal/partner/v1/agents/order-ops-specialist/v1/message:send \
   -H "x-api-key: ${UNDERWRITER_API_KEY}" \
   -H "x-cross-cloud-issuer: example-cloud" \
   -H "x-cross-cloud-token: ${WORKLOAD_OIDC_TOKEN}" \
   -H "traceparent: 00-7d3f0a9c41e24b6f8a1c5e2d9b0f4a37-a1b2c3d4e5f60718-01" \
   -H "content-type: application/json" \
-  -d '{"message": {"messageId": "msg-example-001", "role": "user", "parts": [{"text": "Assess the income documents for applicant Julian Sterling."}]}}'
+  -d '{"message": {"messageId": "msg-example-001", "role": "user", "parts": [{"text": "Assess the income documents for applicant Camila Rocha."}]}}'
 ```
 
 ### Step 8: Verify
@@ -221,7 +221,7 @@ One request, three producers, one `trace_id`. First, Apigee's gateway record, wh
   "trace_id": "7d3f0a9c41e24b6f8a1c5e2d9b0f4a37",
   "span_id": "3c9e1b7a5d2f8e40",
   "source": "gateway",
-  "workload": {"name": "ai-coe-mortgage-specialist", "team": "ai-coe", "runtime": "agent_engine", "cloud": "gcp"},
+  "workload": {"name": "order-ops-specialist", "team": "ai-coe", "runtime": "agent_engine", "cloud": "gcp"},
   "caller": {
     "principal": "https://oidc.example.com#example-underwriter-role",
     "team": "example-cloud-underwriting",
@@ -232,7 +232,7 @@ One request, three producers, one `trace_id`. First, Apigee's gateway record, wh
   "http": {
     "request.method": "POST",
     "response.status_code": 200,
-    "route": "/partner/v1/agents/ai-coe-mortgage-specialist/v1/message:send"
+    "route": "/partner/v1/agents/order-ops-specialist/v1/message:send"
   },
   "gen_ai": {"usage.input_tokens": 3920, "usage.output_tokens": 655},
   "status": "ok",
@@ -251,15 +251,15 @@ Next, one of the specialist's own workload records. Its `caller` is only *declar
   "trace_id": "7d3f0a9c41e24b6f8a1c5e2d9b0f4a37",
   "span_id": "5e8a2c4b6d1f3a90",
   "source": "workload",
-  "workload": {"name": "ai-coe-mortgage-specialist", "team": "ai-coe", "runtime": "agent_engine", "framework": "adk", "cloud": "gcp"},
+  "workload": {"name": "order-ops-specialist", "team": "ai-coe", "runtime": "agent_engine", "framework": "adk", "cloud": "gcp"},
   "caller": {"verified": false, "declared": {"agent_name": "aws_underwriter"}},
   "gen_ai": {
     "system": "gcp.vertex_ai", "operation.name": "generate_content",
     "request.model": "gemini-flash", "usage.input_tokens": 1840, "usage.output_tokens": 312,
-    "agent.name": "mortgage_specialist"
+    "agent.name": "order_ops_specialist"
   },
   "status": "ok",
-  "dimensions": {"loan_product": "fixed-30"},
+  "dimensions": {"support_category": "fixed-30"},
   "latency_ms": 1432.5
 }
 ```

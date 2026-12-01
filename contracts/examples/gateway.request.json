@@ -7,13 +7,13 @@
   "span_id": "e457b5a2e4d86bd1",
   "source": "gateway",
   "workload": {
-    "name": "ai-coe-mortgage-specialist",
-    "team": "ai-coe",
+    "name": "support-assistant",
+    "team": "cx",
     "runtime": "agent_engine"
   },
   "caller": {
-    "principal": "partner-app-sterling-lending",
-    "team": "partner-sterling-lending",
+    "principal": "partner-app-garimpo-fulfillment",
+    "team": "partner-garimpo-fulfillment",
     "verified": true,
     "declared": {"cost_center": "cc-partner-001", "country": "us"}
   },
@@ -24,7 +24,7 @@
   "http": {
     "request.method": "POST",
     "response.status_code": 200,
-    "route": "/v1/agents/ai-coe-mortgage-specialist:query"
+    "route": "/v1/agents/support-assistant:query"
   },
   "gen_ai": {
     "usage.input_tokens": 3920,

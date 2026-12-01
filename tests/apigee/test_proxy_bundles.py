@@ -98,12 +98,12 @@ def _preflow(proxy_name: str) -> list[tuple[str, str]]:
 
 
 def test_partner_agents_blocks_agents_outside_the_allowlist() -> None:
-    """Partner probe 2: only cx-mortgage-orchestrator (or an `all` product) passes RF-Agent-Not-Allowed."""
+    """Partner probe 2: only support-assistant (or an `all` product) passes RF-Agent-Not-Allowed."""
     steps = dict(_preflow("partner-agents"))
     assert "RF-Agent-Not-Allowed" in steps, "partner-agents must run RF-Agent-Not-Allowed in its PreFlow"
     condition = steps["RF-Agent-Not-Allowed"]
-    assert '!(proxy.pathsuffix MatchesPath "/cx-mortgage-orchestrator/**")' in condition
-    assert '!(proxy.pathsuffix MatchesPath "/cx-mortgage-orchestrator:*")' in condition
+    assert '!(proxy.pathsuffix MatchesPath "/support-assistant/**")' in condition
+    assert '!(proxy.pathsuffix MatchesPath "/support-assistant:*")' in condition
 
 
 def test_partner_mcp_enforces_the_tool_scope_before_forbidding() -> None:

@@ -134,7 +134,7 @@
     "error_type": {"type": "string", "maxLength": 256},
     "dimensions": {
       "$ref": "#/$defs/string_map",
-      "description": "Business dimensions (e.g. loan_product). Consumers accept a key only if the catalog registers it."
+      "description": "Business dimensions (e.g. support_category). Consumers accept a key only if the catalog registers it."
     },
     "latency_ms": {"$ref": "#/$defs/duration"}
   },

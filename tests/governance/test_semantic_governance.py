@@ -125,46 +125,46 @@ def test_semantic_governance_submodule_validates(tmp_path: pathlib.Path):
 
 
 def test_default_nlc_policies_cover_all_mcp_servers(tmp_path: pathlib.Path):
-    """Default NLC policies govern `corporate-email`, `legacy-dms`, and `income-verification`."""
+    """Default NLC policies govern `notifications`, `orders`, and `refunds`."""
     outputs = evaluate_semantic_governance(tmp_path / "default-nlc")
     assert outputs["enabled"] is True
     assert outputs["policy_secret_id"] == ""
 
     policies = outputs["semantic_governance_policies"]
     assert set(policies.keys()) == {
-        "corporate-email-nlc",
-        "legacy-dms-nlc",
-        "income-verification-nlc",
+        "notifications-nlc",
+        "orders-nlc",
+        "refunds-nlc",
     }
 
-    email_nlc = policies["corporate-email-nlc"]
-    assert email_nlc["target_mcp_server"] == "corporate-email"
-    assert email_nlc["tools"] == ["send_email", "read_email"]
-    assert email_nlc["principal"] == "ai-coe-mortgage-specialist"
-    assert email_nlc["enforcement_mode"] == "ENFORCE"
-    assert any("@megabank.com" in c for c in email_nlc["natural_language_constraints"])
+    notif_nlc = policies["notifications-nlc"]
+    assert notif_nlc["target_mcp_server"] == "notifications"
+    assert notif_nlc["tools"] == ["send_customer_update", "create_support_ticket_note"]
+    assert notif_nlc["principal"] == "order-ops-specialist"
+    assert notif_nlc["enforcement_mode"] == "ENFORCE"
+    assert any("@garimpo.example" in c for c in notif_nlc["natural_language_constraints"])
     assert any(
-        "Social Security Numbers (SSNs)" in c and "XXX-XX-XXXX" in c
-        for c in email_nlc["natural_language_constraints"]
+        "payment card numbers" in c
+        for c in notif_nlc["natural_language_constraints"]
     )
 
-    dms_nlc = policies["legacy-dms-nlc"]
-    assert dms_nlc["target_mcp_server"] == "legacy-dms"
-    assert dms_nlc["tools"] == ["search_documents", "get_document"]
-    assert dms_nlc["principal"] == "ai-coe-mortgage-specialist"
+    orders_nlc = policies["orders-nlc"]
+    assert orders_nlc["target_mcp_server"] == "orders"
+    assert orders_nlc["tools"] == ["get_order", "list_customer_orders", "get_shipment_status"]
+    assert orders_nlc["principal"] == "order-ops-specialist"
     assert any(
-        "initiating user request" in c for c in dms_nlc["natural_language_constraints"]
+        "initiating user request" in c for c in orders_nlc["natural_language_constraints"]
     )
     assert any(
-        "Deny bulk retrieval" in c for c in dms_nlc["natural_language_constraints"]
+        "Deny bulk enumeration" in c for c in orders_nlc["natural_language_constraints"]
     )
 
-    income_nlc = policies["income-verification-nlc"]
-    assert income_nlc["target_mcp_server"] == "income-verification"
-    assert income_nlc["tools"] == ["verify_applicant"]
-    assert income_nlc["principal"] == "ai-coe-mortgage-specialist"
+    refunds_nlc = policies["refunds-nlc"]
+    assert refunds_nlc["target_mcp_server"] == "refunds"
+    assert refunds_nlc["tools"] == ["check_refund_eligibility", "create_refund_request", "cancel_order"]
+    assert refunds_nlc["principal"] == "order-ops-specialist"
     assert any(
-        "first_name and last_name" in c for c in income_nlc["natural_language_constraints"]
+        "check_refund_eligibility" in c for c in refunds_nlc["natural_language_constraints"]
     )
 
 
@@ -174,41 +174,41 @@ def test_uap_bindings_enforce_least_privilege_separation(tmp_path: pathlib.Path)
     uaps = outputs["uap_bindings"]
 
     assert set(uaps.keys()) == {
-        "a2a-ai-coe-mortgage-specialist",
-        "mcp-corporate-email",
-        "mcp-legacy-dms",
-        "mcp-income-verification",
+        "a2a-order-ops-specialist",
+        "mcp-notifications",
+        "mcp-orders",
+        "mcp-refunds",
     }
 
-    a2a_uap = uaps["a2a-ai-coe-mortgage-specialist"]
+    a2a_uap = uaps["a2a-order-ops-specialist"]
     assert a2a_uap["protocol"] == "a2a"
-    assert a2a_uap["target_service"] == "ai-coe-mortgage-specialist"
-    assert a2a_uap["allowed_principals"] == ["cx-mortgage-orchestrator"]
+    assert a2a_uap["target_service"] == "order-ops-specialist"
+    assert a2a_uap["allowed_principals"] == ["support-assistant"]
     assert a2a_uap["role"] == "roles/iap.egressor"
 
     for mcp_key, target_service, policy_ref in (
-        ("mcp-corporate-email", "corporate-email", "corporate-email-nlc"),
-        ("mcp-legacy-dms", "legacy-dms", "legacy-dms-nlc"),
-        ("mcp-income-verification", "income-verification", "income-verification-nlc"),
+        ("mcp-notifications", "notifications", "notifications-nlc"),
+        ("mcp-orders", "orders", "orders-nlc"),
+        ("mcp-refunds", "refunds", "refunds-nlc"),
     ):
         mcp_uap = uaps[mcp_key]
         assert mcp_uap["protocol"] == "mcp"
         assert mcp_uap["target_service"] == target_service
-        assert mcp_uap["allowed_principals"] == ["ai-coe-mortgage-specialist"]
-        assert "cx-mortgage-orchestrator" in mcp_uap["denied_principals"]
+        assert mcp_uap["allowed_principals"] == ["order-ops-specialist"]
+        assert "support-assistant" in mcp_uap["denied_principals"]
         assert mcp_uap["semantic_policy_refs"] == [policy_ref]
 
 
 def test_policy_bundle_json_and_custom_policy_merge(tmp_path: pathlib.Path):
     """`policy_bundle_json` serializes the full bundle and merges custom NLC policies."""
     custom = {
-        "credit-bureau-nlc": {
-            "target_mcp_server": "credit-bureau",
-            "tools": ["pull_soft_credit"],
-            "principal": "ai-coe-mortgage-specialist",
+        "customers-nlc": {
+            "target_mcp_server": "customers",
+            "tools": ["get_customer"],
+            "principal": "order-ops-specialist",
             "enforcement_mode": "DRY_RUN",
             "natural_language_constraints": [
-                "Allow pull_soft_credit only when explicit borrower consent is recorded in the session."
+                "Allow get_customer only for the customer associated with the active support session."
             ],
         }
     }
@@ -219,22 +219,22 @@ def test_policy_bundle_json_and_custom_policy_merge(tmp_path: pathlib.Path):
     bundle = json.loads(outputs["policy_bundle_json"])
     assert bundle["schema_version"] == "geap.semantic-governance/v1"
     assert bundle["environment"] == "prd"
-    assert "credit-bureau-nlc" in bundle["semantic_governance_policies"]
+    assert "customers-nlc" in bundle["semantic_governance_policies"]
     assert (
-        bundle["semantic_governance_policies"]["credit-bureau-nlc"]["enforcement_mode"]
+        bundle["semantic_governance_policies"]["customers-nlc"]["enforcement_mode"]
         == "DRY_RUN"
     )
-    assert "corporate-email-nlc" in bundle["semantic_governance_policies"]
+    assert "notifications-nlc" in bundle["semantic_governance_policies"]
 
 
 def test_wildcard_principal_rejected_by_precondition(tmp_path: pathlib.Path):
     """Wildcard principals (`*` or `/*`) in NLC policies are rejected by the module precondition."""
     bad_custom = {
         "wildcard-nlc": {
-            "target_mcp_server": "corporate-email",
-            "tools": ["send_email"],
+            "target_mcp_server": "notifications",
+            "tools": ["send_customer_update"],
             "principal": "principalSet://iam.googleapis.com/organizations/123/*",
-            "natural_language_constraints": ["Allow send_email to internal domains."],
+            "natural_language_constraints": ["Allow send_customer_update for active orders."],
         }
     }
     with pytest.raises(AssertionError) as exc_info:
@@ -309,7 +309,7 @@ def test_capabilities_integration_and_manifest_output(tmp_path: pathlib.Path):
     assert manifest["enabled"] is True
     assert manifest["schema_version"] == "geap.semantic-governance/v1"
     assert set(manifest["semantic_governance_policies"].keys()) == {
-        "corporate-email-nlc",
-        "legacy-dms-nlc",
-        "income-verification-nlc",
+        "notifications-nlc",
+        "orders-nlc",
+        "refunds-nlc",
     }

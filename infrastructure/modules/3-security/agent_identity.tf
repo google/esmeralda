@@ -17,11 +17,11 @@ module "ai_coe_agents_trust_domain" {
 }
 
 locals {
-  # CX mortgage orchestrator identity PrincipalSet URI format for Vertex AI Reasoning Engine
-  cx_mortgage_orchestrator_identity_principal = module.cx_agents_trust_domain.platform_container_principal_set
+  # CX agents project identity PrincipalSet URI format for Vertex AI Reasoning Engine
+  cx_agents_identity_principal = module.cx_agents_trust_domain.platform_container_principal_set
 
-  # AI CoE mortgage specialist identity PrincipalSet URI format for Vertex AI Reasoning Engine
-  ai_coe_mortgage_specialist_identity_principal = module.ai_coe_agents_trust_domain.platform_container_principal_set
+  # AI CoE agents project identity PrincipalSet URI format for Vertex AI Reasoning Engine
+  ai_coe_agents_identity_principal = module.ai_coe_agents_trust_domain.platform_container_principal_set
 }
 
 # 0. Vertex AI Service Identities for Agent Identity projects
@@ -69,33 +69,33 @@ moved {
 # project-level roles/iam.serviceAccountTokenCreator, which would let them impersonate every service
 # account of their project (in the CX agents project that includes the test VM SA, which can invoke
 # the MCP services).
-resource "google_service_account_iam_member" "cx_mortgage_orchestrator_identity_impersonates_mcp_invoker" {
+resource "google_service_account_iam_member" "cx_agents_identity_impersonates_mcp_invoker" {
   count              = var.legacy_shared_invoker ? 1 : 0
   service_account_id = google_service_account.mcp_invoker_sa.name
   role               = "roles/iam.serviceAccountTokenCreator"
-  member             = local.cx_mortgage_orchestrator_identity_principal
+  member             = local.cx_agents_identity_principal
 }
 
 moved {
   from = google_service_account_iam_member.cx_mortgage_orchestrator_identity_impersonates_mcp_invoker
-  to   = google_service_account_iam_member.cx_mortgage_orchestrator_identity_impersonates_mcp_invoker[0]
+  to   = google_service_account_iam_member.cx_agents_identity_impersonates_mcp_invoker
 }
 
-resource "google_service_account_iam_member" "ai_coe_mortgage_specialist_identity_impersonates_mcp_invoker" {
+resource "google_service_account_iam_member" "ai_coe_agents_identity_impersonates_mcp_invoker" {
   count              = var.legacy_shared_invoker ? 1 : 0
   service_account_id = google_service_account.mcp_invoker_sa.name
   role               = "roles/iam.serviceAccountTokenCreator"
-  member             = local.ai_coe_mortgage_specialist_identity_principal
+  member             = local.ai_coe_agents_identity_principal
 }
 
 moved {
   from = google_service_account_iam_member.ai_coe_mortgage_specialist_identity_impersonates_mcp_invoker
-  to   = google_service_account_iam_member.ai_coe_mortgage_specialist_identity_impersonates_mcp_invoker[0]
+  to   = google_service_account_iam_member.ai_coe_agents_identity_impersonates_mcp_invoker
 }
 
-# 4a. Baseline observability & runtime roles for CX mortgage orchestrator PrincipalSet in the CX agents project
+# 4a. Baseline observability & runtime roles for CX agents PrincipalSet in the CX agents project
 # (roles/aiplatform.user and roles/bigquery.dataEditor are bound in Layer 5 adk-agent to avoid duplicate bindings)
-resource "google_project_iam_member" "cx_mortgage_orchestrator_identity_roles" {
+resource "google_project_iam_member" "cx_agents_identity_roles" {
   for_each = toset([
     "roles/storage.objectAdmin",
     "roles/logging.logWriter",
@@ -109,12 +109,17 @@ resource "google_project_iam_member" "cx_mortgage_orchestrator_identity_roles" {
   ])
   project = var.cx_agents_project_id
   role    = each.key
-  member  = local.cx_mortgage_orchestrator_identity_principal
+  member  = local.cx_agents_identity_principal
 }
 
-# 4b. Baseline observability, DLP & runtime roles for AI CoE mortgage specialist PrincipalSet in the AI CoE agents project
+moved {
+  from = google_project_iam_member.cx_mortgage_orchestrator_identity_roles
+  to   = google_project_iam_member.cx_agents_identity_roles
+}
+
+# 4b. Baseline observability, DLP & runtime roles for AI CoE agents PrincipalSet in the AI CoE agents project
 # (roles/aiplatform.user and roles/bigquery.dataEditor are bound in Layer 5 a2a-agent to avoid duplicate bindings)
-resource "google_project_iam_member" "ai_coe_mortgage_specialist_identity_roles" {
+resource "google_project_iam_member" "ai_coe_agents_identity_roles" {
   for_each = toset([
     "roles/dlp.user",
     "roles/logging.logWriter",
@@ -129,63 +134,19 @@ resource "google_project_iam_member" "ai_coe_mortgage_specialist_identity_roles"
   ])
   project = var.ai_coe_agents_project_id
   role    = each.key
-  member  = local.ai_coe_mortgage_specialist_identity_principal
+  member  = local.ai_coe_agents_identity_principal
+}
+
+moved {
+  from = google_project_iam_member.ai_coe_mortgage_specialist_identity_roles
+  to   = google_project_iam_member.ai_coe_agents_identity_roles
 }
 
 # 5. Per-target IAP egress policies (agentregistry-...) are bound per SPIFFE principal:// in Layer 5 iap-egress.
-resource "google_project_iam_member" "cx_mortgage_orchestrator_iap_egressor" {
+resource "google_project_iam_member" "cx_agents_iap_egressor" {
   # Project-wide roles/iap.egressor is disabled here (scoped only to var.ai_coe_agents_project_id when enabled).
   for_each = toset([])
   project  = each.key
   role     = "roles/iap.egressor"
-  member   = local.cx_mortgage_orchestrator_identity_principal
-}
-
-# Forget duplicate bindings now owned by Layer 5 (adk-agent / a2a-agent) without deleting them in GCP IAM
-moved {
-  from = google_project_iam_member.cx_mortgage_orchestrator_identity_roles["roles/aiplatform.user"]
-  to   = google_project_iam_member.l5_owned_cx_orchestrator_id_aiplatform_user
-}
-
-removed {
-  from = google_project_iam_member.l5_owned_cx_orchestrator_id_aiplatform_user
-  lifecycle {
-    destroy = false
-  }
-}
-
-moved {
-  from = google_project_iam_member.cx_mortgage_orchestrator_identity_roles["roles/bigquery.dataEditor"]
-  to   = google_project_iam_member.l5_owned_cx_orchestrator_id_bq_editor
-}
-
-removed {
-  from = google_project_iam_member.l5_owned_cx_orchestrator_id_bq_editor
-  lifecycle {
-    destroy = false
-  }
-}
-
-moved {
-  from = google_project_iam_member.ai_coe_mortgage_specialist_identity_roles["roles/aiplatform.user"]
-  to   = google_project_iam_member.l5_owned_ai_coe_specialist_id_aiplatform_user
-}
-
-removed {
-  from = google_project_iam_member.l5_owned_ai_coe_specialist_id_aiplatform_user
-  lifecycle {
-    destroy = false
-  }
-}
-
-moved {
-  from = google_project_iam_member.ai_coe_mortgage_specialist_identity_roles["roles/bigquery.dataEditor"]
-  to   = google_project_iam_member.l5_owned_ai_coe_specialist_id_bq_editor
-}
-
-removed {
-  from = google_project_iam_member.l5_owned_ai_coe_specialist_id_bq_editor
-  lifecycle {
-    destroy = false
-  }
+  member   = local.cx_agents_identity_principal
 }

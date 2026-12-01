@@ -68,11 +68,9 @@ dependency "networking" {
 dependency "security" {
   config_path = "../../../layer-3-security"
   mock_outputs = {
-    envoy_sa_email                      = "sa-esmeralda-envoy-mock@mock.iam.gserviceaccount.com"
-    test_vm_sa_email                    = "sa-test-vm-mock@mock.iam.gserviceaccount.com"
-    ai_coe_mortgage_specialist_sa_email = "sa-spec-mock@mock.iam.gserviceaccount.com"
-    cx_mortgage_orchestrator_sa_email   = "sa-orch-mock@mock.iam.gserviceaccount.com"
-    mcp_invoker_sa_email                = "sa-mcp-invoker-mock@mock.iam.gserviceaccount.com"
+    envoy_sa_email       = "sa-esmeralda-envoy-mock@mock.iam.gserviceaccount.com"
+    test_vm_sa_email     = "sa-test-vm-mock@mock.iam.gserviceaccount.com"
+    mcp_invoker_sa_email = "sa-mcp-invoker-mock@mock.iam.gserviceaccount.com"
   }
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
   mock_outputs_merge_strategy_with_state  = "shallow"
@@ -89,8 +87,8 @@ dependency "apigee" {
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
 }
 
-dependency "ai_coe_mortgage_specialist" {
-  config_path = "../../agents/ai-coe-mortgage-specialist"
+dependency "order_ops_specialist" {
+  config_path = "../../agents/order-ops-specialist"
   mock_outputs = {
     engine_id                = "mock-engine-id"
     endpoint_url             = "https://us-central1-aiplatform.googleapis.com/v1beta1/projects/mock/locations/us-central1/reasoningEngines/0"
@@ -99,8 +97,8 @@ dependency "ai_coe_mortgage_specialist" {
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
 }
 
-dependency "cx_mortgage_orchestrator" {
-  config_path = "../../agents/cx-mortgage-orchestrator"
+dependency "support_assistant" {
+  config_path = "../../agents/support-assistant"
   mock_outputs = {
     engine_id                = "mock-engine-id"
     endpoint_url             = "https://us-central1-aiplatform.googleapis.com/v1beta1/projects/mock/locations/us-central1/reasoningEngines/0"
@@ -109,8 +107,8 @@ dependency "cx_mortgage_orchestrator" {
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
 }
 
-dependency "corporate_email" {
-  config_path = "../../services/corporate-email"
+dependency "knowledge_base" {
+  config_path = "../../services/knowledge-base"
   mock_outputs = {
     service_name = "mock-service"
     service_uri  = "https://mock-service.a.run.app"
@@ -118,8 +116,8 @@ dependency "corporate_email" {
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
 }
 
-dependency "income_verification" {
-  config_path = "../../services/income-verification"
+dependency "orders" {
+  config_path = "../../services/orders"
   mock_outputs = {
     service_name = "mock-service"
     service_uri  = "https://mock-service.a.run.app"
@@ -127,8 +125,26 @@ dependency "income_verification" {
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
 }
 
-dependency "legacy_dms" {
-  config_path = "../../services/legacy-dms"
+dependency "customers" {
+  config_path = "../../services/customers"
+  mock_outputs = {
+    service_name = "mock-service"
+    service_uri  = "https://mock-service.a.run.app"
+  }
+  mock_outputs_allowed_terraform_commands = ["validate", "plan"]
+}
+
+dependency "refunds" {
+  config_path = "../../services/refunds"
+  mock_outputs = {
+    service_name = "mock-service"
+    service_uri  = "https://mock-service.a.run.app"
+  }
+  mock_outputs_allowed_terraform_commands = ["validate", "plan"]
+}
+
+dependency "notifications" {
+  config_path = "../../services/notifications"
   mock_outputs = {
     service_name = "mock-service"
     service_uri  = "https://mock-service.a.run.app"
@@ -158,8 +174,8 @@ inputs = {
     [for caller in local.envoy_callers : (
       contains(local.envoy_agent_callers, caller)
       ? (local.legacy_shared_invoker ? "" : {
-        "cx-mortgage-orchestrator"   = dependency.cx_mortgage_orchestrator.outputs.agent_identity_principal
-        "ai-coe-mortgage-specialist" = dependency.ai_coe_mortgage_specialist.outputs.agent_identity_principal
+        "support-assistant"    = dependency.support_assistant.outputs.agent_identity_principal
+        "order-ops-specialist" = dependency.order_ops_specialist.outputs.agent_identity_principal
       }[caller])
       : caller == "apigee-partner-mcp"
       ? (local.apigee_partner ? dependency.apigee.outputs.proxy_runtime_sa_email : "")
@@ -177,11 +193,13 @@ inputs = {
   agent_endpoints = {
     for name, entry in local.env_vars.locals.catalog : name => [
       for unit in [{
-        "agents/ai-coe-mortgage-specialist" = dependency.ai_coe_mortgage_specialist.outputs
-        "agents/cx-mortgage-orchestrator"   = dependency.cx_mortgage_orchestrator.outputs
-        "services/corporate-email"          = dependency.corporate_email.outputs
-        "services/income-verification"      = dependency.income_verification.outputs
-        "services/legacy-dms"               = dependency.legacy_dms.outputs
+        "agents/order-ops-specialist" = dependency.order_ops_specialist.outputs
+        "agents/support-assistant"    = dependency.support_assistant.outputs
+        "services/knowledge-base"     = dependency.knowledge_base.outputs
+        "services/orders"             = dependency.orders.outputs
+        "services/customers"          = dependency.customers.outputs
+        "services/refunds"            = dependency.refunds.outputs
+        "services/notifications"      = dependency.notifications.outputs
         }[entry.unit]] : {
         logical_name = name
         engine_id    = entry.kind == "mcp" ? try(unit.service_name, "") : try(unit.engine_id, "")

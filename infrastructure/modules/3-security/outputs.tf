@@ -7,16 +7,6 @@ output "secrets_key_id" {
   value       = local.resolved_secrets_key_id
 }
 
-output "ai_coe_mortgage_specialist_sa_email" {
-  description = "The email address of the A2A agent service account"
-  value       = google_service_account.ai_coe_mortgage_specialist_sa.email
-}
-
-output "cx_mortgage_orchestrator_sa_email" {
-  description = "The email address of the CX mortgage orchestrator service account"
-  value       = google_service_account.cx_mortgage_orchestrator_sa.email
-}
-
 output "test_vm_sa_email" {
   description = "The email address of the dedicated debugging Test VM service account"
   value       = google_service_account.test_vm_sa.email

@@ -5,11 +5,11 @@ schema_version: 1
 
 teams:
   ai-coe:
-    description: AI Center of Excellence. Owns the mortgage specialist agent and its MCP servers.
+    description: AI Center of Excellence. Owns the order operations specialist agent and its MCP servers.
     cost_centers: [cc-ai-coe]
     country: BR
   cx:
-    description: Customer experience. Owns the customer-facing mortgage orchestrator.
+    description: Customer experience. Owns the customer-facing support assistant orchestrator.
     cost_centers: [cc-cx-br, cc-cx-mx]
     country: BR
   platform:

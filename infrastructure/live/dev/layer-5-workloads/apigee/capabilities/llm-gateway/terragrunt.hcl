@@ -72,18 +72,18 @@ dependency "security" {
 }
 
 # Agents call models as their own Agent Identity (unbound ID tokens, audience https://apigee.<domain>).
-dependency "cx_mortgage_orchestrator" {
-  config_path = "../../../agents/cx-mortgage-orchestrator"
+dependency "support_assistant" {
+  config_path = "../../../agents/support-assistant"
   mock_outputs = {
-    agent_identity_principal = "principal://agents.global.org-0000000000.system.id.goog/resources/aiplatform/projects/000000000000/locations/us-central1/reasoningEngines/mock-cx-mortgage-orchestrator"
+    agent_identity_principal = "principal://agents.global.org-0000000000.system.id.goog/resources/aiplatform/projects/000000000000/locations/us-central1/reasoningEngines/mock-support-assistant"
   }
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
 }
 
-dependency "ai_coe_mortgage_specialist" {
-  config_path = "../../../agents/ai-coe-mortgage-specialist"
+dependency "order_ops_specialist" {
+  config_path = "../../../agents/order-ops-specialist"
   mock_outputs = {
-    agent_identity_principal = "principal://agents.global.org-0000000000.system.id.goog/resources/aiplatform/projects/000000000000/locations/us-central1/reasoningEngines/mock-ai-coe-mortgage-specialist"
+    agent_identity_principal = "principal://agents.global.org-0000000000.system.id.goog/resources/aiplatform/projects/000000000000/locations/us-central1/reasoningEngines/mock-order-ops-specialist"
   }
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
 }
@@ -104,12 +104,14 @@ inputs = {
   agent_principals = {
     for ref in local.caller_refs :
     trimprefix(split(":", ref)[0], "agents/") => {
-      "agents/cx-mortgage-orchestrator:agent_identity_principal"   = dependency.cx_mortgage_orchestrator.outputs.agent_identity_principal
-      "agents/ai-coe-mortgage-specialist:agent_identity_principal" = dependency.ai_coe_mortgage_specialist.outputs.agent_identity_principal
+      "agents/support-assistant:agent_identity_principal"    = dependency.support_assistant.outputs.agent_identity_principal
+      "agents/order-ops-specialist:agent_identity_principal" = dependency.order_ops_specialist.outputs.agent_identity_principal
     }[ref]
   }
   # Service account callers (Google ID tokens): the test VM, for probes.
-  allowed_callers = compact([try(dependency.security.outputs.test_vm_sa_email, "")])
+  allowed_callers = compact([
+    try(dependency.security.outputs.test_vm_sa_email, ""),
+  ])
   model_projects = [
     dependency.projects.outputs.cx_agents_project_id,
     dependency.projects.outputs.ai_coe_agents_project_id,

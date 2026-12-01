@@ -77,7 +77,7 @@ module "trust_domain" {
 }
 
 resource "google_bigquery_dataset_iam_member" "agent_bq_writer" {
-  count      = var.central_events_dataset_id == "" ? 1 : 0
+  count      = var.central_events_dataset_id == "" && var.agent_service_account != "" ? 1 : 0
   dataset_id = google_bigquery_dataset.analytics[0].dataset_id
   project    = var.project_id
   role       = "roles/bigquery.dataEditor"
@@ -141,9 +141,15 @@ moved {
 }
 
 resource "google_project_iam_member" "agent_bq_admin" {
+  count   = var.agent_service_account != "" ? 1 : 0
   project = var.project_id
   role    = "roles/bigquery.admin"
   member  = "serviceAccount:${var.agent_service_account}"
+}
+
+moved {
+  from = google_project_iam_member.agent_bq_admin
+  to   = google_project_iam_member.agent_bq_admin[0]
 }
 
 resource "google_project_iam_member" "vertex_re_dns_peer" {
@@ -346,7 +352,7 @@ resource "google_project_iam_member" "agent_identity_aiplatform_user" {
   member  = "principalSet://${local.trust_domain}/attribute.platformContainer/aiplatform/projects/${data.google_project.current.number}"
 }
 
-# Callers allowed to query the engine, e.g. the ingress gateway serving cx-mortgage-orchestrator.esmeralda.internal
+# Callers allowed to query the engine, e.g. the ingress gateway serving support-assistant.esmeralda.internal
 # (same grant the a2a-agent module gives its invokers).
 resource "google_project_iam_member" "invokers_aiplatform_user" {
   for_each = toset(var.invoker_service_accounts)
@@ -369,7 +375,7 @@ resource "null_resource" "runtime_config_sync" {
 
   provisioner "local-exec" {
     command = <<EOT
-      echo "🔗 Syncing runtime gateway and agent dependencies for cx-mortgage-orchestrator..."
+      echo "🔗 Syncing runtime gateway and agent dependencies for ${local.yaml_name}..."
       # This mimics updating the local environment config or calling a centralized config service
       echo "GATEWAY_MCP_URL=${var.gateway_mcp_url}" > .env.runtime
       echo "A2A_AGENT_URL=${var.a2a_agent_url}" >> .env.runtime
@@ -381,14 +387,19 @@ resource "null_resource" "runtime_config_sync" {
 # 5. AGENT REGISTRY CORE GOOGLE APIS & SERVICES
 # -----------------------------------------------------------------------------
 
+moved {
+  from = google_agent_registry_service.core_gapi_services
+  to   = google_agent_registry_service.core_gapi_services[0]
+}
+
 resource "google_agent_registry_service" "core_gapi_services" {
+  count    = var.create_core_gapi_services ? 1 : 0
   provider = google-beta
   project  = var.project_id
   location = var.region
-  # Keep service_id = "core-gapi-services": the provider plans a service_id change as in-place,
-  # but the Agent Registry API treats service_id as immutable ("inconsistent result after apply").
-  # Each agent runs in its own project so there is no collision today; per-agent naming is a follow-up.
-  service_id   = "core-gapi-services"
+  # Project-level Agent Registry entry (Agent Registry enforces unique interface URLs per project).
+  # Set create_core_gapi_services = false on additional agents sharing a project.
+  service_id   = var.core_gapi_service_id
   display_name = "gapi.core.services"
   description  = "Core Google APIs and services required for Vertex AI Agent Engine and ADK runtime"
 

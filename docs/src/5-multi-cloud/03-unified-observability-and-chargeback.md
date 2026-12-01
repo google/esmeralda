@@ -5,7 +5,7 @@ description: "Normalize usage from agents on any cloud into the esmeralda.usage 
 
 # 5.3 Unified Observability & Chargeback
 
-In **[2.3 FinOps, Telemetry & Cross-Team Chargeback](../3-agentops-and-lifecycle/03-centralized-monitoring-and-dashboards.md)**, the CFO could see what Julian Sterling's mortgage inquiry cost, because every agent wrote structured telemetry into Cloud Logging and Layer 4 sank it into BigQuery. That worked because every producer was an Esmeralda agent on Google Cloud, using the same library.
+In **[2.3 FinOps, Telemetry & Cross-Team Chargeback](../3-agentops-and-lifecycle/03-centralized-monitoring-and-dashboards.md)**, the CFO could see what Camila Rocha's order support inquiry cost, because every agent wrote structured telemetry into Cloud Logging and Layer 4 sank it into BigQuery. That worked because every producer was an Esmeralda agent on Google Cloud, using the same library.
 
 Multi-cloud breaks that assumption three ways at once:
 
@@ -134,7 +134,7 @@ Layer 4's hub-and-spoke telemetry model extends naturally: records from Google C
 1. **Normalize.** Gateway and workload records, from any producer, are flattened into one shape.
 2. **Join on `trace_id`.** A single request usually leaves several records: an Apigee `gateway.request` on the way in, `llm.call` and `tool.call` records from the specialist, and maybe an `llm.call` from the caller on its own cloud. W3C trace context propagation ([5.2 §3](./02-cross-cloud-connectivity.md#3-a2a-and-mcp-the-interoperable-protocols)) gives them all the same `trace_id`.
 3. **Pick the billing source per hop.** When a gateway is on the hop, its record is the primary source for tokens and caller identity. Workload records add per-tool and sub-agent detail, and are the floor on `direct` hops.
-4. **Accept only registered dimensions.** Business keys such as `loan_product` are accepted only if the catalog's `policy.dimensions` registers them.
+4. **Accept only registered dimensions.** Business keys such as `support_category` are accepted only if the catalog's `policy.dimensions` registers them.
 
 ---
 

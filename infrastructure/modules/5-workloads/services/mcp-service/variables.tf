@@ -1,5 +1,5 @@
 variable "service_name" {
-  description = "Short canonical identifier of the MCP service (e.g. corporate-email, income-verification, legacy-dms)"
+  description = "Short canonical identifier of the MCP service (e.g. knowledge-base, orders, customers, refunds, notifications)"
   type        = string
 }
 

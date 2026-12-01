@@ -880,10 +880,10 @@ def test_query_agent_failure_is_reported(checkout, monkeypatch):
 def test_verify_a2a_context_two_turns_share_context_id_without_task_id(checkout, monkeypatch):
     from esmeralda import query as q
 
-    specialist = checkout / "apps" / "agents" / "ai-coe-mortgage-specialist"
+    specialist = checkout / "apps" / "agents" / "order-ops-specialist"
     specialist.mkdir(parents=True)
-    (specialist / "agent.yaml").write_text("name: ai-coe-mortgage-specialist\nframework: a2a\n")
-    specialist_unit = checkout / "infrastructure" / "live" / "dev" / "layer-5-workloads" / "agents" / "ai-coe-mortgage-specialist"
+    (specialist / "agent.yaml").write_text("name: order-ops-specialist\nframework: a2a\n")
+    specialist_unit = checkout / "infrastructure" / "live" / "dev" / "layer-5-workloads" / "agents" / "order-ops-specialist"
     specialist_unit.mkdir(parents=True)
     (specialist_unit / "terragrunt.hcl").write_text("")
     specialist_state = (
@@ -894,28 +894,28 @@ def test_verify_a2a_context_two_turns_share_context_id_without_task_id(checkout,
         / "dev"
         / "layer-5-workloads"
         / "agents"
-        / "ai-coe-mortgage-specialist"
+        / "order-ops-specialist"
         / "terraform.tfstate"
     )
     specialist_state.parent.mkdir(parents=True)
     specialist_state.write_text(json.dumps(_state({"engine_id": ENGINE}, 2)))
 
     requests = []
-    answers = ["Noted for Julian Sterling.", "The applicant is Julian Sterling ($900,000 purchase)."]
+    answers = ["Noted for order ORD-2026-4102.", "The order is ORD-2026-4102 (Camila Rocha)."]
 
     async def fake_run(config, request, report, *, url=None, engine=None):
         requests.append(request)
         report.adk_event({"author": "agent", "content": {"parts": [{"text": answers.pop(0)}]}})
 
     monkeypatch.setattr(q, "run", fake_run)
-    result = asyncio.run(runtime.verify_a2a_context(checkout, "dev", "ai-coe-mortgage-specialist"))
+    result = asyncio.run(runtime.verify_a2a_context(checkout, "dev", "order-ops-specialist"))
     assert result["passed"] is True
     assert len(requests) == 2
     assert requests[0].session_id == requests[1].session_id == result["context_id"]
 
-    # If turn 2 fails to recall the applicant name from turn 1, verify_a2a_context fails.
-    answers[:] = ["Noted.", "I do not know which applicant you mean."]
-    bad = asyncio.run(runtime.verify_a2a_context(checkout, "dev", "ai-coe-mortgage-specialist"))
+    # If turn 2 fails to recall the order ID from turn 1, verify_a2a_context fails.
+    answers[:] = ["Noted.", "I do not know which order you mean."]
+    bad = asyncio.run(runtime.verify_a2a_context(checkout, "dev", "order-ops-specialist"))
     assert bad["passed"] is False and any("did not recall" in err for err in bad["errors"])
 
 

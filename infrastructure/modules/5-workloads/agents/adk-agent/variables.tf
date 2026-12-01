@@ -22,8 +22,9 @@ variable "agent_name" {
 }
 
 variable "agent_service_account" {
-  description = "The email address of the dedicated Orchestrator Agent service account created in Layer 3"
+  description = "Optional email address of a dedicated Orchestrator Agent service account created in Layer 3 (unused when enable_agent_identity = true)"
   type        = string
+  default     = ""
 }
 
 variable "enable_agent_identity" {
@@ -45,7 +46,7 @@ variable "gateway_mcp_url" {
 }
 
 variable "a2a_agent_url" {
-  description = "The private gateway ingress URI of the downstream AI CoE mortgage specialist (routed via the swappable gateway)"
+  description = "The private gateway ingress URI of the downstream A2A specialist (routed via the swappable gateway)"
   type        = string
 }
 
@@ -157,4 +158,16 @@ variable "central_events_dataset_id" {
   description = "Central BigQuery dataset ID in the governance project for agent event logs. When set, no local spoke BigQuery dataset is created."
   type        = string
   default     = ""
+}
+
+variable "core_gapi_service_id" {
+  description = "Agent Registry service_id for core Google APIs in this agent's project. Defaults to \"core-gapi-services\" for single-agent projects."
+  type        = string
+  default     = "core-gapi-services"
+}
+
+variable "create_core_gapi_services" {
+  description = "Whether to create the project-level Agent Registry entry for core Google APIs. Set to false for additional agents sharing a project where another agent unit already owns core-gapi-services (Agent Registry enforces unique interface URLs per project)."
+  type        = bool
+  default     = true
 }

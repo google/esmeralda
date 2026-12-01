@@ -53,14 +53,14 @@ class FakeFrontDoor(BaseHTTPRequestHandler):
         SEEN.append({"path": self.path, "host": self.headers.get("Host"), "key": self.headers.get("x-api-key")})
         if self.headers.get("x-api-key") != KEY:
             return self._reply(401, b'{"fault":"InvalidApiKey"}')
-        if "ai-coe-mortgage-specialist" in self.path:
+        if "order-ops-specialist" in self.path:
             return self._reply(403, b'{"error":"agent_not_allowed"}')
         if self.path.endswith("/mcp"):
-            if body["method"] == "tools/call" and body["params"]["name"] != "verify_applicant":
+            if body["method"] == "tools/call" and body["params"]["name"] != "get_order":
                 return self._reply(403, b'{"error":"tool_forbidden"}')
             if body["method"] == "tools/call":
-                return self._reply(200, b'{"result":{"content":[{"type":"text","text":"Julian Sterling"}]}}')
-            return self._reply(200, b'{"result":{"tools":[{"name":"verify_applicant"}]}}')
+                return self._reply(200, b'{"result":{"content":[{"type":"text","text":"ORD-2026-4102"}]}}')
+            return self._reply(200, b'{"result":{"tools":[{"name":"get_order"}]}}')
         if self.path.endswith(":streamQuery?alt=sse"):
             if self.headers.get("Accept") != "text/event-stream":  # the quota probe (JSON route)
                 FakeFrontDoor.quota_left -= 1
@@ -71,7 +71,7 @@ class FakeFrontDoor(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
-            for event in (b'data: {"content":"thinking"}\n\n', b'data: {"content":"Julian Sterling verified"}\n\n'):
+            for event in (b'data: {"content":"thinking"}\n\n', b'data: {"content":"ORD-2026-4102 eligible"}\n\n'):
                 self.wfile.write(b"%x\r\n%s\r\n" % (len(event), event))
                 self.wfile.flush()
                 time.sleep(0.05)

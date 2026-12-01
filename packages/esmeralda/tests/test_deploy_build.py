@@ -379,35 +379,41 @@ def test_image_commands_match_what_the_makefile_ran():
         for img in build.SERVICES + build.AGENTS
     }
     assert joined["envoy-gateway"] == [_gcloud("apps/services/envoy", "envoy-gateway")]
-    assert joined["legacy-dms"] == [
-        "uv export --frozen --package legacy-dms --no-dev --no-emit-workspace --quiet "
-        "-o apps/services/legacy-dms/requirements.lock",
-        _gcloud("apps/services/legacy-dms", "legacy-dms"),
+    assert joined["orders"] == [
+        "uv export --frozen --package orders --no-dev --no-emit-workspace --quiet "
+        "-o apps/services/orders/requirements.lock",
+        _gcloud("apps/services/orders", "orders"),
     ]
-    assert joined["income-verification-api"][-1] == _gcloud(
-        "apps/services/income-verification", "income-verification-api"
-    )
-    assert joined["corporate-email"][-1] == _gcloud("apps/services/corporate-email", "corporate-email")
-    ctx = "apps/agents/cx-mortgage-orchestrator"
-    assert joined["cx-mortgage-orchestrator"] == [
-        f"uv export --frozen --package cx-mortgage-orchestrator --no-dev --no-emit-workspace --quiet "
+    assert joined["knowledge-base"][-1] == _gcloud("apps/services/knowledge-base", "knowledge-base")
+    assert joined["notifications"][-1] == _gcloud("apps/services/notifications", "notifications")
+    ctx = "apps/agents/support-assistant"
+    assert joined["support-assistant"] == [
+        f"uv export --frozen --package support-assistant --no-dev --no-emit-workspace --quiet "
         f"-o {ctx}/requirements.lock",
         f"rm -rf {ctx}/dist",
         f"uv build --package esmeralda --wheel --out-dir {ctx}/dist --quiet",
-        _gcloud(ctx, "cx-mortgage-orchestrator"),
+        _gcloud(ctx, "support-assistant"),
     ]
-    assert joined["ai-coe-mortgage-specialist"][-1] == _gcloud(
-        "apps/agents/ai-coe-mortgage-specialist", "ai-coe-mortgage-specialist"
+    assert joined["order-ops-specialist"][-1] == _gcloud(
+        "apps/agents/order-ops-specialist", "order-ops-specialist"
     )
 
 
 def test_select_targets_and_aliases():
     assert [[i.name for i in b] for b in build.select("images")] == [
-        ["income-verification-api", "corporate-email", "legacy-dms", "envoy-gateway"],
-        ["ai-coe-mortgage-specialist", "cx-mortgage-orchestrator"],
+        [
+            "knowledge-base",
+            "orders",
+            "customers",
+            "refunds",
+            "notifications",
+            "envoy-gateway",
+        ],
+        ["order-ops-specialist", "support-assistant"],
     ]
     assert [i.name for i in build.select("envoy")[0]] == ["envoy-gateway"]
-    assert [i.name for i in build.select("income-verification")[0]] == ["income-verification-api"]
+    assert [i.name for i in build.select("service-orders")[0]] == ["orders"]
+    assert [i.name for i in build.select("service-knowledge-base")[0]] == ["knowledge-base"]
     with pytest.raises(OpsError, match="Unknown build target"):
         build.select("nope")
 
@@ -445,8 +451,8 @@ def test_build_fails_early_without_layer0_outputs(checkout):
     (checkout / build.CICD_STATE).unlink()
     (checkout / build.CICD_UNIT / "terragrunt.hcl").unlink()
     with pytest.raises(OpsError, match="No layer-0 CI/CD outputs"):
-        build.build_images(checkout, "legacy-dms")
-    dry = build.build_images(checkout, "legacy-dms", dry_run=True)
+        build.build_images(checkout, "orders")
+    dry = build.build_images(checkout, "orders", dry_run=True)
     assert "$CICD_PROJ" in dry["images"][0]["commands"][-1]
 
 
@@ -475,10 +481,10 @@ def test_build_images_runs_tests_then_services_then_agents(checkout, fake_subpro
     submitted = [
         c[-1].split(",")[0].removeprefix("--substitutions=_IMAGE=") for c in calls if c[:2] == ["gcloud", "builds"]
     ]
-    assert set(submitted[:4]) == {"income-verification-api", "corporate-email", "legacy-dms", "envoy-gateway"}
-    assert set(submitted[4:]) == {"ai-coe-mortgage-specialist", "cx-mortgage-orchestrator"}
+    assert set(submitted[: len(build.SERVICES)]) == {img.name for img in build.SERVICES}
+    assert set(submitted[len(build.SERVICES) :]) == {img.name for img in build.AGENTS}
     assert all("_TAG=dev-env-tag" in c[-1] for c in calls if c[:2] == ["gcloud", "builds"])
-    assert (checkout / build.LOG_DIR / "legacy-dms.log").is_file()
+    assert (checkout / build.LOG_DIR / "orders.log").is_file()
 
 
 def test_build_skip_tests_and_services_never_run_tests(checkout, fake_subprocess):
@@ -491,17 +497,12 @@ def test_build_stops_on_test_failure_and_after_a_failed_batch(checkout, fake_sub
     data = build.build_images(checkout, "agents", test_runner=lambda root: 2)
     assert data["exit_code"] == 2 and data["tests"] == "failed" and calls == []
 
-    failing.add("legacy-dms")
+    failing.add("orders")
     data = build.build_images(checkout, "images", skip_tests=True)
     assert data["exit_code"] == 1 and not data["ok"]
-    assert {i["image"] for i in data["images"]} == {
-        "income-verification-api",
-        "corporate-email",
-        "legacy-dms",
-        "envoy-gateway",
-    }
-    assert not any("_IMAGE=cx-mortgage-orchestrator," in c[-1] for c in calls)
-    failed = next(i for i in data["images"] if i["image"] == "legacy-dms")
+    assert {i["image"] for i in data["images"]} == {img.name for img in build.SERVICES}
+    assert not any("_IMAGE=support-assistant," in c[-1] for c in calls)
+    failed = next(i for i in data["images"] if i["image"] == "orders")
     assert failed["status"] == "failed" and failed["failed_command"].startswith("gcloud builds submit")
 
 
@@ -582,18 +583,18 @@ def test_release_images_are_the_build_images_and_each_has_one_workload():
 
 def test_promote_copies_by_digest_and_writes_the_manifest(checkout, cloud):
     cloud.tag_source()
-    cloud.tags[f"{REL_REPO}/legacy-dms:v1.2.3"] = DIGESTS["legacy-dms"]  # an earlier partial run
+    cloud.tags[f"{REL_REPO}/orders:v1.2.3"] = DIGESTS["orders"]  # an earlier partial run
     lines: list[str] = []
     data = _promote(checkout, echo=lines.append)
     assert data["ok"] and data["manifest_changes"] == ["(new manifest)"]
     statuses = {i["image"]: i["status"] for i in data["images"]}
-    assert statuses.pop("legacy-dms") == "exists" and set(statuses.values()) == {"copied"}
+    assert statuses.pop("orders") == "exists" and set(statuses.values()) == {"copied"}
     assert len(cloud.add_tags()) == len(DIGESTS) - 1
     assert [
         "gcloud", "container", "images", "add-tag", "--quiet",
         f"{DEV_REPO}/envoy-gateway@{DIGESTS['envoy-gateway']}", f"{REL_REPO}/envoy-gateway:v1.2.3",
     ] in cloud.add_tags()
-    assert f"✔️  legacy-dms:v1.2.3 already points at {DIGESTS['legacy-dms']} (no copy)" in lines
+    assert f"✔️  orders:v1.2.3 already points at {DIGESTS['orders']} (no copy)" in lines
     written = rm.parse((checkout / "release/prd.yaml").read_text())
     assert written["images"] == DIGESTS
     assert written["version"] == "v1.2.3" and written["source_tag"] == "dev-abc1234"
@@ -619,14 +620,14 @@ def test_promote_again_is_a_no_op_apart_from_promoted_at(checkout, cloud):
 
 def test_promote_is_all_or_nothing(checkout, cloud):
     cloud.tag_source()
-    cloud.tags[f"{REL_REPO}/cx-mortgage-orchestrator:v1.2.3"] = "sha256:" + "f" * 64
+    cloud.tags[f"{REL_REPO}/support-assistant:v1.2.3"] = "sha256:" + "f" * 64
     with pytest.raises(OpsError, match="already exists in the release repository.*bump the version"):
         _promote(checkout)
     assert cloud.add_tags() == [] and not (checkout / "release/prd.yaml").exists()
 
-    del cloud.tags[f"{REL_REPO}/cx-mortgage-orchestrator:v1.2.3"]
-    del cloud.tags[f"{DEV_REPO}/cx-mortgage-orchestrator:dev-abc1234"]
-    with pytest.raises(OpsError, match="cx-mortgage-orchestrator:dev-abc1234 not found in the dev repository"):
+    del cloud.tags[f"{REL_REPO}/support-assistant:v1.2.3"]
+    del cloud.tags[f"{DEV_REPO}/support-assistant:dev-abc1234"]
+    with pytest.raises(OpsError, match="support-assistant:dev-abc1234 not found in the dev repository"):
         _promote(checkout)
     assert cloud.add_tags() == [] and not (checkout / "release/prd.yaml").exists()
 
@@ -681,7 +682,7 @@ def test_release_status_with_and_without_a_manifest(checkout, cloud):
     text = release.format_status(release.status(checkout))
     assert "• Version            : v1.2.3" in text
     assert "• Source             : dev-abc1234 (abc1234)" in text
-    assert f"    {'legacy-dms':<28} {DIGESTS['legacy-dms']}" in text
+    assert f"    {'orders':<28} {DIGESTS['orders']}" in text
 
 
 def _deployed(checkout: Path, cloud: FakeCloud, *, digests: dict[str, str] | None = None) -> None:
@@ -690,8 +691,9 @@ def _deployed(checkout: Path, cloud: FakeCloud, *, digests: dict[str, str] | Non
     states = checkout / "infrastructure/live/.local_states/dev"
     projects = {"mcps_project_id": "demo-mcps", "gateway_project_id": "demo-gateway"}
     (states / "layer-1-projects/terraform.tfstate").write_text(_state(1, projects))
-    for agent in ("cx-mortgage-orchestrator", "ai-coe-mortgage-specialist"):
+    for agent in (w.name for w in release.WORKLOADS if w.kind == "engine"):
         engine = f"projects/demo/locations/us-central1/reasoningEngines/{agent}"
+        (states / f"{W}/agents/{agent}/terraform.tfstate").parent.mkdir(parents=True, exist_ok=True)
         (states / f"{W}/agents/{agent}/terraform.tfstate").write_text(_state(1, {"engine_id": engine}))
         cloud.engines[agent] = f"{DEV_REPO}/{agent}@{digests[agent]}"
     for w in release.WORKLOADS:
@@ -718,14 +720,13 @@ def test_verify_images_against_the_manifest(checkout, cloud):
     assert data["expected_from"] == "release/dev.yaml (v9.9.9)"
     # envoy is not in gateways.enabled: not checked
     assert [w["workload"] for w in data["workloads"]] == [
-        "corporate-email-dev", "income-verification-dev", "legacy-dms-dev",
-        "cx-mortgage-orchestrator", "ai-coe-mortgage-specialist",
+        w.label("dev") for w in release.WORKLOADS if not w.gateway
     ]
     assert lines[0] == "🔎 Verifying running images for dev (release/dev.yaml (v9.9.9))..."
-    assert lines[1] == f"  ✅ {'corporate-email-dev':<28} {DIGESTS['corporate-email'][7:19]}"
+    assert lines[1] == f"  ✅ {'knowledge-base-dev':<28} {DIGESTS['knowledge-base'][7:19]}"
     assert lines[-1] == "✅ All workloads run release/dev.yaml (v9.9.9)."
     describe = next(c for c in cloud.calls if c[:4] == ["gcloud", "run", "services", "describe"])
-    assert describe[4:7] == ["corporate-email-dev", "--project=demo-mcps", "--region=us-central1"]
+    assert describe[4:7] == ["knowledge-base-dev", "--project=demo-mcps", "--region=us-central1"]
 
 
 def test_verify_images_reports_mismatches_mixed_revisions_and_unlisted_images(checkout, cloud):
@@ -734,21 +735,21 @@ def test_verify_images_reports_mismatches_mixed_revisions_and_unlisted_images(ch
     _deployed(checkout, cloud)
     listed = {k: v for k, v in DIGESTS.items() if k != "envoy-gateway"}
     _manifest(checkout, "dev", listed)
-    cloud.engines["ai-coe-mortgage-specialist"] = f"{DEV_REPO}/ai-coe-mortgage-specialist@sha256:{'0' * 64}"
-    cloud.services["legacy-dms-dev"] = {
-        "traffic": [{"revisionName": "legacy-dms-dev-00001", "percent": 50}, {"revisionName": "old", "percent": 50}]
+    cloud.engines["order-ops-specialist"] = f"{DEV_REPO}/order-ops-specialist@sha256:{'0' * 64}"
+    cloud.services["orders-dev"] = {
+        "traffic": [{"revisionName": "orders-dev-00001", "percent": 50}, {"revisionName": "old", "percent": 50}]
     }
     cloud.revisions["old"] = "sha256:" + "9" * 64
-    del cloud.services["corporate-email-dev"]
+    del cloud.services["knowledge-base-dev"]
     lines: list[str] = []
     data = release.verify_images(checkout, "dev", echo=lines.append)
     assert not data["ok"] and data["exit_code"] == 1 and data["failures"] == 4
     by_name = {w["workload"]: w for w in data["workloads"]}
-    assert by_name["legacy-dms-dev"]["running"] == "mixed"
-    assert by_name["corporate-email-dev"]["running"] == ""
+    assert by_name["orders-dev"]["running"] == "mixed"
+    assert by_name["knowledge-base-dev"]["running"] == ""
     assert by_name["envoy-gateway-dev"]["expected"] == "" and by_name["envoy-gateway-dev"]["running"]
-    assert by_name["income-verification-dev"]["ok"] and by_name["cx-mortgage-orchestrator"]["ok"]
-    assert f"running none, expected {DIGESTS['corporate-email']} (release/dev.yaml (v9.9.9))" in "\n".join(lines)
+    assert by_name["notifications-dev"]["ok"] and by_name["support-assistant"]["ok"]
+    assert f"running none, expected {DIGESTS['knowledge-base']} (release/dev.yaml (v9.9.9))" in "\n".join(lines)
     assert "expected <not listed>" in "\n".join(lines)
     assert lines[-1] == (
         "❌ 4 workload(s) are not running release/dev.yaml (v9.9.9). Re-run 'esmeralda deploy --layer 5 --env dev'."
@@ -759,7 +760,7 @@ def test_verify_images_without_a_manifest_uses_the_container_tag(checkout, cloud
     _deployed(checkout, cloud)
     for name, digest in DIGESTS.items():
         cloud.tags[f"{DEV_REPO}/{name}:dev-latest"] = digest
-    cloud.services["legacy-dms-dev"] = {"traffic": [], "latestReadyRevisionName": "legacy-dms-dev-00001"}
+    cloud.services["orders-dev"] = {"traffic": [], "latestReadyRevisionName": "orders-dev-00001"}
     data = release.verify_images(checkout, "dev", echo=None)
     assert data["ok"] and data["expected_from"] == "tag :dev-latest" and data["manifest"] is None
     assert [c[5] for c in cloud.calls if c[:3] == ["gcloud", "artifacts", "docker"]][0].endswith(":dev-latest")
@@ -793,7 +794,8 @@ def test_deploy_layer5_ends_with_the_running_image_check(checkout, cloud, monkey
     data = deploy.deploy(checkout, "dev", steps, deploy.Options(progress=progress.append))
     verify = data["steps"][-1]
     assert data["ok"] and verify["kind"] == "verify-images" and verify["status"] == "passed"
-    assert len(verify["workloads"]) == 5 and "✅ All workloads run release/dev.yaml (v9.9.9)." in progress
+    expected_count = sum(1 for w in release.WORKLOADS if not w.gateway)
+    assert len(verify["workloads"]) == expected_count and "✅ All workloads run release/dev.yaml (v9.9.9)." in progress
 
 
 # ------------------------------------------------------------------------------------------

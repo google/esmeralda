@@ -393,7 +393,7 @@ resource "google_monitoring_alert_policy" "p95_latency" {
    `metric.type="run.googleapis.com/container/startup_latencies"`
 2. Inspect Cloud Trace explorer for bottleneck spans:
    `https://console.cloud.google.com/traces/explorer?project=${var.governance_project_id}`
-3. Verify if downstream legacy services (e.g. `legacy-dms`) are timing out.
+3. Verify if downstream MCP services (e.g. `orders`) are timing out.
 EOF
     mime_type = "text/markdown"
   }

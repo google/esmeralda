@@ -121,7 +121,7 @@ variable "default_backend" {
 }
 
 variable "host_rules" {
-  description = "Optional per-host overrides: host label (e.g. legacy-dms, routed as legacy-dms.<domain>) or FQDN => direct or an enabled adapter. Lets backends run side by side and move host by host"
+  description = "Optional per-host overrides: host label (e.g. orders, routed as orders.<domain>) or FQDN => direct or an enabled adapter. Lets backends run side by side and move host by host"
   type        = map(string)
   default     = {}
 

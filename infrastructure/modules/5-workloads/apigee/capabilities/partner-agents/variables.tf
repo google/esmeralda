@@ -51,7 +51,7 @@ variable "bundle_source_dir" {
 }
 
 variable "orchestrator_engine_id" {
-  description = "Optional Vertex AI Reasoning Engine resource ID (projects/P/locations/L/reasoningEngines/ID) for cx-mortgage-orchestrator."
+  description = "Optional Vertex AI Reasoning Engine resource ID (projects/P/locations/L/reasoningEngines/ID) for support-assistant."
   type        = string
   default     = ""
 }
@@ -64,7 +64,7 @@ variable "catalog" {
     probe              = optional(string, "query")
   }))
   default = {
-    cx-mortgage-orchestrator = {
+    support-assistant = {
       kind               = "agent"
       expose_to_partners = true
       probe              = "query"

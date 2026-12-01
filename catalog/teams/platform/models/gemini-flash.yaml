@@ -12,8 +12,8 @@ models: [gemini-3.7-flash]
 gateway: direct
 
 callers:
-  ai-coe-mortgage-specialist: { cost_centers: [cc-ai-coe] }
-  cx-mortgage-orchestrator: { cost_centers: [cc-cx-br, cc-cx-mx] }
+  order-ops-specialist: { cost_centers: [cc-ai-coe] }
+  support-assistant: { cost_centers: [cc-cx-br, cc-cx-mx] }
 
 observability:
   usage_sources: [workload]

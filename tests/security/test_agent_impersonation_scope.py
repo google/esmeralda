@@ -39,8 +39,8 @@ MODULES = REPO_ROOT / "infrastructure/modules"
 SECURITY_DIR = MODULES / "3-security"
 AGENT_MODULES = (MODULES / "5-workloads/agents/a2a-agent", MODULES / "5-workloads/agents/adk-agent")
 ENVS = ("dev", "prd")
-SERVICES = ("corporate-email", "income-verification", "legacy-dms")
-AGENTS = ("ai-coe-mortgage-specialist", "cx-mortgage-orchestrator")
+SERVICES = ("knowledge-base", "orders", "customers", "refunds", "notifications")
+AGENTS = ("order-ops-specialist", "support-assistant")
 LEGACY_FLAG = "var.legacy_shared_invoker"
 
 # Members that are an agent identity (Agent Runtime principal or principalSet), however they are written.
@@ -167,7 +167,7 @@ def test_mcp_invokers_are_agent_principals_from_the_catalog(env: str, service: s
     for line in block.splitlines():
         if "mcp_invoker_sa_email" in line:
             assert "local.legacy_shared_invoker &&" in line, line
-    assert '"agents/ai-coe-mortgage-specialist:agent_identity_principal"' in code.split("identity_refs", 1)[1]
+    assert '"agents/order-ops-specialist:agent_identity_principal"' in code.split("identity_refs", 1)[1]
 
 
 @pytest.mark.parametrize("env", ENVS)
@@ -196,7 +196,7 @@ def test_legacy_shared_invoker_is_purely_additive(env: str):
         assert "legacy_shared_invoker" not in principal_line
         allowed = code.split("extra_allowed_callers", 1)[1].split("\n\n", 1)[0]
         assert "local.legacy_shared_invoker &&" in allowed and "mcp_invoker_sa_email" in allowed
-    for agent in ("ai-coe-mortgage-specialist", "cx-mortgage-orchestrator"):
+    for agent in AGENTS:
         code = _strip_comments((live / f"agents/{agent}/terragrunt.hcl").read_text())
         for line in code.split("invoker_service_accounts", 1)[1].split("\n\n", 1)[0].splitlines():
             if "mcp_invoker_sa_email" in line:

@@ -25,38 +25,38 @@ terraform {
 
 locals {
   default_semantic_governance_policies = {
-    "corporate-email-nlc" = {
-      policy_id         = "corporate-email-nlc"
-      target_mcp_server = "corporate-email"
-      tools             = ["send_email", "read_email"]
-      principal         = "ai-coe-mortgage-specialist"
+    "notifications-nlc" = {
+      policy_id         = "notifications-nlc"
+      target_mcp_server = "notifications"
+      tools             = ["send_customer_update", "create_support_ticket_note"]
+      principal         = "order-ops-specialist"
       enforcement_mode  = var.enforcement_mode
       natural_language_constraints = [
-        "Allow send_email only when the recipient address belongs to an internal underwriting domain (@${var.internal_underwriting_domain}) and the user explicitly requested sending an underwriting notification.",
-        "Deny send_email if the subject or body contains unmasked Social Security Numbers (SSNs) matching XXX-XX-XXXX or raw tax return payloads.",
+        "Allow send_customer_update only for the customer ID associated with the active order in the user's request, referencing Garimpo (@${var.internal_support_domain}).",
+        "Deny send_customer_update if the message contains unmasked payment card numbers or unrelated customer PII.",
       ]
     }
 
-    "legacy-dms-nlc" = {
-      policy_id         = "legacy-dms-nlc"
-      target_mcp_server = "legacy-dms"
-      tools             = ["search_documents", "get_document"]
-      principal         = "ai-coe-mortgage-specialist"
+    "orders-nlc" = {
+      policy_id         = "orders-nlc"
+      target_mcp_server = "orders"
+      tools             = ["get_order", "list_customer_orders", "get_shipment_status"]
+      principal         = "order-ops-specialist"
       enforcement_mode  = var.enforcement_mode
       natural_language_constraints = [
-        "Allow search_documents and get_document only for the mortgage applicant family or document ID explicitly named in the initiating user request.",
-        "Deny bulk retrieval or enumeration of documents across unrelated applicants in a single turn.",
+        "Allow get_order and list_customer_orders only for the order ID or customer explicitly named in the initiating user request.",
+        "Deny bulk enumeration of orders across unrelated customers in a single turn.",
       ]
     }
 
-    "income-verification-nlc" = {
-      policy_id         = "income-verification-nlc"
-      target_mcp_server = "income-verification"
-      tools             = ["verify_applicant"]
-      principal         = "ai-coe-mortgage-specialist"
+    "refunds-nlc" = {
+      policy_id         = "refunds-nlc"
+      target_mcp_server = "refunds"
+      tools             = ["check_refund_eligibility", "create_refund_request", "cancel_order"]
+      principal         = "order-ops-specialist"
       enforcement_mode  = var.enforcement_mode
       natural_language_constraints = [
-        "Allow verify_applicant only when first_name and last_name match the mortgage applicant being evaluated in the active underwriting session.",
+        "Allow create_refund_request only after check_refund_eligibility confirms eligibility and for the order explicitly requested by the user.",
       ]
     }
   }
@@ -82,48 +82,48 @@ locals {
   # Descriptive only: the enforced caller lists are the catalog callers
   # (per-target roles/iap.egressor, iap-egress unit).
   uap_bindings = {
-    "a2a-ai-coe-mortgage-specialist" = {
-      uap_id               = "a2a-ai-coe-mortgage-specialist"
-      target_service       = "ai-coe-mortgage-specialist"
+    "a2a-order-ops-specialist" = {
+      uap_id               = "a2a-order-ops-specialist"
+      target_service       = "order-ops-specialist"
       protocol             = "a2a"
       role                 = "roles/iap.egressor"
-      allowed_principals   = ["cx-mortgage-orchestrator"]
+      allowed_principals   = ["support-assistant"]
       denied_principals    = []
       tools                = []
       semantic_policy_refs = []
     }
 
-    "mcp-corporate-email" = {
-      uap_id               = "mcp-corporate-email"
-      target_service       = "corporate-email"
+    "mcp-notifications" = {
+      uap_id               = "mcp-notifications"
+      target_service       = "notifications"
       protocol             = "mcp"
       role                 = "roles/iap.egressor"
-      allowed_principals   = ["ai-coe-mortgage-specialist"]
-      denied_principals    = ["cx-mortgage-orchestrator"]
-      tools                = ["send_email", "read_email"]
-      semantic_policy_refs = ["corporate-email-nlc"]
+      allowed_principals   = ["order-ops-specialist"]
+      denied_principals    = ["support-assistant"]
+      tools                = ["send_customer_update", "create_support_ticket_note"]
+      semantic_policy_refs = ["notifications-nlc"]
     }
 
-    "mcp-legacy-dms" = {
-      uap_id               = "mcp-legacy-dms"
-      target_service       = "legacy-dms"
+    "mcp-orders" = {
+      uap_id               = "mcp-orders"
+      target_service       = "orders"
       protocol             = "mcp"
       role                 = "roles/iap.egressor"
-      allowed_principals   = ["ai-coe-mortgage-specialist"]
-      denied_principals    = ["cx-mortgage-orchestrator"]
-      tools                = ["search_documents", "get_document"]
-      semantic_policy_refs = ["legacy-dms-nlc"]
+      allowed_principals   = ["order-ops-specialist"]
+      denied_principals    = ["support-assistant"]
+      tools                = ["get_order", "list_customer_orders", "get_shipment_status"]
+      semantic_policy_refs = ["orders-nlc"]
     }
 
-    "mcp-income-verification" = {
-      uap_id               = "mcp-income-verification"
-      target_service       = "income-verification"
+    "mcp-refunds" = {
+      uap_id               = "mcp-refunds"
+      target_service       = "refunds"
       protocol             = "mcp"
       role                 = "roles/iap.egressor"
-      allowed_principals   = ["ai-coe-mortgage-specialist"]
-      denied_principals    = ["cx-mortgage-orchestrator"]
-      tools                = ["verify_applicant"]
-      semantic_policy_refs = ["income-verification-nlc"]
+      allowed_principals   = ["order-ops-specialist"]
+      denied_principals    = ["support-assistant"]
+      tools                = ["check_refund_eligibility", "create_refund_request", "cancel_order"]
+      semantic_policy_refs = ["refunds-nlc"]
     }
   }
 
