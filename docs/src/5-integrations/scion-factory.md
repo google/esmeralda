@@ -64,7 +64,7 @@ flowchart LR
 
 ## 2. Factory Roles, Identities & FinOps Quotas
 
-Esmeralda models the agent factory as a first-class team (`factory`, cost center `cc-platform-factory`) in [`catalog/teams/factory/`](../../../catalog/teams/factory/team.yaml) and provisions four dedicated per-role service accounts in Layer 3 ([`infrastructure/modules/3-security/factory_identities.tf`](../../../infrastructure/modules/3-security/factory_identities.tf)) when `enable_agent_factory = true`.
+Esmeralda models the agent factory as a first-class team (`factory`, cost center `cc-platform-factory`) in [`catalog/teams/factory/`](../../../catalog/teams/factory/team.yaml) and provisions four dedicated per-role service accounts in Layer 3 ([`infrastructure/modules/3-security/factory_identities.tf`](../../../infrastructure/modules/3-security/factory_identities.tf)) when `"scion"` is in `integrations.enabled` (see [Turning the integration on](#turning-the-integration-on-integrations-in-envyaml)).
 
 | Role Template | Catalog Caller | Layer 3 Identity Output | LLM Quota Tier (`factory-llm.yaml`) | Scope |
 | :--- | :--- | :--- | :--- | :--- |
@@ -76,7 +76,28 @@ Esmeralda models the agent factory as a first-class team (`factory`, cost center
 All four templates share the [`esmeralda-rules`](../../../integrations/scion/skills/esmeralda-rules/SKILL.md) skill, which enforces public-repository hygiene, `uv run --frozen`, and verification gates.
 
 > [!NOTE]
-> [`catalog/teams/factory/models/factory-llm.yaml`](../../../catalog/teams/factory/models/factory-llm.yaml) defaults to `example: true` so environments with `enable_agent_factory = false` have zero enforcement or `.resolved/<env>.json` diff. When enabling the factory in an environment, set `example: false` in `catalog/environments/<env>.yaml` and re-run `uv run esmeralda catalog resolve --env <env> --write`.
+> [`catalog/teams/factory/models/factory-llm.yaml`](../../../catalog/teams/factory/models/factory-llm.yaml) defaults to `example: true` so environments without the Scion integration have zero enforcement or `.resolved/<env>.json` diff. When enabling the factory in an environment, set `example: false` in `catalog/environments/<env>.yaml` and re-run `uv run esmeralda catalog resolve --env <env> --write`.
+
+### Turning the integration on (`integrations` in `env.yaml`)
+
+One switch per environment, shaped like `gateways.enabled`: the integration is on when `"scion"` is listed in `integrations.enabled` in `infrastructure/live/<env>/env.yaml` (`prd` ships with `enabled = []`). The `scion` block keeps the same shape in every environment:
+
+```hcl
+integrations = {
+  enabled = ["scion"]
+  scion = {
+    runtime     = "vm"            # "vm" (single-node hub) | "gke" (not wired yet: the plan fails)
+    subnet_cidr = "10.14.0.0/24"  # factory subnet on the Shared VPC
+    hub = {
+      network_tag        = "<hub-vm-tag>"     # the Cloud Run IAP proxy reaches the hub VM on tcp:8080
+      service_account_id = "<hub-sa-account>" # gets serviceAccountTokenCreator on each role SA
+    }
+    roles = ["builder", "reviewer", "lead", "dev-tester"]
+  }
+}
+```
+
+With it on, layer 1 creates the factory project (`<prefix>-factory-<suffix>`), layer 2 attaches it to the Shared VPC (subnet, Cloud Run service agent `compute.networkUser`, hub firewall rule), layer 3 creates one service account per role in that project (the hub's service account, `<service_account_id>@<factory-project-id>.iam.gserviceaccount.com`, may mint their tokens), and the Apigee `llm-gateway` unit adds the role accounts to `allowed_callers` and records each as the workload `esmeralda-<role>`. The catalog override above must match the switch (`make test-guards` fails when `scion` is enabled without `factory-llm: { example: false }`, or the reverse). Point the hub's project default service account at a role account (for example the builder's) in **Assign** mode. Apply in order: `layer-1-projects`, `layer-2-networking`, `layer-3-security`, `llm-gateway`, `iap-egress`.
 
 ---
 

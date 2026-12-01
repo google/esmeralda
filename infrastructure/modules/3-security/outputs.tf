@@ -52,7 +52,7 @@ output "entrypoint_ssl_certificate_id" {
 }
 
 # --------------------------------------------------------------------
-# Scion Agent Factory Per-Role Identities (gated on enable_agent_factory)
+# Agent factory per-role identities (gated on enable_agent_factory)
 # --------------------------------------------------------------------
 
 output "factory_role_sa_emails" {

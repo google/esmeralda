@@ -44,6 +44,10 @@ locals {
     "https://sts.googleapis.com/v1/${td[1] == "org" ? "organizations" : "projects"}/${td[2]}/locations/global/workloadIdentityPools/${td[0]}"
   ])
   callers = distinct(concat(values(var.agent_principals), var.allowed_callers))
+  caller_workload_pairs = concat(
+    [for name, principal in var.agent_principals : "${principal}=${name}"],
+    [for principal, name in var.caller_workloads : "${principal}=${name}"],
+  )
 
   # The project in the request path is the agent's GOOGLE_CLOUD_PROJECT, which Agent Runtime sets to
   # the project NUMBER (elsewhere it's usually the ID): allow both forms of each model project.
@@ -56,7 +60,7 @@ locals {
     audience          = local.audience
     allowed_callers   = length(local.callers) > 0 ? join(",", sort(local.callers)) : "none"
     agent_issuers     = length(local.agent_issuers) > 0 ? join(",", sort(local.agent_issuers)) : "none"
-    caller_workloads  = length(var.agent_principals) > 0 ? join(",", sort([for name, principal in var.agent_principals : "${principal}=${name}"])) : "none"
+    caller_workloads  = length(local.caller_workload_pairs) > 0 ? join(",", sort(local.caller_workload_pairs)) : "none"
     allowed_projects  = length(local.model_project_refs) > 0 ? join(",", sort(local.model_project_refs)) : "none"
     allowed_locations = length(var.allowed_locations) > 0 ? join(",", sort(distinct(var.allowed_locations))) : "none"
     allowed_models    = length(var.allowed_models) > 0 ? join(",", var.allowed_models) : "none"

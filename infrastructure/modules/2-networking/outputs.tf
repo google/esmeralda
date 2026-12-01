@@ -54,3 +54,8 @@ output "googleapis_psc_ip" {
   description = "Internal IP of the PSC endpoint for Google APIs (empty when not created); target of the entry point's hybrid Agent Runtime backend"
   value       = try(google_compute_global_address.googleapis_psc[0].address, "")
 }
+
+output "factory_subnet_id" {
+  description = "Resource ID of the agent factory subnet (empty when the agent factory is off)"
+  value       = try(google_compute_subnetwork.factory[0].id, "")
+}

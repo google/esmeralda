@@ -170,6 +170,42 @@
         "team": "platform"
       },
       {
+        "caller": "esmeralda-builder",
+        "cost_centers": [
+          "cc-platform-factory"
+        ],
+        "principal": "layer-3-security:factory_builder_sa_email",
+        "principal_type": "service_account",
+        "team": "factory"
+      },
+      {
+        "caller": "esmeralda-dev-tester",
+        "cost_centers": [
+          "cc-platform-factory"
+        ],
+        "principal": "layer-3-security:factory_dev_tester_sa_email",
+        "principal_type": "service_account",
+        "team": "factory"
+      },
+      {
+        "caller": "esmeralda-lead",
+        "cost_centers": [
+          "cc-platform-factory"
+        ],
+        "principal": "layer-3-security:factory_lead_sa_email",
+        "principal_type": "service_account",
+        "team": "factory"
+      },
+      {
+        "caller": "esmeralda-reviewer",
+        "cost_centers": [
+          "cc-platform-factory"
+        ],
+        "principal": "layer-3-security:factory_reviewer_sa_email",
+        "principal_type": "service_account",
+        "team": "factory"
+      },
+      {
         "caller": "test-vm",
         "cost_centers": [
           "cc-platform"

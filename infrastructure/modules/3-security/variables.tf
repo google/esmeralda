@@ -126,13 +126,13 @@ variable "enable_unregistered_probe" {
 }
 
 variable "enable_agent_factory" {
-  description = "When true, provision per-role GCP Service Accounts (builder, reviewer, lead, dev-tester) for the Scion agent factory."
+  description = "When true, provision one GCP Service Account per agent factory role (var.factory_roles) in the factory project (env.yaml integrations.enabled contains \"scion\")."
   type        = bool
   default     = false
 }
 
 variable "factory_hub_sa_email" {
-  description = "Optional Scion factory hub service account email granted roles/iam.serviceAccountTokenCreator on each factory role SA when enable_agent_factory is true."
+  description = "Optional agent factory hub service account email granted roles/iam.serviceAccountTokenCreator on each factory role SA when enable_agent_factory is true."
   type        = string
   default     = ""
 }
@@ -141,4 +141,26 @@ variable "factory_project_id" {
   description = "Optional project ID where factory role service accounts are created when enable_agent_factory is true. Defaults to governance_project_id when empty."
   type        = string
   default     = ""
+}
+
+variable "factory_roles" {
+  description = "Agent factory roles that get a service account when enable_agent_factory is true (env.yaml integrations.scion.roles). Each must also be a caller in catalog/teams/factory/."
+  type        = list(string)
+  default     = ["builder", "reviewer", "lead", "dev-tester"]
+
+  validation {
+    condition     = alltrue([for role in var.factory_roles : contains(["builder", "reviewer", "lead", "dev-tester"], role)])
+    error_message = "factory_roles entries must be among: builder, reviewer, lead, dev-tester."
+  }
+}
+
+variable "factory_runtime" {
+  description = "Agent factory runtime (env.yaml integrations.scion.runtime): \"vm\" (single-node hub, the only wired path) or \"gke\" (not wired yet: fails the plan when enable_agent_factory is true)."
+  type        = string
+  default     = "vm"
+
+  validation {
+    condition     = contains(["vm", "gke"], var.factory_runtime)
+    error_message = "factory_runtime must be \"vm\" or \"gke\"."
+  }
 }

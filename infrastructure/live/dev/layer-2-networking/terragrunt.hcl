@@ -9,6 +9,13 @@ terraform {
 
 dependency "projects" {
   config_path = "../layer-1-projects"
+  # Only the agent factory outputs are mocked, so layer 2 can plan before layer 1 has applied them.
+  mock_outputs = {
+    factory_project_id        = "esm-factory-mock"
+    factory_run_service_agent = "service-000000000000@serverless-robot-prod.iam.gserviceaccount.com"
+  }
+  mock_outputs_allowed_terraform_commands = ["validate", "plan"]
+  mock_outputs_merge_strategy_with_state  = "shallow"
 }
 
 locals {
@@ -44,4 +51,13 @@ inputs = {
 
   # PSC endpoint for Google APIs, target of the entry point's hybrid Agent Runtime backend.
   enable_googleapis_psc_endpoint = try(local.env_vars.locals.gateways.hybrid_agent_backend, false)
+
+  # Optional agent factory project (env.yaml integrations.enabled contains "scion"): service-project
+  # attach, subnet, subnet IAM and the hub firewall rule.
+  enable_agent_factory      = contains(try(local.env_vars.locals.integrations.enabled, []), "scion")
+  factory_runtime           = try(local.env_vars.locals.integrations.scion.runtime, "vm")
+  factory_project_id        = try(dependency.projects.outputs.factory_project_id, "")
+  factory_run_service_agent = try(dependency.projects.outputs.factory_run_service_agent, "")
+  factory_subnet_cidr       = try(local.env_vars.locals.integrations.scion.subnet_cidr, "10.14.0.0/24")
+  factory_hub_tag           = try(local.env_vars.locals.integrations.scion.hub.network_tag, "factory-hub")
 }
