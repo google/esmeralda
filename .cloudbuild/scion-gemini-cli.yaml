@@ -1,0 +1,66 @@
+# .cloudbuild/scion-gemini-cli.yaml
+# Env-neutral Cloud Build pipeline for the Scion Gemini CLI coding harness image.
+#
+# Builds `apps/harnesses/scion-gemini-cli/Dockerfile` remotely in Cloud Build and
+# pushes to Artifact Registry with both a commit-SHA tag and a mutable tag, then
+# emits the immutable `sha256` repo digest so GKE Autopilot Pods and Terraform
+# pin by digest with no local VM `docker build` required.
+#
+# Example invocation from the repository root:
+#   gcloud builds submit . \
+#     --config=.cloudbuild/scion-gemini-cli.yaml \
+#     --project=<cicd-project-id> \
+#     --substitutions=_REPOSITORY_URL=<region>-docker.pkg.dev/<cicd-project-id>/<repo>,_TAG=dev-latest,_SHA_TAG=dev-<gitsha>
+
+steps:
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'build'
+    args:
+      - 'build'
+      - '--file'
+      - '${_DOCKERFILE}'
+      - '--label'
+      - 'org.opencontainers.image.revision=${_COMMIT_SHA}'
+      - '-t'
+      - '${_REPOSITORY_URL}/${_IMAGE}:${_SHA_TAG}'
+      - '-t'
+      - '${_REPOSITORY_URL}/${_IMAGE}:${_TAG}'
+      - '${_CONTEXT}'
+
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'push'
+    args:
+      - 'push'
+      - '--all-tags'
+      - '${_REPOSITORY_URL}/${_IMAGE}'
+
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'record-digest'
+    entrypoint: 'bash'
+    args:
+      - '-euo'
+      - 'pipefail'
+      - '-c'
+      - |
+        DIGEST="$(docker inspect --format='{{index .RepoDigests 0}}' "${_REPOSITORY_URL}/${_IMAGE}:${_SHA_TAG}")"
+        echo "IMAGE_DIGEST=${DIGEST}"
+        printf '%s\n' "${DIGEST}" > /workspace/image_digest.txt
+
+# Register pushed tags so Cloud Build records immutable digests in build provenance
+# (`results.images[].digest`).
+images:
+  - '${_REPOSITORY_URL}/${_IMAGE}:${_SHA_TAG}'
+  - '${_REPOSITORY_URL}/${_IMAGE}:${_TAG}'
+
+substitutions:
+  _IMAGE: 'scion-gemini-cli'
+  _REPOSITORY_URL: ''
+  _TAG: 'dev-latest'
+  _SHA_TAG: 'sha-${SHORT_SHA}'
+  _COMMIT_SHA: '${COMMIT_SHA}'
+  _CONTEXT: 'apps/harnesses/scion-gemini-cli'
+  _DOCKERFILE: 'apps/harnesses/scion-gemini-cli/Dockerfile'
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  dynamic_substitutions: true
