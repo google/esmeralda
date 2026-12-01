@@ -1,8 +1,9 @@
 # Unified Event Envelope Telemetry Table for Infinite Multi-Event Scaling
 resource "google_bigquery_table" "unified_telemetry_events" {
-  dataset_id = "esmeralda_telemetry_logs_${var.environment}"
-  table_id   = "genai_telemetry_events"
-  project    = var.governance_project_id
+  dataset_id  = "esmeralda_telemetry_logs_${var.environment}"
+  table_id    = "genai_telemetry_events"
+  project     = var.governance_project_id
+  description = "[LEGACY - DEPRECATED] Historical unified telemetry envelope table (superseded by esmeralda.usage / usage_events); kept empty for vw_usage_normalized backwards compatibility."
 
   time_partitioning {
     type  = "DAY"
@@ -30,6 +31,7 @@ resource "google_bigquery_table" "cloudaudit_activity" {
   table_id            = "cloudaudit_googleapis_com_activity"
   project             = var.governance_project_id
   deletion_protection = false
+  description         = "[RAW SINK] Cloud Audit Admin Activity logs from all spoke projects; queried by vw_security_audit_trail."
 
   time_partitioning {
     type  = "DAY"
@@ -83,6 +85,7 @@ resource "google_bigquery_table" "reasoning_engine_stdout" {
   table_id            = "aiplatform_googleapis_com_reasoning_engine_stdout"
   project             = var.governance_project_id
   deletion_protection = false
+  description         = "[RAW SINK / LEGACY FINOPS] Vertex AI Agent Engine stdout logs from spoke projects; still read by vw_usage_normalized for historical pre-contract token events."
 
   time_partitioning {
     type  = "DAY"
@@ -274,6 +277,7 @@ resource "google_bigquery_table" "apigee_interactions" {
   table_id            = "esmeralda_apigee_interactions"
   project             = var.governance_project_id
   deletion_protection = false
+  description         = "[RAW SINK / LEGACY FINOPS] Pre-contract Apigee partner interaction logs; still read by vw_partner_apigee_chargeback for historical traffic."
 
   time_partitioning {
     type  = "DAY"
@@ -343,9 +347,10 @@ EOF
 # Partner Apigee Gateway Chargeback & Latency Decomposition View (contract + legacy Apigee records,
 # billed to the verified partner team)
 resource "google_bigquery_table" "vw_partner_apigee_chargeback" {
-  dataset_id = "esmeralda_telemetry_logs_${var.environment}"
-  table_id   = "vw_partner_apigee_chargeback"
-  project    = var.governance_project_id
+  dataset_id  = "esmeralda_telemetry_logs_${var.environment}"
+  table_id    = "vw_partner_apigee_chargeback"
+  project     = var.governance_project_id
+  description = "[START HERE - FinOps] Partner Apigee gateway chargeback and latency decomposition by verified partner team."
 
   view {
     query = templatefile("${path.module}/../../sql/vw_partner_apigee_chargeback.sql.tpl", {
@@ -363,9 +368,10 @@ resource "google_bigquery_table" "vw_partner_apigee_chargeback" {
 
 # Monthly Agent Chargeback View (billed by verified team; built on vw_usage_billable)
 resource "google_bigquery_table" "vw_monthly_chargeback" {
-  dataset_id = "esmeralda_telemetry_logs_${var.environment}"
-  table_id   = "vw_monthly_agent_chargeback"
-  project    = var.governance_project_id
+  dataset_id  = "esmeralda_telemetry_logs_${var.environment}"
+  table_id    = "vw_monthly_agent_chargeback"
+  project     = var.governance_project_id
+  description = "[START HERE - FinOps] Monthly token usage and chargeback rollup by billed_team, agent, and model (built on vw_usage_billable)."
 
   view {
     query = templatefile("${path.module}/../../sql/vw_monthly_agent_chargeback.sql.tpl", {
@@ -379,9 +385,10 @@ resource "google_bigquery_table" "vw_monthly_chargeback" {
 
 # Per-Request Level Telemetry View (one row per billable unit: a request trace for one agent)
 resource "google_bigquery_table" "vw_request_level_telemetry" {
-  dataset_id = "esmeralda_telemetry_logs_${var.environment}"
-  table_id   = "vw_request_level_telemetry"
-  project    = var.governance_project_id
+  dataset_id  = "esmeralda_telemetry_logs_${var.environment}"
+  table_id    = "vw_request_level_telemetry"
+  project     = var.governance_project_id
+  description = "[START HERE - Ops/FinOps] Per-request billable telemetry (one row per trace_id and agent, gateway tokens/identity preferred)."
 
   view {
     query = templatefile("${path.module}/../../sql/vw_request_level_telemetry.sql.tpl", {
@@ -395,9 +402,10 @@ resource "google_bigquery_table" "vw_request_level_telemetry" {
 
 # Security & Compliance Audit Trail View (IAM changes, secret accesses, deployments)
 resource "google_bigquery_table" "vw_security_audit_trail" {
-  dataset_id = "esmeralda_telemetry_logs_${var.environment}"
-  table_id   = "vw_security_audit_trail"
-  project    = var.governance_project_id
+  dataset_id  = "esmeralda_telemetry_logs_${var.environment}"
+  table_id    = "vw_security_audit_trail"
+  project     = var.governance_project_id
+  description = "[START HERE - Security] Filtered Cloud Audit activity log (IAM changes, secret accesses, deployments) from cloudaudit_googleapis_com_activity."
 
   view {
     query = templatefile("${path.module}/../../sql/vw_security_audit_trail.sql.tpl", {
