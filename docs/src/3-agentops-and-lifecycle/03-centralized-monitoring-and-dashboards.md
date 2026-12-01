@@ -8,11 +8,11 @@ description: "Attribute every Gemini token to the calling team with OpenTelemetr
 Imagine it is the first Monday of the month. The bank's **Chief Financial Officer (CFO)** and **VP of Engineering** sit down to review the cloud bill for the new AI mortgage platform.
 
 In a naive multi-agent deployment, that meeting turns into an argument within five minutes:
-* The **AI Center of Excellence (AI CoE)** owns the project `esm-<env>-ai-coe-agents-<sfx>`, where `ai-coe-mortgage-specialist` runs. Because the specialist performs the heavy underwriting reasoning and calls three MCP tools (`legacy-dms`, `income-verification`, `corporate-email`), 75% of the Gemini token spend appears on the AI CoE project's GCP invoice.
+* The **AI Center of Excellence (AI CoE)** owns the project `esm-<env>-ai-coe-agents-<sfx>`, where `ai-coe-mortgage-specialist` runs. Because the specialist performs the heavy underwriting reasoning and calls three MCP tools (`legacy-dms`, `income-verification`, `corporate-email`), most of the Gemini token spend appears on the AI CoE project's GCP invoice.
 * Yet the AI CoE team didn't initiate a single one of those requests! Every underwriting call was triggered on behalf of **Julian Sterling** and thousands of other applicants talking to `cx-mortgage-orchestrator`, owned by the **Customer Experience (CX) team** in `esm-<env>-cx-agents-<sfx>`.
-* Worse, when a request takes 6.4 seconds or a prompt loop spikes token consumption at 3:00 AM, SREs shouldn't have to SSH into five separate GCP projects—or grant application developers broad access to production database logs—just to reconstruct a single conversation.
+* Worse, when a request slows down or a prompt loop spikes token consumption at 3:00 AM, SREs shouldn't have to SSH into five separate GCP projects—or grant application developers broad access to production database logs—just to reconstruct a single conversation.
 
-How do we give the CFO **penny-accurate, per-request token chargeback across team boundaries**, give the VP of Engineering **real-time Golden Signals and runaway-loop circuit alerts**, and give SecOps **an immutable 7-year compliance audit trail**—all while preserving strict project isolation?
+How do we give FinOps **per-request, team-attributed token chargeback across project boundaries**, give Engineering **near-real-time Golden Signals and runaway-loop alerts**, and give SecOps **centralized audit log views and an archival bucket configured for long-term retention**—all while preserving strict project isolation?
 
 Esmeralda solves this in **Layer 4 (`infrastructure/modules/4-governance`)** with a **Hub-and-Spoke Telemetry & FinOps Architecture** centered in `esm-<env>-governance-<sfx>`, paired with **OpenTelemetry caller baggage propagation** (`caller.project_id` and `caller.agent_name`) built into the [`esmeralda` runtime library](../4-esmeralda-library/index.md).
 
@@ -147,10 +147,10 @@ The MCP servers (`apps/services/*/otel_setup.py`) export OpenTelemetry traces an
 
 To send this telemetry through an OpenTelemetry Collector instead, deploy the collector with Terraform and pass its endpoint to the service units as `otlp_endpoint` (`telemetry.otlp_endpoint` in `env.yaml`, or the collector unit's output). Only then does the `mcp-service` module set `OTEL_EXPORTER_OTLP_ENDPOINT`: `http://` means plaintext gRPC, `https://` means TLS, and no Google credentials are attached (the collector authenticates upstream). With `otlp_endpoint` empty (the default in `dev` and `prd`), the variable is not set. `make test-guards` (`tests/guards/test_otlp_endpoint_guards.py`) fails on a literal OTLP endpoint in a module, a unit, an `env.yaml` or a service's telemetry setup.
 
-### 7-Year Regulatory Coldline Archival
+### Coldline Archive Bucket (Long-Term Retention Ready)
 * **Bucket Name**: `esmeralda-telemetry-archive-<governance_project_id>`
 * **Storage Class**: `COLDLINE`
-* **Retention Policy**: a 7-year retention policy (`retention_period = 220898400` seconds, not locked) plus a lifecycle rule that deletes objects after 2555 days.
+* **Retention Policy**: a 2555-day (~7-year) retention policy (`retention_period = 220898400` seconds, **unlocked**) plus a lifecycle rule that deletes objects after 2555 days.
 
 > [!NOTE]
 > The sink writer identities already have `roles/storage.objectCreator` on this bucket, but **no sink routes logs to it yet**: the sinks above only target BigQuery. Archival requires adding a second sink (or a scheduled export) with the bucket as destination.
@@ -202,7 +202,7 @@ The FinOps views are layered, each one built on the previous:
 #### 1. `vw_monthly_agent_chargeback` (FinOps Monthly TCO & Cache ROI)
 Calculates monthly cost and context-caching savings per **paying team** (`billed_team`), agent and model. A caller's team counts only when it comes from authentication (`verified = TRUE`); without a verified caller, a workload's records (`source = workload`, never gateway records) are billed to the team that owns its project (`attribution = 'workload'`, `verified = FALSE`); anything else lands in `billed_team = 'unattributed'`, and `attribution` says why. The rates are **estimates hard-coded** in [`sql/vw_monthly_agent_chargeback.sql.tpl`](../../../infrastructure/modules/4-governance/sql/vw_monthly_agent_chargeback.sql.tpl) (Gemini 3.7 Flash tier); update them to match your contract:
 * **Uncached Prompt Tokens**: `\$0.075` per 1M tokens
-* **Cached Prompt Tokens**: `\$0.01875` per 1M tokens (**75% cost reduction**)
+* **Cached Prompt Tokens**: `\$0.01875` per 1M tokens (one-quarter of the uncached rate in the SQL template)
 * **Response & Reasoning Tokens**: `\$0.30` per 1M tokens
 
 ```sql

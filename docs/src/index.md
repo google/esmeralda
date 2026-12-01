@@ -9,7 +9,7 @@ description: "Open-source blueprint to run ADK and A2A agents and MCP tools in p
 
 Welcome to **Esmeralda**, an open-source reference blueprint for running AI agents and Model Context Protocol (MCP) tool servers in zero-trust production on **Google Cloud**: Google ADK and A2A agents on **Agent Runtime** (Gemini Enterprise Agent Platform, formerly Vertex AI Agent Engine), private MCP tool servers on Cloud Run, **Agent Gateway** (Preview), Agent Identity and **Agent Registry** for governed egress, **Apigee** token quotas for partners, optional Model Armor, and per-team token chargeback, all deployed with Terraform and Terragrunt.
 
-Throughout the documentation, we follow a single real-world scenario (**Julian Sterling's mortgage underwriting application**) from the front-door request down to the cloud foundation and developer SDK. Expand any section in the **left sidebar** (or in the **Contents** right below) to jump directly to a topic, or use the **Next / Previous** links at the bottom of each page.
+Throughout the documentation, we follow a primary end-to-end scenario (**Julian Sterling's mortgage underwriting application**) from the front-door request down to the cloud foundation and developer SDK. An additive **Online Store Customer Support (Garimpo)** sample scenario (`support-assistant`, `order-ops-specialist`, and five Envoy-routed MCP servers: `knowledge-base`, `orders`, `customers`, `refunds`, and `notifications`) runs alongside it; mortgage remains the default scenario until switched. Expand any section in the **left sidebar** (or in the **Contents** right below) to jump directly to a topic, or use the **Next / Previous** links at the bottom of each page.
 
 ---
 
@@ -67,7 +67,7 @@ Throughout the documentation, we follow a single real-world scenario (**Julian S
 
 ---
 
-## 1. Why 90% of Enterprise Agents Stall
+## 1. Why Enterprise Agent Prototypes Stall
 
 In almost every enterprise today, building a compelling AI agent demo takes a single afternoon. A developer wires an LLM prompt to a few Python helper functions on a laptop, runs a sample query, and the prototype works.
 
@@ -201,7 +201,10 @@ sequenceDiagram
 3. **The East–West Trust Boundary Inspects (`Central Agent Gateway`):** Every outbound packet passes through the Google-managed **Central Agent Gateway** (`AGENT_TO_ANYWHERE`), which verifies the caller's **SPIFFE `principal://` identity** against per-target **IAP egress** grants (`roles/iap.egressor`), checks the **Agent Registry**, and, when enabled, runs **Model Armor** on unary MCP tool calls and agent cards ([coverage](./3-agentops-and-lifecycle/01-central-agent-gateway.md#35-model-armor-model-calls-and-optional-content_authz)). Tool arguments are not checked against the Semantic Governance (NLC) manifest: it is [not enforced yet](./3-agentops-and-lifecycle/04-capability-based-governance.md#4-stopping-the-confused-deputy-what-is-enforced-today-and-the-semantic-governance-nlc-manifest).
 4. **The Private Front Door Routes (`Entry Point`):** The gateway forwards the request over Private Service Connect to the internal HTTPS load balancer (**entry point**, `*.esmeralda.internal`), which presents a certificate signed by Esmeralda's internal Root CA and routes straight to the target engine or Cloud Run service (`direct` backend).
 5. **The Specialist Calls MCP Tools (`ai-coe-mortgage-specialist` → `Cloud Run`):** The specialist—using its own SPIFFE identity and **Auth Manager 3LO user delegation**—invokes `income-verification`, `legacy-dms`, and `corporate-email` over MCP (`https://<svc>.esmeralda.internal/mcp`).
-6. **FinOps Closes the Loop (`BigQuery & Cloud Monitoring`):** OpenTelemetry caller baggage (`caller.project_id`, `caller.agent_name`) and structured token telemetry flow into BigQuery (`vw_monthly_agent_chargeback`), attributing every token to the exact initiating team and agent.
+6. **FinOps Closes the Loop (`BigQuery & Cloud Monitoring`):** OpenTelemetry caller baggage (`caller.project_id`, `caller.agent_name`) and structured token telemetry flow into BigQuery (`vw_monthly_agent_chargeback`), attributing every token to the initiating team and agent.
+
+> [!NOTE]
+> **Additive Sample Scenario — Online Store Customer Support (Garimpo):** Alongside the default mortgage scenario, Esmeralda includes a second sample scenario for **Garimpo** (a curated online secondhand and vintage store) using synthetic retail data: `support-assistant` (ADK orchestrator, `cx` team), `order-ops-specialist` (A2A specialist, `ai-coe` team), and five Envoy-routed MCP servers (`knowledge-base`, `orders`, `customers`, `refunds`, `notifications`). It exercises asymmetric per-target egress (`support-assistant` calls `knowledge-base` directly while delegating the other four tools to `order-ops-specialist`), delegated `X-User-Token` forwarding to `customers`, approval-threshold writes in `refunds`, and Envoy `esmeralda.usage` metering. Mortgage remains the default scenario until switched.
 
 ---
 

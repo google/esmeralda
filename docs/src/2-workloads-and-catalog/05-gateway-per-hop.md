@@ -10,7 +10,7 @@ In [1.3](./01-ingress-gateways.md) and [1.4](./04-apigee-partner-gateway.md) we 
 Esmeralda has several components that can sit in a request path: the **entry point** load balancer, the **Central Agent Gateway**, **Apigee X**, the **Envoy** adapter and, for model calls, **API Gateway model routing**. Each one exists for a reason, but they don't all do the same job. This page answers one question for every hop a request can take: **which gateway handles it by default, and when would you choose something else?**
 
 > [!NOTE]
-> **The short version:** the **entry point** is where private calls *land*, the **Agent Gateway** is where agent calls *leave*, and **Apigee** is where *outside callers and commercial contracts* come in. **Envoy** is the self-managed L7 option when an environment doesn't run Apigee.
+> **The short version:** the **entry point** is where private calls *land*, the **Agent Gateway** is where agent calls *leave*, and **Apigee** is where *outside callers and commercial contracts* come in. **Envoy** is the lightweight L7 gateway option for internal MCP traffic (forwarding caller ID tokens unchanged and emitting `esmeralda.usage` records without needing Apigee) or when an environment doesn't run Apigee.
 
 ---
 
@@ -94,7 +94,7 @@ flowchart LR
 
 | Choose instead | When |
 | :--- | :--- |
-| **Envoy adapter** (`gateways.host_rules`) | You need per-key rate limiting, header transformation, or a long unary timeout on a host. On MCP hosts, Envoy forwards the caller's own ID token unchanged, so the MCP's Cloud Run IAM and caller guard still see the original caller. On agent hosts, Envoy calls Agent Runtime with its own access token (Agent Runtime accepts only access tokens and never passes the caller's credential to the container), so non-agent callers that do not egress through the Central Agent Gateway lose per-caller checks at the agent; `roles/aiplatform.user` is granted to Envoy only when an agent host is routed to Envoy, and `esmeralda catalog resolve` / `esmeralda doctor` warn if an agent host is routed there. |
+| **Envoy adapter** (`gateways.host_rules`) | You want gateway-side `esmeralda.usage` metering, per-key rate limiting, header transformation, or a long unary timeout on internal MCP hosts without deploying Apigee. On MCP hosts, Envoy forwards the caller's own ID token unchanged, so the MCP's Cloud Run IAM and `CallerGuard` still verify the real caller (today deployed on Cloud Run; the same Envoy pattern can carry over to GKE sidecars in the future). On agent hosts, Envoy calls Agent Runtime with its own access token (Agent Runtime accepts only access tokens and never passes the caller's credential to the container), so non-agent callers that do not egress through the Central Agent Gateway lose per-caller checks at the agent; `roles/aiplatform.user` is granted to Envoy only when an agent host is routed to Envoy, and `esmeralda catalog resolve` / `esmeralda doctor` warn if an agent host is routed there. |
 | **`agent_backend = "hybrid"`** | Unary agent calls can take longer than 30 seconds to send their first byte. The default Private Service Connect backend has a fixed 30-second cap. |
 | **Agent Gateway ingress (`CLIENT_TO_AGENT`)** | You need gateway-side checks on calls *into* an agent, such as content screening of an ADK `streamQuery`. Not wired in Esmeralda today. |
 
@@ -188,7 +188,7 @@ uv run esmeralda verify --env dev --partner  # partner hop, when Apigee is enabl
 1. **Entry point:** every private call lands here. It runs no proxy, and the destination checks the caller's own identity.
 2. **Central Agent Gateway:** every call an agent makes passes through it, whether to agents, tools, Google APIs, models or other clouds. It checks identity, the allowlist and per-target permission. It's always on.
 3. **Apigee X:** add it when someone outside the platform calls in or a contract applies: partners, cross-cloud callers, per-consumer token quotas, chargeback and an LLM gateway.
-4. **Envoy:** the self-managed L7 option without Apigee: per-key rate limits, external JWTs and long timeouts.
+4. **Envoy:** the lightweight L7 option for internal MCP servers (forwards caller ID tokens unchanged so Cloud Run IAM and `CallerGuard` verify the real caller, emits `esmeralda.usage` records, and avoids needing Apigee for internal MCP traffic; runs on Cloud Run today and is portable to GKE sidecars in the future) as well as per-key rate limits, external JWTs, and long timeouts without Apigee.
 5. **API Gateway model routing:** a managed multi-model router (Preview, under evaluation) for agent → model calls. Public-only endpoints for now, with no token quotas or content screening.
 
 ---

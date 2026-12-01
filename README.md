@@ -50,7 +50,9 @@ Throughout the repository and documentation, we follow a single end-to-end scena
 1. **Customer Experience (`cx-mortgage-orchestrator`):** Receives the question on Vertex AI Agent Runtime, reasons with Gemini, and discovers that mortgage underwriting belongs to the AI Center of Excellence's specialist agent.
 2. **Governed Delegation (`Central Agent Gateway` → `Entry Point`):** The orchestrator sends an A2A task to `https://ai-coe-mortgage-specialist.esmeralda.internal`. The **Central Agent Gateway** verifies the orchestrator's SPIFFE Agent Identity and confirms the destination is allowlisted in the **Agent Registry**, then forwards the call privately to the internal HTTPS load balancer (**entry point**), which routes it straight to the specialist engine (`direct` backend).
 3. **Private Tool Execution (`ai-coe-mortgage-specialist` → `MCP Servers`):** The specialist calls `income-verification`, `legacy-dms`, and `corporate-email` over MCP (`https://<svc>.esmeralda.internal/mcp`)—again governed by the Central Agent Gateway and routed directly to private Cloud Run services with the caller's own identity token.
-4. **Full Attribution (`FinOps & Telemetry`):** Every model token, tool call, and latency span is streamed to central BigQuery chargeback views so business leaders see the exact cost and performance of each department's agent.
+4. **Full Attribution (`FinOps & Telemetry`):** Every model token, tool call, and latency span is streamed to central BigQuery chargeback views so teams can track estimated token costs and latency per department and agent.
+
+> **Additive sample scenario — Online Store Customer Support (Garimpo):** Alongside the default mortgage scenario, Esmeralda includes an **Online Store Customer Support** sample scenario for **Garimpo** (a curated online secondhand and vintage store) built with synthetic data: `support-assistant` (ADK orchestrator, `cx` team), `order-ops-specialist` (A2A specialist, `ai-coe` team), and five Envoy-routed Cloud Run MCP servers (`knowledge-base`, `orders`, `customers`, `refunds`, and `notifications`). The mortgage scenario remains the default (including for `esmeralda verify`) until switched in a follow-up cutover.
 
 ---
 
@@ -122,7 +124,7 @@ The entry point VIP is reserved by Layer 2 in the core subnet: GCP picks a free 
 | Pillar | Capability | Description |
 | :--- | :--- | :--- |
 | **Multi-Track Parallelism** | **Decoupled 6-Layer Architecture** | Modular Terragrunt progression—Shared CI/CD (`L0`), Projects (`L1`), Networking (`L2`), Security & PKI (`L3`), Governance (`L4`), and Workloads (`L5`)—allowing platform, security, tool, AI, and partner API teams to ship independently. |
-| **Cryptographic Identity** | **GEAP SPIFFE Identity & Auth Manager (3LO)** | Every Reasoning Engine runs with an attested SPIFFE identity (`principal://`) bound per target on the Central Agent Gateway (zero shared service accounts or org-wide wildcards), paired with Auth Manager 3LO user delegation and zero-latency MCP claims verification (`esmeralda.mcp_authz`). |
+| **Cryptographic Identity** | **GEAP SPIFFE Identity & Auth Manager (3LO)** | Every Reasoning Engine runs with an attested SPIFFE identity (`principal://`) bound per target on the Central Agent Gateway (zero shared service accounts or org-wide wildcards), paired with Auth Manager 3LO user delegation and local JWT claims verification (`esmeralda.mcp_authz`). |
 | **Zero-Trust Governance** | **Central Agent Gateway & Per-Target IAP** | Google-managed egress control plane enforcing **Agent Registry** discovery (deny by default), per-target **IAP egress** grants compiled from the catalog, and optional **Model Armor** (unary MCP tool calls and agent cards when enabled). **Semantic Governance (Natural Language Constraints)** is a published policy manifest only, not enforced yet. |
 | **Partner Monetization** | **Removable Apigee X Capability Modules** | Optional Layer 5 capability bundles (`partner-agents`, `partner-mcp`, `token-quota`, `usage-metering`, `cross-cloud`) and tiered API Products (`bronze`, `silver`, `gold`) toggled declaratively via `governance.capabilities` in `env.yaml`. |
 | **Multi-Agent & MCP Ecosystem** | **A2A Protocol & Serverless FastMCP** | The CX orchestrator (Google ADK) delegates underwriting over **A2A** to the AI CoE specialist, which invokes private Cloud Run **FastMCP** servers (`legacy-dms`, `income-verification`, `corporate-email`) at `https://<svc>.esmeralda.internal/mcp`. |
@@ -237,3 +239,11 @@ Run `uv run esmeralda --help` or `make help` for the complete command reference.
   * [5.4 Bringing an Agent from Another Cloud, End to End](docs/src/5-multi-cloud/04-bringing-an-agent-from-another-cloud.md)
   * [5.5 Status & Roadmap](docs/src/5-multi-cloud/05-status-and-roadmap.md)
 * **[6. Reference & Contributing](docs/src/contributing.md)** — [6.1 Make Targets](docs/src/reference/make-targets.md), [6.2 Contributing Guide](docs/src/contributing.md), [AGENTS.md](AGENTS.md), [`llms.txt`](docs/src/llms.txt), and [6.3 Code of Conduct](docs/src/code-of-conduct.md).
+
+---
+
+### Disclaimer
+
+This is not an officially supported Google product. This project is not eligible for the [Google Open Source Software Vulnerability Rewards Program](https://bughunters.google.com/open-source-security).
+
+Licensed under the [Apache License, Version 2.0](LICENSE).
