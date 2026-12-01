@@ -5,7 +5,7 @@ description: "An internal HTTPS load balancer for private agent and MCP hosts wi
 
 # 1.3 The Private Front Door & Pluggable Gateways
 
-In [1.1 Two Teams, Two Agents](./03-ai-agents-and-database.md) and [1.2 MCP Tool Servers](./02-mcp-tool-servers.md), we saw how Camila Rocha's mortgage verification flows from `support-assistant` to `order-ops-specialist` and then to three MCP tool servers (`knowledge-base`, `orders`, `customers`, `refunds`, `notifications`).
+In [1.1 Two Teams, Two Agents](./03-ai-agents-and-database.md) and [1.2 MCP Tool Servers](./02-mcp-tool-servers.md), we saw how Camila Rocha's order question flows from `support-assistant` to `order-ops-specialist` and then to five MCP tool servers (`knowledge-base`, `orders`, `customers`, `refunds`, `notifications`).
 
 Notice how clean the URLs were in every step:
 
@@ -367,8 +367,8 @@ make test-gateway ENV=dev
 ### Manual check via test VM
 
 ```bash
-CX_PROJ=$(cd infrastructure/live/dev/layer-1-projects && terragrunt output -raw cx_agents_project_id)
-GW_PROJ=$(cd infrastructure/live/dev/layer-1-projects && terragrunt output -raw gateway_project_id)
+CX_PROJ="$(uv run esmeralda status --env dev --unit layer-1-projects --output cx_agents_project_id)"
+GW_PROJ="$(uv run esmeralda status --env dev --unit layer-1-projects --output gateway_project_id)"
 
 # Copy the internal Root CA public certificate to the test VM
 gcloud secrets versions access latest --secret=esmeralda-internal-root-ca-dev --project=$GW_PROJ > /tmp/root-ca.pem

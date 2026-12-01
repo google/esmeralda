@@ -157,7 +157,7 @@ uv run esmeralda verify --env dev
 ### Test Private DNS Resolution from the Test VM
 ```bash
 # SSH into the test VM (it lives in the CX agents project) via IAP tunnel
-gcloud compute ssh test-vm-dev --zone=us-central1-f --project=$(cd infrastructure/live/dev/layer-1-projects && terragrunt output -raw cx_agents_project_id) --tunnel-through-iap
+gcloud compute ssh test-vm-dev --zone=us-central1-f --project="$(uv run esmeralda status --env dev --unit layer-1-projects --output cx_agents_project_id)" --tunnel-through-iap
 
 # Inside VM: verify internal DNS resolves to the entry point VIP
 dig +short order-ops-specialist.esmeralda.internal
@@ -168,5 +168,5 @@ dig +short order-ops-specialist.esmeralda.internal
 ```bash
 gcloud compute network-attachments describe agw-egress-na-dev \
     --region=us-central1 \
-    --project=$(cd infrastructure/live/dev/layer-1-projects && terragrunt output -raw governance_project_id)
+    --project="$(uv run esmeralda status --env dev --unit layer-1-projects --output governance_project_id)"
 ```

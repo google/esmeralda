@@ -13,7 +13,7 @@ Before we look at the security checkpoints (Section 2) or the cloud landing zone
 
 ## 1. Four Teams, One Seamless Conversation
 
-Imagine how a traditional bank processes Garimpo's order support request (`ORD-2026-4102`). A customer relationship manager takes the borrower's request, hands the file to a specialized mortgage underwriter, and the underwriter checks three internal systems: the document vault (W-2s and tax returns), the payroll verification service, and corporate email.
+Imagine how a traditional store processes Garimpo's order support request (`ORD-2026-4102`). A front-line support agent takes the customer's question, hands order-specific work to an operations specialist, and the specialist checks the store's internal systems: orders, customer accounts, refunds, and customer notifications.
 
 Esmeralda mirrors that exact organizational structure in software. Instead of cramming every prompt, database credential, and API integration into one giant "Mega-Agent," **Layer 5 splits the work across four independent tracks**, each living in its own isolated GCP project:
 
@@ -21,11 +21,10 @@ Esmeralda mirrors that exact organizational structure in software. Instead of cr
 | :--- | :--- | :--- | :--- |
 | **CX Product Team** | Owns the customer conversation. Builds the **orchestrator** agent (`support-assistant`, Google ADK) that greets the support agent and delegates specialized work. | `esm-<env>-cx-agents-<sfx>` | `agents/support-assistant` |
 | **AI CoE Team** | Owns reusable domain intelligence. Builds the **order operations specialist** (`order-ops-specialist`), published over the **Agent-to-Agent (A2A)** protocol so any business unit can invoke it. | `esm-<env>-ai-coe-agents-<sfx>` | `agents/order-ops-specialist` |
-| **Backend / MCP Tools Team** | Wraps core enterprise systems as standardized **Model Context Protocol (MCP)** microservices on private Cloud Run. | `esm-<env>-mcps-<sfx>` | `services/customers`, `services/orders`, `services/notifications` |
+| **Backend / MCP Tools Team** | Wraps core enterprise systems as standardized **Model Context Protocol (MCP)** microservices on private Cloud Run. | `esm-<env>-mcps-<sfx>` | `services/knowledge-base`, `services/orders`, `services/customers`, `services/refunds`, `services/notifications` |
 | **Gateway / PlatformOps Team** | Operates the private front door (**entry point** at `*.esmeralda.internal`), routing traffic via the built-in `direct` backend or optional adapters (`envoy`, `apigee`). | `esm-<env>-gateway-<sfx>` | `entrypoint`, `gateways/direct`, `gateways/envoy` |
 
-> [!NOTE]
-> **Additive sample scenario (Online Store Customer Support):** Alongside the default mortgage workloads above, Esmeralda also includes a synthetic **Online Store Customer Support (Garimpo)** scenario (a curated online secondhand and vintage store) using the same four-track pattern: `support-assistant` (`cx`), `order-ops-specialist` (`ai-coe`), and five Envoy-routed MCP servers (`knowledge-base`, `orders`, `customers`, `refunds`, `notifications`). Mortgage remains the default scenario until switched.
+The five sample MCP servers are routed through the **Envoy** gateway adapter on Cloud Run.
 
 Neither agent team needs network peering or IAM admin rights in the other's project. Every call from an agent leaves through the **Central Agent Gateway** (Layer 4) and arrives at the target through the **private entry point** (`*.esmeralda.internal`):
 

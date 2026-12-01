@@ -353,9 +353,10 @@ A local run applies the agent's `agent.yaml` `env` (the same variables the deplo
 ```yaml
 local_env:
   LOCAL_MODE: "true"                               # orchestrator: load the specialist in-process
-  NOTIFICATIONS_MCP_URL: "http://localhost:8001/mcp"       # local MCP servers started by esmeralda query --local-mcp
-  INCOME_VERIFICATION_URL: "http://localhost:8002/mcp"
-  CUSTOMERS_MCP_URL: "http://localhost:8003/mcp"
+  ORDERS_MCP_URL: "http://localhost:8012/mcp"              # local MCP servers started by esmeralda query --local-mcp
+  CUSTOMERS_MCP_URL: "http://localhost:8013/mcp"
+  REFUNDS_MCP_URL: "http://localhost:8014/mcp"
+  NOTIFICATIONS_MCP_URL: "http://localhost:8015/mcp"
 ```
 
 Local runs call Gemini on Vertex AI with your Application Default Credentials. Run `gcloud auth application-default login` with an account that can use Vertex AI, and set `GOOGLE_CLOUD_PROJECT` to a project where it is enabled.

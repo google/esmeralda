@@ -25,7 +25,7 @@ In Esmeralda, each team owns its own agent inside its own isolated GCP project:
 | Agent | Owning Team | Role in Camila Rocha's Request | GCP Project | Terraform Module |
 | :--- | :--- | :--- | :--- | :--- |
 | **`support-assistant`** | **CX Product Team** | User-facing **Google ADK** orchestrator. Greets the support agent, understands that the request requires order operations, and delegates the task. | `esm-<env>-cx-agents-<sfx>` | `modules/5-workloads/agents/adk-agent` |
-| **`order-ops-specialist`** | **AI CoE Team** | Reusable **A2A (Agent-to-Agent)** specialist. Advertises its skills (*Document Search*, *Income Verification*, *Corporate Email*) in an **Agent Card** and calls the MCP tool servers to verify Camila Rocha's file. | `esm-<env>-ai-coe-agents-<sfx>` | `modules/5-workloads/agents/a2a-agent` |
+| **`order-ops-specialist`** | **AI CoE Team** | Reusable **A2A (Agent-to-Agent)** specialist. Advertises its skills (*Order Lookup*, *Customer Profile*, *Refund Processing*, *Customer Notifications*) in an **Agent Card** and calls the MCP tool servers to resolve Camila Rocha's order question. | `esm-<env>-ai-coe-agents-<sfx>` | `modules/5-workloads/agents/a2a-agent` |
 
 ### What is Vertex AI Agent Engine (Agent Runtime) with BYOC?
 
@@ -98,9 +98,9 @@ In many organizations, deploying a multi-agent workflow requires coordinating ac
 
 ### Inside the AI CoE Order Ops Specialist (`agents/a2a-agent/main.tf`)
 
-* **A2A Protocol Server:** Exposes the standard Agent-to-Agent JSON-RPC methods (`on_message_send`, `handle_authenticated_agent_card`, `on_get_task`, `on_cancel_task`) alongside the Agent Card declared in `agent.yaml` (advertising *Document Search*, *Income Verification*, and *Corporate Email* skills).
+* **A2A Protocol Server:** Exposes the standard Agent-to-Agent JSON-RPC methods (`on_message_send`, `handle_authenticated_agent_card`, `on_get_task`, `on_cancel_task`) alongside the Agent Card declared in `agent.yaml` (advertising *Order Lookup*, *Customer Profile*, *Refund Processing*, and *Customer Notifications* skills).
 * **Agent Card in Agent Registry:** `google_agent_registry_service.agent_card` registers the specialist (`A2A_AGENT_CARD`, URL `https://order-ops-specialist.esmeralda.internal`) in the central **governance** project's Agent Registry—the exact allowlist entry that authorizes the CX orchestrator to call it through the Central Agent Gateway.
-* **MCP Tool Bindings:** Injects `CUSTOMERS_MCP_URL`, `INCOME_VERIFICATION_URL`, and `NOTIFICATIONS_MCP_URL` pointing at `https://<svc>.esmeralda.internal/mcp` (detailed in [1.2 MCP Tool Servers](./02-mcp-tool-servers.md)).
+* **MCP Tool Bindings:** Injects `ORDERS_MCP_URL`, `CUSTOMERS_MCP_URL`, `REFUNDS_MCP_URL`, and `NOTIFICATIONS_MCP_URL` pointing at `https://<svc>.esmeralda.internal/mcp` (detailed in [1.2 MCP Tool Servers](./02-mcp-tool-servers.md)).
 * **Managed Sessions vs. In-Memory Task Store:** Multi-turn conversation history across follow-up A2A calls sharing a `context_id` is stored in Vertex AI managed sessions (`VertexAiSessionService`, enabled by `USE_IN_MEMORY_SESSIONS: "0"` in `agent.yaml`), while A2A `Task` objects (`task_id` status and artifacts) use `InMemoryTaskStore` by default.
 
 > [!IMPORTANT]
@@ -143,25 +143,23 @@ uv run esmeralda verify --env dev
 #### 2. End-to-End Multi-Agent Suite (`make`)
 
 ```bash
-# Test the specialist alone, then orchestrator -> specialist through the Agent Gateway and entry point
-make test-e2e ENV=dev
+# Probe every catalog host through the entry point, then run live specialist + orchestrator queries
+uv run esmeralda verify --env dev
 
-# Or test each remote engine individually
+# Or run the Make shortcuts (make test-e2e = queries only; make test-gateway = probes only)
+make test-e2e ENV=dev
 make query AGENT=order-ops-specialist TARGET=remote ENV=dev
 make query AGENT=support-assistant TARGET=remote ENV=dev
-
-# Probe every catalog host through the entry point, including a live orchestrator query
-make test-gateway ENV=dev
 ```
 
 #### 3. Direct A2A Verification from the Private Test VM
 
-`uv run esmeralda verify --env dev --probe order-ops-specialist` runs the automated A2A probe for the specialist host only: from the test VM, it verifies TLS against Esmeralda's internal Root CA and fetches the Agent Card through `https://order-ops-specialist.esmeralda.internal`. For a full message round trip, use `make query AGENT=order-ops-specialist TARGET=remote ENV=dev` (above).
+`uv run esmeralda verify --env dev --probe order-ops-specialist` runs the automated A2A probe for the specialist host only: from the test VM, it verifies TLS against Esmeralda's internal Root CA and fetches the Agent Card through `https://order-ops-specialist.esmeralda.internal`. For a full message round trip, use `uv run esmeralda verify --env dev` or `make query AGENT=order-ops-specialist TARGET=remote ENV=dev` (above).
 
 To inspect the raw Agent Card yourself inside the Shared VPC (copy the internal Root CA to the VM first, as shown in [1.3 Entry Point → Verification and Runbook](./01-ingress-gateways.md#verification-and-runbook)):
 
 ```bash
-CX_PROJ=$(cd infrastructure/live/dev/layer-1-projects && terragrunt output -raw cx_agents_project_id)
+CX_PROJ="$(uv run esmeralda status --env dev --unit layer-1-projects --output cx_agents_project_id)"
 gcloud compute ssh test-vm-dev --zone=us-central1-f --project=$CX_PROJ --tunnel-through-iap
 
 # Inside the VM: the built-in direct backend (Agent Runtime) takes an OAuth2 access token

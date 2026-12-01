@@ -7,7 +7,7 @@ description: "Worked example: a synthetic underwriting agent on another cloud ca
 
 The previous three subsections introduced the pieces one at a time. Now let's watch them work together on a single, concrete onboarding.
 
-**The scenario (synthetic):** a risk team called **Example Cloud Underwriting** runs an underwriting agent, `aws-underwriter`, on another cloud. It is built with LangGraph and calls its own cloud's models. For mortgage applications like Camila Rocha's, it wants a second opinion from the AI CoE's `order-ops-specialist` before it issues a recommendation.
+**The scenario (synthetic):** a risk team called **Example Cloud Underwriting** runs an underwriting agent, `aws-underwriter`, on another cloud. It is built with LangGraph and calls its own cloud's models. For risky orders like Camila Rocha's, it wants a second opinion from the AI CoE's `order-ops-specialist` before it issues a recommendation.
 
 By the end of this walkthrough:
 

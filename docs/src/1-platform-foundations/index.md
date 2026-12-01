@@ -82,6 +82,10 @@ Every unit across Layers 1–5 reads `infrastructure/live/<env>/env.yaml` throug
 * **Container Promotion Policy:** `image_repository` (`dev` vs. `release`) and `container_tag`, ensuring `dev` pulls mutable `:dev-latest` builds while `prd` pulls immutable `:vX.Y.Z` release images from Layer 0.
 * **Service Catalog & Ingress Routing:** The declarative `catalog` and `gateways` blocks that wire Layer 2 DNS, Layer 3 IAM invokers, and Layer 5 load-balancer routing together.
 
+### Central Terraform Provider Pinning (`infrastructure/versions.yaml`)
+
+Every Terragrunt unit across `dev`, `prd`, and `shared` runs with one exact set of Terraform provider versions declared in [`infrastructure/versions.yaml`](../../../infrastructure/versions.yaml). `infrastructure/live/root.hcl` generates a `versions_override.tf` and copies the single committed lock file (`infrastructure/.terraform.lock.hcl`, with checksums for `linux_amd64`, `darwin_arm64`, and `darwin_amd64`) into each unit before `terraform init`, preventing state skew across checkouts, worktrees, and CI. To upgrade a provider, edit `infrastructure/versions.yaml`, run `uv run esmeralda lock --terraform`, verify with `make test-guards` and `uv run esmeralda plan --all --env dev`, and commit both files.
+
 ---
 
 ## 5. Foundations 3-Layer Progression Pipeline
