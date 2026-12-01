@@ -98,7 +98,33 @@ else:
 
 BASE_URL = f"https://{LOCATION}-aiplatform.googleapis.com"
 
-logger.info("Loaded Esmeralda Engine Config: Project=%s, Location=%s, Engine ID=%s", PROJECT_ID, LOCATION, ENGINE_ID)
+SCENARIO_QUERIES: dict[str, list[str]] = {
+    "mortgage": [
+        "Can you verify Julian Sterling's income?",
+        "I'm reviewing the Rivera family's $700K loan application. Can you summarize their W2 earnings?",
+        "Verify employment status and income for City General Hospital employees.",
+        "Calculate debt-to-income ratio for application #88214.",
+    ],
+    "store": [
+        "Can you check order ORD-2026-4102 for Camila Rocha and tell me if it is eligible for a refund?",
+        "What is Solara Market's return window for electronics and damaged items?",
+        "Where is Priya Nair's shipment for order ORD-2026-4201?",
+        "Can Mateo Alvarez get a refund on order ORD-2026-4155, and does it need supervisor approval?",
+        "Check if order ORD-2026-3999 for Lucas Meyer has already been refunded.",
+    ],
+}
+
+SCENARIO = os.getenv("ESMERALDA_SCENARIO", "mortgage").strip().lower() or "mortgage"
+if SCENARIO not in SCENARIO_QUERIES:
+    raise ValueError(f"Invalid ESMERALDA_SCENARIO={SCENARIO!r}. Expected one of: {', '.join(SCENARIO_QUERIES)}")
+
+logger.info(
+    "Loaded Esmeralda Engine Config: Project=%s, Location=%s, Engine ID=%s, Scenario=%s",
+    PROJECT_ID,
+    LOCATION,
+    ENGINE_ID,
+    SCENARIO,
+)
 
 
 # ------------------------------------------------------------------------------
@@ -263,14 +289,8 @@ class EsmeraldaAgentUser(HttpUser):
                 self.turns_executed -= 1
                 return
 
-        # Sample Mortgage FinOps Queries
-        queries = [
-            "Can you verify Julian Sterling's income?",
-            "I'm reviewing the Rivera family's $700K loan application. Can you summarize their W2 earnings?",
-            "Verify employment status and income for City General Hospital employees.",
-            "Calculate debt-to-income ratio for application #88214.",
-        ]
-        query = random.choice(queries)
+        # Select prompt pool based on ESMERALDA_SCENARIO ("mortgage" default, or "store")
+        query = random.choice(SCENARIO_QUERIES[SCENARIO])
 
         query_payload = {
             "class_method": "async_stream_query",
