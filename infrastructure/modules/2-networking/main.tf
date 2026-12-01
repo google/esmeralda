@@ -417,3 +417,71 @@ resource "google_dns_record_set" "entrypoint_wildcard" {
   ttl          = 300
   rrdatas      = [google_compute_address.entrypoint.address]
 }
+
+# ====================================================================
+# 8. OPTIONAL AGENT FACTORY PROJECT (env.yaml integrations: "scion")
+# --------------------------------------------------------------------
+# The factory project (layer 1) becomes a Shared VPC service project with a subnet of its own:
+# its hub VM and sandboxes resolve *.<domain> through the private zone above and reach the entry
+# point (e.g. https://apigee.<domain>/llm) like any other workload. Egress to the internet (image
+# builds, git clones) goes through the shared Cloud NAT, which covers every subnet. The hub's own
+# installer must not create network resources: this layer owns the subnet and the firewall rules.
+# ====================================================================
+
+resource "google_compute_shared_vpc_service_project" "factory" {
+  count           = var.enable_agent_factory ? 1 : 0
+  host_project    = var.net_host_project_id
+  service_project = var.factory_project_id
+  depends_on      = [google_compute_shared_vpc_host_project.host]
+
+  lifecycle {
+    precondition {
+      condition     = var.factory_project_id != ""
+      error_message = "enable_agent_factory needs factory_project_id (apply layer 1 with the scion integration enabled first)."
+    }
+    precondition {
+      condition     = var.factory_runtime == "vm"
+      error_message = "integrations.scion.runtime = ${var.factory_runtime} is not wired yet; only \"vm\" is. See infrastructure/modules/5-workloads/factories/scion-gke for the GKE path."
+    }
+  }
+}
+
+resource "google_compute_subnetwork" "factory" {
+  count                    = var.enable_agent_factory ? 1 : 0
+  name                     = "sb-esmeralda-factory-${var.environment}"
+  project                  = var.net_host_project_id
+  region                   = var.region
+  network                  = local.target_vpc_id
+  ip_cidr_range            = var.factory_subnet_cidr
+  private_ip_google_access = true
+}
+
+# The factory's Cloud Run service agent places the hub proxy's Direct VPC egress on the subnet.
+resource "google_compute_subnetwork_iam_member" "factory_run_network_user" {
+  count      = var.enable_agent_factory ? 1 : 0
+  project    = var.net_host_project_id
+  region     = var.region
+  subnetwork = google_compute_subnetwork.factory[0].name
+  role       = "roles/compute.networkUser"
+  member     = "serviceAccount:${var.factory_run_service_agent}"
+
+  depends_on = [google_compute_shared_vpc_service_project.factory]
+}
+
+# Hub proxy (Cloud Run, Direct VPC egress on the factory subnet) -> hub VM on tcp:8080. SSH to the
+# VM through IAP is already allowed network-wide (allow_iap_ssh).
+resource "google_compute_firewall" "factory_hub_proxy" {
+  count         = var.enable_agent_factory ? 1 : 0
+  project       = var.net_host_project_id
+  name          = "allow-factory-hub-proxy-${var.environment}"
+  network       = local.target_vpc_id
+  direction     = "INGRESS"
+  priority      = 1000
+  source_ranges = [var.factory_subnet_cidr]
+  target_tags   = [var.factory_hub_tag]
+
+  allow {
+    protocol = "tcp"
+    ports    = ["8080"]
+  }
+}

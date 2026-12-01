@@ -25,5 +25,9 @@ inputs = {
   existing_net_host_project   = lookup(local.env_vars.locals, "existing_net_host_project", "")
   existing_gateway_project    = lookup(local.env_vars.locals, "existing_gateway_project", "")
   existing_governance_project = lookup(local.env_vars.locals, "existing_governance_project", "")
+
+  # Optional agent factory project (env.yaml integrations.enabled contains "scion").
+  enable_agent_factory = contains(try(local.env_vars.locals.integrations.enabled, []), "scion")
+  factory_runtime      = try(local.env_vars.locals.integrations.scion.runtime, "vm")
 }
 

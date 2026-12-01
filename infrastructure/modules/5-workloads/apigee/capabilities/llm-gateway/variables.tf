@@ -56,9 +56,23 @@ variable "gateway_host" {
 }
 
 variable "allowed_callers" {
-  description = "Other verified caller principals allowed to call models (service accounts, e.g. the test VM's): the email (or subject) of the Google ID token they send. Agents go in agent_principals."
+  description = "Other verified caller principals allowed to call models (service accounts, e.g. the test VM's or factory role SAs): the email (or subject) of the Google ID token they send. Agents go in agent_principals."
   type        = list(string)
   default     = []
+}
+
+variable "caller_workloads" {
+  description = "Optional mapping of non-agent caller principal (e.g. service account email) => workload name recorded in usage records. Merged with agent_principals into the caller_workloads KVM entry."
+  type        = map(string)
+  default     = {}
+
+  validation {
+    condition = alltrue([
+      for principal, name in var.caller_workloads :
+      !can(regex("[,=]", principal)) && can(regex("^[a-z0-9][a-z0-9-]*$", name))
+    ])
+    error_message = "caller_workloads keys must not contain commas or '=' and values must be workload names (lowercase letters, digits and dashes)."
+  }
 }
 
 variable "agent_principals" {

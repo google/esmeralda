@@ -60,6 +60,24 @@ variable "existing_governance_project" {
   default     = ""
 }
 
+# Optional agent factory project (env.yaml integrations.enabled contains "scion")
+variable "enable_agent_factory" {
+  description = "Create the optional agent factory project (<prefix>-factory-<suffix>): a dedicated project for a self-hosted agent sandbox host such as a Scion Hub, attached to the Shared VPC by layer 2. Its hub may hold project-wide IAM admin roles, so it never shares a project with Esmeralda's own agents. Off by default"
+  type        = bool
+  default     = false
+}
+
+variable "factory_runtime" {
+  description = "Agent factory runtime (env.yaml integrations.scion.runtime): \"vm\" (single-node hub, the only wired path) or \"gke\" (not wired yet: fails the plan when enable_agent_factory is true)."
+  type        = string
+  default     = "vm"
+
+  validation {
+    condition     = contains(["vm", "gke"], var.factory_runtime)
+    error_message = "factory_runtime must be \"vm\" or \"gke\"."
+  }
+}
+
 # Cost Allocation Labels
 variable "environment" {
   description = "The environment classification label (e.g., dev, qa, prod)"

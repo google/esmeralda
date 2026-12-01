@@ -14,6 +14,11 @@ locals {
   # agents/<name>:agent_identity_principal references. The same list is the target's
   # roles/iap.egressor policy at the Central Agent Gateway (iap-egress unit).
   caller_refs = try(local.env.catalog_iap_egress.endpoints["llm-gateway"], [])
+
+  # Agent factory integration (env.yaml integrations.enabled contains "scion"): its per-role service
+  # accounts call models too, each recorded as the workload esmeralda-<role> (the catalog caller name
+  # in catalog/teams/factory/callers.yaml, billed to team factory through principal_teams).
+  factory_enabled = contains(try(local.env.integrations.enabled, []), "scion")
 }
 
 terraform {
@@ -65,7 +70,8 @@ dependency "networking" {
 dependency "security" {
   config_path = "../../../../layer-3-security"
   mock_outputs = {
-    test_vm_sa_email = "sa-test-vm-mock@mock.iam.gserviceaccount.com"
+    test_vm_sa_email       = "sa-test-vm-mock@mock.iam.gserviceaccount.com"
+    factory_role_sa_emails = {}
   }
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
   mock_outputs_merge_strategy_with_state  = "shallow"
@@ -108,8 +114,15 @@ inputs = {
       "agents/order-ops-specialist:agent_identity_principal" = dependency.order_ops_specialist.outputs.agent_identity_principal
     }[ref]
   }
-  # Service account callers (Google ID tokens): the test VM, for probes.
-  allowed_callers = compact([try(dependency.security.outputs.test_vm_sa_email, "")])
+  # Service account callers (Google ID tokens): the test VM, for probes, and the agent factory's
+  # per-role service accounts when the scion integration is enabled.
+  allowed_callers = compact(concat(
+    [try(dependency.security.outputs.test_vm_sa_email, "")],
+    local.factory_enabled ? sort(values(try(dependency.security.outputs.factory_role_sa_emails, {}))) : [],
+  ))
+  caller_workloads = local.factory_enabled ? {
+    for role, email in try(dependency.security.outputs.factory_role_sa_emails, {}) : email => "esmeralda-${role}"
+  } : {}
   model_projects = [
     dependency.projects.outputs.cx_agents_project_id,
     dependency.projects.outputs.ai_coe_agents_project_id,

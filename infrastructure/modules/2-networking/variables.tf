@@ -142,3 +142,45 @@ variable "cx_agents_vertex_service_agent" {
   type        = string
 }
 
+
+# Optional agent factory project (env.yaml integrations.enabled contains "scion")
+variable "enable_agent_factory" {
+  description = "Attach the optional agent factory project (layer 1) to the Shared VPC and create its subnet, subnet IAM and hub firewall rule"
+  type        = bool
+  default     = false
+}
+
+variable "factory_project_id" {
+  description = "The agent factory project ID (layer-1 output factory_project_id). Required when enable_agent_factory is true"
+  type        = string
+  default     = ""
+}
+
+variable "factory_run_service_agent" {
+  description = "The Cloud Run Service Agent email of the agent factory project (layer-1 output). Gets compute.networkUser on the factory subnet for the hub proxy's Direct VPC egress"
+  type        = string
+  default     = ""
+}
+
+variable "factory_subnet_cidr" {
+  description = "IP range of the agent factory subnet; must not overlap any other subnet, PSC or peering range of the Shared VPC"
+  type        = string
+  default     = "10.14.0.0/24"
+}
+
+variable "factory_hub_tag" {
+  description = "Network tag of the agent factory's hub VM; the firewall rule lets the factory subnet (the Cloud Run proxy's Direct VPC egress) reach it on tcp:8080"
+  type        = string
+  default     = "factory-hub"
+}
+
+variable "factory_runtime" {
+  description = "Agent factory runtime (env.yaml integrations.scion.runtime): \"vm\" (single-node hub, the only wired path) or \"gke\" (not wired yet: fails the plan when enable_agent_factory is true)."
+  type        = string
+  default     = "vm"
+
+  validation {
+    condition     = contains(["vm", "gke"], var.factory_runtime)
+    error_message = "factory_runtime must be \"vm\" or \"gke\"."
+  }
+}

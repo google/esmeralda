@@ -112,8 +112,8 @@ def test_factory_role_account_ids_and_outputs_match_contract():
 
 
 @pytest.mark.parametrize("env", ENVS)
-def test_factory_catalog_parses_cleanly_with_zero_default_diff(env: str):
-    """catalog/teams/factory/ parses cleanly, declares per-role quotas, and leaves dev/prd .resolved unchanged."""
+def test_factory_catalog_parses_cleanly_and_follows_the_env_toggle(env: str):
+    """catalog/teams/factory/ parses cleanly, declares per-role quotas; factory-llm is live only with scion on."""
     resolved = catalog.resolve(REPO_ROOT, env)
 
     assert "factory" in resolved.teams
@@ -136,18 +136,12 @@ def test_factory_catalog_parses_cleanly_with_zero_default_diff(env: str):
     assert "factory-llm" in resolved.targets
     target = resolved.targets["factory-llm"]
     assert target["owner_team"] == "factory"
-    assert target["example"] is True
+    assert target["example"] is (not _scion_enabled(env))
     for _, (caller_name, _, _) in FACTORY_ROLES.items():
         grant = target["callers"][caller_name]
         assert grant["cost_centers"] == ["cc-platform-factory"]
         assert grant["quota"]["tokens_per_minute"] > 0
         assert grant["quota"]["requests_per_minute"] > 0
-
-    # Zero diff on committed dev/prd .resolved files while enable_agent_factory is off.
-    committed = json.loads((REPO_ROOT / f"catalog/.resolved/{env}.json").read_text())
-    principals = {row["caller"] for row in committed["attribution"]["principal_teams"]}
-    for _, (caller_name, _, _) in FACTORY_ROLES.items():
-        assert caller_name not in principals
 
 
 @pytest.mark.parametrize("env", ENVS)
@@ -171,3 +165,151 @@ def test_factory_callers_map_to_principal_teams_chargeback_when_enabled(env: str
             "team": "factory",
             "cost_centers": ["cc-platform-factory"],
         }
+
+
+# ── integrations.scion toggle contract ────────────────────────────────────────
+
+LIVE = REPO_ROOT / "infrastructure/live"
+LIVE_ENVS = sorted(p.parent.name for p in LIVE.glob("*/env.yaml") if p.parent.name != "shared")
+FACTORY_UNITS = (
+    "layer-1-projects",
+    "layer-2-networking",
+    "layer-3-security",
+    "layer-5-workloads/apigee/capabilities/llm-gateway",
+)
+TOGGLE = 'contains(try(local.env_vars.locals.integrations.enabled, []), "scion")'
+GW_TOGGLE = 'contains(try(local.env.integrations.enabled, []), "scion")'
+
+
+def _integrations_block(env: str) -> str:
+    code = _strip_comments((LIVE / env / "env.yaml").read_text())
+    match = re.search(r"^\s*integrations\s*=\s*\{", code, re.MULTILINE)
+    assert match, f"{env}/env.yaml must declare an integrations block (dev and prd keep the same shape)"
+    depth, i = 1, match.end()
+    while depth and i < len(code):
+        depth += {"{": 1, "}": -1}.get(code[i], 0)
+        i += 1
+    return code[match.end() : i - 1]
+
+
+def _enabled_integrations(env: str) -> list[str]:
+    match = re.search(r"\benabled\s*=\s*\[([^\]]*)\]", _integrations_block(env))
+    assert match, f"{env}: integrations.enabled must be a list"
+    return re.findall(r'"([a-z0-9-]+)"', match.group(1))
+
+
+def _scion_enabled(env: str) -> bool:
+    return "scion" in _enabled_integrations(env)
+
+
+def _factory_llm_enabled_in_catalog_override(env: str) -> bool:
+    """True when catalog/environments/<env>.yaml clears `example` on the factory-llm target."""
+    override = catalog.resolve(REPO_ROOT, env).targets["factory-llm"]
+    return override["example"] is False
+
+
+@pytest.mark.parametrize("env", LIVE_ENVS)
+def test_integrations_block_shape_and_known_values(env: str):
+    """integrations = { enabled = [...], scion = { runtime, subnet_cidr, hub, roles } } in every env."""
+    block = _integrations_block(env)
+    for name in _enabled_integrations(env):
+        assert name in {"scion"}, f"{env}: unknown integration {name!r} in integrations.enabled"
+    for key in ("runtime", "subnet_cidr", "hub", "roles", "network_tag", "service_account_id"):
+        assert re.search(rf"\b{key}\s*=", block), f"{env}: integrations.scion.{key} missing"
+    runtime = re.search(r'\bruntime\s*=\s*"([a-z]+)"', block).group(1)
+    assert runtime in {"vm", "gke"}, f"{env}: integrations.scion.runtime must be vm or gke"
+    roles = re.findall(r'"([a-z-]+)"', re.search(r"\broles\s*=\s*\[([^\]]*)\]", block).group(1))
+    assert set(roles) <= set(FACTORY_ROLES), f"{env}: unknown factory roles {set(roles) - set(FACTORY_ROLES)}"
+    if _scion_enabled(env):
+        assert runtime == "vm", f"{env}: only runtime = vm is wired for the scion integration"
+        hub_sa = re.search(r'\bservice_account_id\s*=\s*"([^"]*)"', block).group(1)
+        assert hub_sa, f"{env}: scion needs integrations.scion.hub.service_account_id (hub SA account ID)"
+        assert "@" not in hub_sa, f"{env}: hub.service_account_id is an account ID, not an email"
+
+
+@pytest.mark.parametrize("env", LIVE_ENVS)
+def test_scion_integration_matches_catalog_factory_llm(env: str):
+    """scion in integrations.enabled <=> catalog/environments/<env>.yaml enables factory-llm (example: false)."""
+    assert _scion_enabled(env) == _factory_llm_enabled_in_catalog_override(env), (
+        f"{env}: integrations.enabled has scion={_scion_enabled(env)} but the catalog factory-llm target has "
+        f"example={not _factory_llm_enabled_in_catalog_override(env)}; set `factory-llm: {{ example: false }}` "
+        f"in catalog/environments/{env}.yaml exactly when scion is enabled"
+    )
+
+
+def test_prd_has_no_integrations_enabled():
+    """prd keeps every integration off: zero factory resources, callers and principal_teams rows."""
+    assert _enabled_integrations("prd") == []
+
+
+@pytest.mark.parametrize("env", LIVE_ENVS)
+def test_committed_principal_teams_follow_the_scion_toggle(env: str):
+    """Factory role SAs are principal_teams rows (team factory) exactly when scion is enabled."""
+    committed = json.loads((REPO_ROOT / f"catalog/.resolved/{env}.json").read_text())
+    by_caller = {row["caller"]: row for row in committed["attribution"]["principal_teams"]}
+    assert "factory-llm" not in committed.get("external_targets", {}), "factory-llm registers no Agent Registry entry"
+    for _, (caller_name, _, output_name) in FACTORY_ROLES.items():
+        if _scion_enabled(env):
+            assert by_caller.get(caller_name) == {
+                "principal": f"layer-3-security:{output_name}",
+                "principal_type": "service_account",
+                "caller": caller_name,
+                "team": "factory",
+                "cost_centers": ["cc-platform-factory"],
+            }
+        else:
+            assert caller_name not in by_caller
+
+
+@pytest.mark.parametrize("env", LIVE_ENVS)
+def test_factory_units_derive_the_toggle_from_integrations(env: str):
+    """Layers 1-3 and llm-gateway read the same toggle; no unit hardcodes it or a factory identity."""
+    for unit in FACTORY_UNITS:
+        code = _strip_comments((LIVE / env / unit / "terragrunt.hcl").read_text())
+        assert "agent_factory" not in code.replace("enable_agent_factory", ""), f"{env}/{unit}: old agent_factory key"
+        assert TOGGLE in code or GW_TOGGLE in code, f"{env}/{unit}: must derive the toggle from integrations.enabled"
+        for literal in ("sa-factory-", "scion-hub", "esm-dev-factory", "esm-prd-factory"):
+            assert literal not in code, f"{env}/{unit}: no literal factory identities or project IDs ({literal!r})"
+        assert "factory_agent_sa" not in code, f"{env}/{unit}: the shared sandbox SA was retired"
+
+    sec = _strip_comments((LIVE / env / "layer-3-security/terragrunt.hcl").read_text())
+    assert "integrations.scion.hub.service_account_id" in sec
+    assert "${local.factory_hub_sa_id}@${try(dependency.projects.outputs.factory_project_id" in sec
+    assert "integrations.scion.roles" in sec and "integrations.scion.runtime" in sec
+
+    gw = _strip_comments((LIVE / env / "layer-5-workloads/apigee/capabilities/llm-gateway/terragrunt.hcl").read_text())
+    assert "local.factory_enabled ? sort(values(try(dependency.security.outputs.factory_role_sa_emails, {}))) : []" in gw
+    assert 'email => "esmeralda-${role}"' in gw
+    assert "factory_role_sa_emails = {}" in gw, "mock factory_role_sa_emails so fresh envs plan"
+
+
+def test_role_workload_names_are_the_catalog_callers():
+    """llm-gateway records esmeralda-<role> as the workload: it must be the role's catalog caller name."""
+    for role, (caller_name, _, _) in FACTORY_ROLES.items():
+        assert caller_name == f"esmeralda-{role}"
+
+
+def test_retired_sandbox_identity_is_gone_and_runtime_is_validated():
+    """The shared sandbox SA is not declared anywhere; runtime accepts vm|gke and fails gke at plan."""
+    for path in (FACTORY_TF, OUTPUTS_TF, SECURITY_DIR / "main.tf"):
+        assert "factory_agent_sa" not in path.read_text(), path
+    gke_message = "is not wired yet"
+    for module in ("1-projects", "2-networking", "3-security"):
+        mod = REPO_ROOT / "infrastructure/modules" / module
+        variables = {name: body for _, name, body in _tf_blocks((mod / "variables.tf").read_text(), "variable")}
+        assert "factory_runtime" in variables, module
+        assert 'contains(["vm", "gke"], var.factory_runtime)' in variables["factory_runtime"], module
+        assert re.search(r'\bdefault\s*=\s*"vm"', variables["factory_runtime"]), module
+        code = "".join(p.read_text() for p in mod.glob("*.tf"))
+        assert 'condition     = var.factory_runtime == "vm"' in code and gke_message in code, module
+
+
+def test_llm_gateway_module_merges_caller_workloads():
+    """The llm-gateway module accepts non-agent caller_workloads and merges them into the KVM entry."""
+    mod = REPO_ROOT / "infrastructure/modules/5-workloads/apigee/capabilities/llm-gateway"
+    variables = {name: body for _, name, body in _tf_blocks((mod / "variables.tf").read_text(), "variable")}
+    assert "caller_workloads" in variables
+    assert re.search(r"\bdefault\s*=\s*\{\s*\}", variables["caller_workloads"])
+    main = (mod / "main.tf").read_text()
+    assert "[for principal, name in var.caller_workloads : \"${principal}=${name}\"]" in main
+    assert "join(\",\", sort(local.caller_workload_pairs))" in main
