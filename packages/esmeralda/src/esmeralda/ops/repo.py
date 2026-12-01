@@ -178,6 +178,39 @@ def governance_block(root: Path, env: str) -> dict[str, Any]:
     }
 
 
+def _balanced_body(text: str, start: re.Match[str] | None) -> str | None:
+    """The text between the ``{`` that ``start`` ends on and its matching ``}``."""
+    if not start:
+        return None
+    depth, idx = 1, start.end()
+    while idx < len(text) and depth > 0:
+        depth += {"{": 1, "}": -1}.get(text[idx], 0)
+        idx += 1
+    return text[start.end() : idx - 1]
+
+
+def integrations_block(root: Path, env: str) -> dict[str, Any]:
+    """The ``integrations = { enabled, scion = { runtime, hub = { vm = { enabled } } } }`` block of env.yaml.
+
+    Returns ``{"enabled": [...], "scion_runtime": str, "scion_hub_vm": bool}`` (what gates the
+    layer-5 ``factories/`` units); empty when the block is absent.
+    """
+    text = re.sub(r"#.*", "", env_locals(root, env))
+    body = _balanced_body(text, re.search(r"^\s*integrations\s*=\s*\{", text, re.MULTILINE))
+    if body is None:
+        return {}
+    enabled = re.search(r"\benabled\s*=\s*\[([^\]]*)\]", body)
+    scion = _balanced_body(body, re.search(r"\bscion\s*=\s*\{", body)) or ""
+    runtime = re.search(r'\bruntime\s*=\s*"([^"]*)"', scion)
+    vm = _balanced_body(scion, re.search(r"\bvm\s*=\s*\{", scion)) or ""
+    vm_enabled = re.search(r"\benabled\s*=\s*(true|false)", vm)
+    return {
+        "enabled": re.findall(r'"([^"]+)"', enabled.group(1)) if enabled else [],
+        "scion_runtime": runtime.group(1) if runtime else "vm",
+        "scion_hub_vm": bool(vm_enabled and vm_enabled.group(1) == "true"),
+    }
+
+
 # ------------------------------------------------------------------------------------------
 # state and outputs
 # ------------------------------------------------------------------------------------------

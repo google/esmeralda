@@ -131,10 +131,32 @@ variable "enable_agent_factory" {
   default     = false
 }
 
-variable "factory_hub_sa_email" {
-  description = "Optional agent factory hub service account email granted roles/iam.serviceAccountTokenCreator on each factory role SA when enable_agent_factory is true."
+variable "factory_hub_sa_id" {
+  description = "Account ID of the agent factory hub's service account (env.yaml integrations.scion.hub.service_account_id). Layer 3 creates it in the factory project (or adopts it, see factory_hub_adopt_existing_sa) and grants it roles/iam.serviceAccountTokenCreator on each factory role SA. Empty: no hub account, no bindings."
   type        = string
   default     = ""
+
+  validation {
+    condition     = var.factory_hub_sa_id == "" || can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", var.factory_hub_sa_id))
+    error_message = "factory_hub_sa_id must be a service account ID (6-30 chars, lower case, digits, hyphens), not an email."
+  }
+}
+
+variable "factory_hub_adopt_existing_sa" {
+  description = "Import the hub service account instead of creating it, for an environment whose hub account an out-of-band install already created (one time; a no-op once it is in the state). Never set for a new environment."
+  type        = bool
+  default     = false
+}
+
+variable "factory_hub_vm_sa_id" {
+  description = "Account ID the Terraform-managed hub VM runs as (env.yaml integrations.scion.hub.vm.service_account_id). Empty or equal to factory_hub_sa_id: the hub account. Different: a second account with the same grants, for a second hub next to the first (a test or a blue/green cutover)."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.factory_hub_vm_sa_id == "" || can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", var.factory_hub_vm_sa_id))
+    error_message = "factory_hub_vm_sa_id must be a service account ID (6-30 chars, lower case, digits, hyphens), not an email."
+  }
 }
 
 variable "factory_project_id" {
@@ -152,6 +174,12 @@ variable "factory_roles" {
     condition     = alltrue([for role in var.factory_roles : contains(["builder", "reviewer", "lead", "dev-tester"], role)])
     error_message = "factory_roles entries must be among: builder, reviewer, lead, dev-tester."
   }
+}
+
+variable "factory_run_service_agent" {
+  description = "Cloud Run service agent of the agent factory project (layer-1 output factory_run_service_agent). Gets repository-scoped Artifact Registry reader for the hub's IAP proxy image when there is a hub account. Empty: not granted."
+  type        = string
+  default     = ""
 }
 
 variable "factory_runtime" {

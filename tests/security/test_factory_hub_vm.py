@@ -1,0 +1,244 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Offline guards for the Terraform-managed agent factory hub (integrations.scion, runtime "vm").
+
+Layer 3 (modules/3-security/factory_hub.tf) owns the hub's service account and its grants; the
+layer-5 unit factories/scion-hub (module 5-workloads/factories/scion-hub-vm) owns the VM and its
+Cloud Run IAP proxy. These tests pin the contract: off by default (zero resources), least
+privilege, no network resources, IAP only, digest-pinned images, checksum-verified release.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import re
+import shutil
+import subprocess
+
+import pytest
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
+SECURITY = REPO_ROOT / "infrastructure/modules/3-security"
+HUB_TF = SECURITY / "factory_hub.tf"
+MODULE = REPO_ROOT / "infrastructure/modules/5-workloads/factories/scion-hub-vm"
+LIVE = REPO_ROOT / "infrastructure/live"
+UNIT = "layer-5-workloads/factories/scion-hub/terragrunt.hcl"
+ENVS = ("dev", "prd")
+
+
+def _strip_comments(text: str) -> str:
+    return "\n".join(re.split(r"(?:^|\s)#", line, maxsplit=1)[0] for line in text.splitlines())
+
+
+def _blocks(text: str, header: str) -> list[tuple[tuple[str, ...], str]]:
+    """(header groups, body) for every brace-balanced block whose header matches ``header``."""
+    clean = _strip_comments(text)
+    found = []
+    for match in re.finditer(header + r"\s*\{", clean):
+        depth, i = 1, match.end()
+        while depth and i < len(clean):
+            depth += {"{": 1, "}": -1}.get(clean[i], 0)
+            i += 1
+        found.append((match.groups(), clean[match.end() : i - 1]))
+    return found
+
+
+def _resources(text: str) -> dict[tuple[str, str], str]:
+    return {groups: body for groups, body in _blocks(text, r'resource\s+"([^"]+)"\s+"([^"]+)"')}
+
+
+def _module_code() -> str:
+    return "\n".join(p.read_text() for p in sorted(MODULE.glob("*.tf")))
+
+
+# ── layer 3: the hub's identity ───────────────────────────────────────────────────────────────
+
+
+def test_hub_identity_is_off_by_default_and_every_resource_is_gated():
+    code = HUB_TF.read_text()
+    clean = _strip_comments(code)
+    assert 'factory_hub_enabled = var.enable_agent_factory && var.factory_hub_sa_id != ""' in clean
+    resources = _resources(code)
+    assert set(resources) == {
+        ("google_service_account", "factory_hub"),
+        ("google_service_account", "factory_hub_vm"),
+        ("google_project_iam_member", "factory_hub"),
+        ("google_service_account_iam_member", "factory_hub_vm_token_creator"),
+        ("google_artifact_registry_repository_iam_member", "factory_hub_ar_reader"),
+    }
+    assert re.search(r"count\s*=\s*local\.factory_hub_enabled \? 1 : 0", resources[("google_service_account", "factory_hub")])
+    assert re.search(r"count\s*=\s*local\.factory_hub_vm_separate \? 1 : 0", resources[("google_service_account", "factory_hub_vm")])
+    assert "local.factory_hub_vm_separate ? local.factory_roles : {}" in resources[
+        ("google_service_account_iam_member", "factory_hub_vm_token_creator")
+    ]
+    # The project-role and reader maps are built only from the gated member map.
+    assert "local.factory_hub_member_keys" in resources[("google_project_iam_member", "factory_hub")]
+    assert "local.factory_hub_members" in resources[("google_artifact_registry_repository_iam_member", "factory_hub_ar_reader")]
+    assert "local.factory_hub_enabled &&" in resources[("google_artifact_registry_repository_iam_member", "factory_hub_ar_reader")]
+
+
+def test_hub_identity_is_least_privilege():
+    clean = _strip_comments(HUB_TF.read_text())
+    roles = set(re.findall(r'"(roles/[A-Za-z.]+)"', clean))
+    assert roles == {
+        "roles/logging.logWriter",
+        "roles/monitoring.metricWriter",
+        "roles/cloudtrace.agent",
+        "roles/iam.serviceAccountTokenCreator",
+        "roles/artifactregistry.reader",
+    }, roles
+    for forbidden in ("serviceAccountAdmin", "aiplatform.user", "artifactregistry.writer", "roles/owner", "roles/editor"):
+        assert forbidden not in clean
+    # Token creator is granted per role account, never project-wide.
+    project_roles = re.search(r"factory_hub_project_roles = \[([^\]]*)\]", clean).group(1)
+    assert "serviceAccountTokenCreator" not in project_roles
+    token_creator = _resources(HUB_TF.read_text())[("google_service_account_iam_member", "factory_hub_vm_token_creator")]
+    assert "google_service_account.factory_role_sa[each.key].name" in token_creator
+
+
+def test_hub_account_adoption_is_an_explicit_one_time_import():
+    (groups, body), = _blocks(HUB_TF.read_text(), r"(import)")
+    assert "local.factory_hub_enabled && var.factory_hub_adopt_existing_sa" in body
+    assert "to       = google_service_account.factory_hub[0]" in body
+    variables = {g[0]: b for g, b in _blocks((SECURITY / "variables.tf").read_text(), r'variable\s+"([^"]+)"')}
+    assert re.search(r"\bdefault\s*=\s*false\b", variables["factory_hub_adopt_existing_sa"])
+    assert re.search(r'\bdefault\s*=\s*""', variables["factory_hub_vm_sa_id"])
+    # Only dev adopts (its hub account predates layer 3); prd never does.
+    assert re.search(r"adopt_existing_service_account\s*=\s*true", _strip_comments((LIVE / "dev/env.yaml").read_text()))
+    assert re.search(r"adopt_existing_service_account\s*=\s*false", _strip_comments((LIVE / "prd/env.yaml").read_text()))
+
+
+def test_layer3_outputs_feed_layer5():
+    outputs = {g[0]: b for g, b in _blocks((SECURITY / "outputs.tf").read_text(), r'output\s+"([^"]+)"')}
+    assert "factory_hub_sa_email" in outputs and "factory_hub_vm_sa_email" in outputs
+    assert "google_service_account.factory_hub_vm[0].email" in outputs["factory_hub_vm_sa_email"]
+    assert "google_service_account.factory_hub[0].email" in outputs["factory_hub_vm_sa_email"]
+
+
+# ── layer 5: the unit ─────────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("env", ENVS)
+def test_unit_is_excluded_unless_scion_runs_a_terraform_managed_vm_hub(env: str):
+    code = _strip_comments((LIVE / env / UNIT).read_text())
+    assert 'contains(try(local.env_vars.locals.integrations.enabled, []), "scion")' in code
+    assert 'try(local.scion.runtime, "vm") == "vm"' in code
+    assert "try(local.vm.enabled, false)" in code
+    (_, exclude), = _blocks(code, r"(exclude)")
+    assert "!local.enabled" in exclude and '"all"' in exclude
+    # No literal identities, projects or people in the unit.
+    emails = re.findall(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", code)
+    assert emails == ["hub-mock@mock.iam.gserviceaccount.com"], f"{env}: literal emails {emails}"
+    for literal in ("esm-dev-", "esm-prd-", '"scion-hub-'):
+        assert literal not in code, f"{env}: literal {literal!r}"
+    assert 'get_env("ESMERALDA_FACTORY_HUB_MEMBERS", "")' in code
+    assert "dependency.security.outputs.factory_hub_vm_sa_email" in code
+
+
+def test_unit_is_identical_in_dev_and_prd():
+    dev = (LIVE / "dev" / UNIT).read_text().splitlines()[1:]
+    prd = (LIVE / "prd" / UNIT).read_text().splitlines()[1:]
+    assert dev == prd
+
+
+def test_prd_keeps_the_factory_off():
+    prd = _strip_comments((LIVE / "prd/env.yaml").read_text())
+    assert re.search(r"enabled\s*=\s*\[\s*\]", prd)
+    vm = prd[prd.index("vm = {") :]
+    assert re.search(r"enabled\s*=\s*false", vm[: vm.index("}")])
+
+
+# ── layer 5: the module ───────────────────────────────────────────────────────────────────────
+
+
+def test_module_creates_no_network_resources_and_no_iam_on_layer3_identities():
+    resources = {rtype for rtype, _ in _resources(_module_code())}
+    assert resources == {
+        "google_compute_address",
+        "google_compute_disk",
+        "google_compute_instance",
+        "google_service_account",
+        "google_project_service_identity",
+        "google_cloud_run_v2_service",
+        "google_cloud_run_v2_service_iam_member",
+        "google_iap_web_cloud_run_service_iam_member",
+    }, resources
+
+
+def test_vm_is_private_and_shielded():
+    vm = _resources(_module_code())[("google_compute_instance", "hub")]
+    assert "access_config" not in vm, "the hub VM must not get an external IP"
+    for flag in ("enable_secure_boot", "enable_vtpm", "enable_integrity_monitoring"):
+        assert re.search(rf"{flag}\s*=\s*true", vm)
+    assert 'enable-oslogin         = "TRUE"' in vm
+    assert 'update-policy          = "disabled"' in vm
+    assert 'file("${path.module}/converge.sh")' in vm
+    assert 'device_name = "scion-data"' in vm
+
+
+def test_proxy_is_iap_only_and_runs_a_digest():
+    code = _module_code()
+    resources = _resources(code)
+    service = resources[("google_cloud_run_v2_service", "proxy")]
+    assert re.search(r"iap_enabled\s*=\s*true", service)
+    assert 'image = local.image_by_digest["proxy"]' in service
+    assert 'egress = "ALL_TRAFFIC"' in service
+    invoker = resources[("google_cloud_run_v2_service_iam_member", "iap_invoker")]
+    assert "google_project_service_identity.iap.email" in invoker
+    for public in ("allUsers", "allAuthenticatedUsers"):
+        assert all(public not in body for body in resources.values()), f"{public} granted somewhere"
+    variables = {g[0]: b for g, b in _blocks((MODULE / "variables.tf").read_text(), r'variable\s+"([^"]+)"')}
+    assert "^(user|group):" in variables["iap_members"]
+    assert 'local.image_by_digest["harness"]' in resources[("google_compute_instance", "hub")]
+
+
+def test_release_pin_rejects_moving_channels():
+    variables = {g[0]: b for g, b in _blocks((MODULE / "variables.tf").read_text(), r'variable\s+"([^"]+)"')}
+    pattern = re.search(r'regex\("([^"]+)", var\.scion_version\)', variables["scion_version"]).group(1)
+    pattern = pattern.replace("\\\\", "\\")
+    assert re.match(pattern, "v0.4.0-preview.5") and re.match(pattern, "v1.2.3")
+    assert not re.match(pattern, "nightly-20261023") and not re.match(pattern, "latest")
+
+
+def test_converge_script_verifies_the_release_and_never_trusts_unverified_input():
+    script = (MODULE / "converge.sh").read_text()
+    assert "SHA256SUMS" in script and "sha256sum -c -" in script
+    assert "EMPTY_SHA256" in script
+    assert 'Terraform pins ${SCION_SHA256}' in script
+    assert "ALLOW_UNVERIFIED_RELEASE" not in script
+    assert "default_gcp_identity_mode: ${IDENTITY_MODE}" in script
+    assert "mode: proxy" in script and "provider: iap" in script
+    assert "openssl rand -base64 32" in script, "the session secret is generated on the VM, never in Terraform"
+    assert "@sha256:" in script, "the harness is pulled by digest only"
+
+
+@pytest.mark.skipif(not shutil.which("bash"), reason="bash not available")
+def test_converge_script_parses():
+    subprocess.run(["bash", "-n", str(MODULE / "converge.sh")], check=True)
+
+
+@pytest.mark.parametrize("env", ENVS)
+def test_env_pins_the_release_both_images_and_matches_the_build_pipelines(env: str):
+    block = _strip_comments((LIVE / env / "env.yaml").read_text())
+    vm = block[block.index("vm = {") :]
+    vm = vm[: vm.index("}")]
+    version = re.search(r'scion_version\s*=\s*"([^"]+)"', vm).group(1)
+    assert re.search(r'scion_sha256\s*=\s*"[0-9a-f]{64}"', vm)
+    assert re.search(r'harness_image\s*=\s*"scion-gemini-cli"', vm)
+    assert re.search(r'proxy_image\s*=\s*"scion-hub-iap-proxy"', vm)
+    for pipeline in ("scion-gemini-cli.yaml", "scion-hub-iap-proxy.yaml"):
+        text = (REPO_ROOT / ".cloudbuild" / pipeline).read_text()
+        assert f"_SCION_VERSION: '{version}'" in text, f"{pipeline} builds another Scion release than {env} pins"
+        assert re.search(r"_SCION_COMMIT: '[0-9a-f]{40}'", text)

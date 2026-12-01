@@ -1,0 +1,69 @@
+# .cloudbuild/scion-hub-iap-proxy.yaml
+# Env-neutral Cloud Build pipeline for the agent factory hub's Cloud Run IAP proxy image: Scion's
+# extras/cloudrun-iap-proxy at the pinned release, pushed as _IMAGE:_TAG, _IMAGE:_SHA_TAG and
+# _IMAGE:<_SCION_VERSION>. Layer 5 factories/scion-hub deploys it by digest. (The upstream
+# single-node installer builds it on the hub VM instead.)
+#
+# Submitted by `uv run esmeralda build scion` (--no-source), or by hand:
+#   gcloud builds submit --no-source --config=.cloudbuild/scion-hub-iap-proxy.yaml --project=<cicd-project-id> \
+#     --substitutions=_REPOSITORY_URL=<region>-docker.pkg.dev/<cicd-project-id>/<repo>,_TAG=dev-latest,_SHA_TAG=dev-<gitsha>
+
+steps:
+  - name: 'gcr.io/cloud-builders/git'
+    id: 'clone-scion'
+    entrypoint: 'bash'
+    args:
+      - '-euo'
+      - 'pipefail'
+      - '-c'
+      - |
+        git clone --quiet --depth 1 --branch "${_SCION_VERSION}" https://github.com/GoogleCloudPlatform/scion.git /scion
+        actual="$$(git -C /scion rev-parse HEAD)"
+        if [ -n "${_SCION_COMMIT}" ] && [ "$$actual" != "${_SCION_COMMIT}" ]; then
+          echo "scion ${_SCION_VERSION} is $$actual, expected ${_SCION_COMMIT}: refusing to build" >&2
+          exit 1
+        fi
+        echo "scion ${_SCION_VERSION} at $$actual"
+    volumes:
+      - name: 'scion'
+        path: '/scion'
+
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'build'
+    dir: '/scion/extras/cloudrun-iap-proxy'
+    args:
+      - 'build'
+      - '--label'
+      - 'org.opencontainers.image.version=${_SCION_VERSION}'
+      - '-t'
+      - '${_REPOSITORY_URL}/${_IMAGE}:${_SHA_TAG}'
+      - '-t'
+      - '${_REPOSITORY_URL}/${_IMAGE}:${_TAG}'
+      - '-t'
+      - '${_REPOSITORY_URL}/${_IMAGE}:${_SCION_VERSION}'
+      - '.'
+    volumes:
+      - name: 'scion'
+        path: '/scion'
+
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'push'
+    args: ['push', '--all-tags', '${_REPOSITORY_URL}/${_IMAGE}']
+
+images:
+  - '${_REPOSITORY_URL}/${_IMAGE}:${_SHA_TAG}'
+  - '${_REPOSITORY_URL}/${_IMAGE}:${_TAG}'
+
+substitutions:
+  _IMAGE: 'scion-hub-iap-proxy'
+  _REPOSITORY_URL: ''
+  _TAG: 'dev-latest'
+  _SHA_TAG: 'sha-${SHORT_SHA}'
+  # Pinned Scion release (keep in step with integrations.scion.hub.managed.scion_version).
+  _SCION_VERSION: 'v0.4.0-preview.5'
+  _SCION_COMMIT: 'ff5fe2d0ebe24803332d18c27de4ebce52ec0c9b'
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  dynamic_substitutions: true
+timeout: 1200s

@@ -146,6 +146,12 @@ def unit_enabled(root: Path, env: str, unit: str) -> bool:
                 caps = gov.get("capabilities") or {}
                 return caps.get(cap_key, default) == "apigee"
             return True
+    if unit == "layer-5-workloads/factories/scion-hub":
+        # Same condition as the unit's exclude block: scion on, runtime "vm", hub.vm.enabled.
+        integ = repo.integrations_block(root, env)
+        return (
+            "scion" in integ.get("enabled", []) and integ.get("scion_runtime") == "vm" and bool(integ.get("scion_hub_vm"))
+        )
     gw = repo.gateways_block(root, env)
     enabled_gws = gw.get("enabled")
     if unit == "layer-5-workloads/gateways/direct":

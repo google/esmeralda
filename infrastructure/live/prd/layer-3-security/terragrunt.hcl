@@ -19,8 +19,14 @@ locals {
   env_vars       = read_terragrunt_config(find_in_parent_folders("env.yaml"))
   byo_networking = lookup(local.env_vars.locals, "byo_networking", false)
 
-  factory_enabled   = contains(try(local.env_vars.locals.integrations.enabled, []), "scion")
-  factory_hub_sa_id = try(local.env_vars.locals.integrations.scion.hub.service_account_id, "")
+  factory_enabled = contains(try(local.env_vars.locals.integrations.enabled, []), "scion")
+  factory_hub     = try(local.env_vars.locals.integrations.scion.hub, {})
+  # Terraform-managed hub VM (runtime "vm", hub.vm.enabled): layer-5 unit factories/scion-hub.
+  factory_hub_vm = (
+    local.factory_enabled &&
+    try(local.env_vars.locals.integrations.scion.runtime, "vm") == "vm" &&
+    try(local.factory_hub.vm.enabled, false)
+  )
 }
 
 dependency "networking" {
@@ -68,14 +74,20 @@ inputs = {
 
   governance_secrets_service_agent = dependency.projects.outputs.governance_secrets_service_agent
 
-  # Agent factory per-role identities (env.yaml integrations.enabled contains "scion"), in the factory
-  # project. Off until layer 1 has created the project (so this unit plans before layer 1 applies).
-  # The hub's service account (integrations.scion.hub.service_account_id, in the factory project) gets
-  # roles/iam.serviceAccountTokenCreator on each role SA.
+  # Agent factory identities (env.yaml integrations.enabled contains "scion"), in the factory project:
+  # one service account per role, and the hub's own account (integrations.scion.hub.service_account_id)
+  # with roles/iam.serviceAccountTokenCreator on each role account. Off until layer 1 has created the
+  # project, so this unit plans before layer 1 applies and a fresh env applies layers 1-5 in one pass.
   enable_agent_factory = local.factory_enabled && try(dependency.projects.outputs.factory_project_id, "") != ""
   factory_runtime      = try(local.env_vars.locals.integrations.scion.runtime, "vm")
   factory_project_id   = try(dependency.projects.outputs.factory_project_id, "")
   factory_roles        = try(local.env_vars.locals.integrations.scion.roles, ["builder", "reviewer", "lead", "dev-tester"])
-  factory_hub_sa_email = local.factory_enabled && try(dependency.projects.outputs.factory_project_id, "") != "" && local.factory_hub_sa_id != "" ? "${local.factory_hub_sa_id}@${try(dependency.projects.outputs.factory_project_id, "")}.iam.gserviceaccount.com" : ""
+  factory_hub_sa_id    = try(local.factory_hub.service_account_id, "")
+  # One-time import of a hub account an out-of-band install created (integrations.scion.hub.adopt_existing_service_account).
+  factory_hub_adopt_existing_sa = try(local.factory_hub.adopt_existing_service_account, false)
+  # A second hub account for the Terraform-managed hub VM, when hub.vm.service_account_id differs (test or
+  # blue/green cutover); the factory Cloud Run service agent pulls the hub's IAP proxy image.
+  factory_hub_vm_sa_id      = local.factory_hub_vm ? try(local.factory_hub.vm.service_account_id, "") : ""
+  factory_run_service_agent = local.factory_hub_vm ? try(dependency.projects.outputs.factory_run_service_agent, "") : ""
 }
 
