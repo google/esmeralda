@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Solara Market order operations specialist agent package.
+"""Garimpo order operations specialist agent package.
 
 ``esmeralda.prepare()`` runs on import, before the agent definition (``agent.agent``) creates
 its clients, so the Agent Gateway egress patches apply to them.

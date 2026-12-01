@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "get_order",
-      "description": "Look up full details for a Solara Market order by order ID.",
+      "description": "Look up full details for a Garimpo order by order ID.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -19,7 +19,7 @@
     },
     {
       "name": "list_customer_orders",
-      "description": "List all Solara Market orders for a customer, sorted newest first.",
+      "description": "List all Garimpo orders for a customer, sorted newest first.",
       "inputSchema": {
         "type": "object",
         "properties": {

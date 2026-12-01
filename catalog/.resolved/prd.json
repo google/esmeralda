@@ -285,7 +285,7 @@
         "order-ops-specialist",
         "test-vm"
       ],
-      "description": "MCP server on Cloud Run serving Solara Market customer profiles with delegated user credential support (synthetic data). Used by: order-ops-specialist, test-vm.",
+      "description": "MCP server on Cloud Run serving Garimpo customer profiles with delegated user credential support (synthetic data). Used by: order-ops-specialist, test-vm.",
       "kind": "mcp",
       "probe": "mcp",
       "token": "id",
@@ -316,7 +316,7 @@
         "order-ops-specialist",
         "test-vm"
       ],
-      "description": "MCP server on Cloud Run serving Solara Market support policies and FAQs (synthetic data). Used by: support-assistant, order-ops-specialist, test-vm.",
+      "description": "MCP server on Cloud Run serving Garimpo support policies and FAQs (synthetic data). Used by: support-assistant, order-ops-specialist, test-vm.",
       "kind": "mcp",
       "probe": "mcp",
       "token": "id",
@@ -378,7 +378,7 @@
       "unit": "services/refunds"
     },
     "support-assistant": {
-      "description": "Customer-facing ADK support orchestrator for Solara Market; answers FAQs via knowledge-base and delegates order operations to order-ops-specialist. Used by: no caller declared.",
+      "description": "Customer-facing ADK support orchestrator for Garimpo; answers FAQs via knowledge-base and delegates order operations to order-ops-specialist. Used by: no caller declared.",
       "kind": "adk",
       "probe": "query",
       "timeout": 600,

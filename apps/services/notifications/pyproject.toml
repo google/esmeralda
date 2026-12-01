@@ -15,7 +15,7 @@
 [project]
 name = "notifications"
 version = "1.0.0"
-description = "Solara Market customer notifications and support ticket audit log MCP server."
+description = "Garimpo customer notifications and support ticket audit log MCP server."
 requires-python = ">=3.12"
 dependencies = [
     "fastmcp>=4.1.4",

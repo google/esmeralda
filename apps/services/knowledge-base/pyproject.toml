@@ -15,7 +15,7 @@
 [project]
 name = "knowledge-base"
 version = "1.0.0"
-description = "Solara Market read-only policy and FAQ knowledge base MCP server."
+description = "Garimpo read-only policy and FAQ knowledge base MCP server."
 requires-python = ">=3.12"
 dependencies = [
     "fastmcp>=4.1.4",

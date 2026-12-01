@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Direct MCP toolsets for the Solara Market support assistant.
+"""Direct MCP toolsets for the Garimpo support assistant.
 
 Only ``knowledge-base`` is connected directly so FAQ and policy questions resolve in one hop.
 Order, customer, refund, and notification operations are delegated to ``order-ops-specialist``.

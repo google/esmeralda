@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Solara Market Notifications MCP server (customer updates and support ticket notes)."""
+"""Garimpo Notifications MCP server (customer updates and support ticket notes)."""
 
 from __future__ import annotations
 
@@ -133,7 +133,7 @@ def send_customer_update(
     message: str,
     channel: str = "email",
 ) -> dict:
-    """Send a synthetic status update notification to a Solara Market customer.
+    """Send a synthetic status update notification to a Garimpo customer.
 
     Args:
         customer_id: Customer identifier (for example, CUST-1001).

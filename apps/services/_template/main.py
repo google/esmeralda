@@ -38,7 +38,7 @@ tracer = init_telemetry()
 _RECORDS: dict[str, dict] = {
     "REC-1001": {
         "record_id": "REC-1001",
-        "title": "Sample Solara Market Record",
+        "title": "Sample Garimpo Record",
         "status": "active",
         "tier": "gold",
         "points": 2400,

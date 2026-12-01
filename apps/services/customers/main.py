@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Solara Market Customers MCP server (customer profiles + delegated user context)."""
+"""Garimpo Customers MCP server (customer profiles + delegated user context)."""
 
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ class UserContextMiddleware:
 
 
 # ---------------------------------------------------------------------------
-# Synthetic Solara Market customer fixtures
+# Synthetic Garimpo customer fixtures
 # ---------------------------------------------------------------------------
 
 _CUSTOMERS: dict[str, dict] = {
@@ -128,7 +128,7 @@ def _customer_response(customer: dict) -> dict:
 
 
 def _get_customer(customer_id: str) -> dict:
-    """Look up a synthetic Solara Market customer profile by customer ID."""
+    """Look up a synthetic Garimpo customer profile by customer ID."""
     key = customer_id.strip().upper()
     customer = _CUSTOMERS.get(key)
     if customer:
@@ -140,7 +140,7 @@ def _get_customer(customer_id: str) -> dict:
 
 
 def _lookup_customer_by_email(email: str) -> dict:
-    """Resolve a synthetic Solara Market customer profile by email address."""
+    """Resolve a synthetic Garimpo customer profile by email address."""
     normalized = email.strip().lower()
     for customer in _CUSTOMERS.values():
         if customer["email"].lower() == normalized:
@@ -158,7 +158,7 @@ def _lookup_customer_by_email(email: str) -> dict:
 
 @mcp.tool()
 def get_customer(customer_id: str) -> dict:
-    """Fetch a Solara Market customer profile by customer ID.
+    """Fetch a Garimpo customer profile by customer ID.
 
     Args:
         customer_id: The unique customer identifier (e.g. 'CUST-1001').
@@ -172,7 +172,7 @@ def get_customer(customer_id: str) -> dict:
 
 @mcp.tool()
 def lookup_customer_by_email(email: str) -> dict:
-    """Look up a Solara Market customer profile by email address.
+    """Look up a Garimpo customer profile by email address.
 
     Args:
         email: Customer email address (e.g. 'camila.rocha@example.com').

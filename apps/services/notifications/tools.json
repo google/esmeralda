@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "send_customer_update",
-      "description": "Send a synthetic status update notification to a Solara Market customer.",
+      "description": "Send a synthetic status update notification to a Garimpo customer.",
       "inputSchema": {
         "type": "object",
         "properties": {

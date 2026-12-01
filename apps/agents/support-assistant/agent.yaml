@@ -13,7 +13,7 @@
 # limitations under the License.
 
 name: support-assistant
-description: Solara Market customer support orchestrator. Answers policy and FAQ questions directly via knowledge-base and delegates order, customer, refund, and notification work to order-ops-specialist over A2A.
+description: Garimpo customer support orchestrator. Answers policy and FAQ questions directly via knowledge-base and delegates order, customer, refund, and notification work to order-ops-specialist over A2A.
 version: 1.0.0
 
 entrypoint:

@@ -15,7 +15,7 @@
 [project]
 name = "orders"
 version = "1.0.0"
-description = "Solara Market orders and shipment tracking MCP server."
+description = "Garimpo orders and shipment tracking MCP server."
 requires-python = ">=3.12"
 dependencies = [
     "fastmcp>=4.1.4",

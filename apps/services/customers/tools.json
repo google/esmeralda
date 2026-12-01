@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "get_customer",
-      "description": "Fetch a Solara Market customer profile by customer ID.",
+      "description": "Fetch a Garimpo customer profile by customer ID.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -19,7 +19,7 @@
     },
     {
       "name": "lookup_customer_by_email",
-      "description": "Look up a Solara Market customer profile by email address.",
+      "description": "Look up a Garimpo customer profile by email address.",
       "inputSchema": {
         "type": "object",
         "properties": {

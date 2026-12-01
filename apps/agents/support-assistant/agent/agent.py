@@ -28,7 +28,7 @@ root_agent = Agent(
     name=os.getenv("AGENT_NAME", "support_assistant"),
     model=MODEL_NAME,
     instruction=(
-        "You are the frontline customer support assistant for Solara Market. "
+        "You are the frontline customer support assistant for Garimpo, a curated online secondhand and vintage store. "
         "Answer general policy, return, refund, warranty, shipping, privacy, and FAQ questions "
         "directly using the knowledge-base tools (prefixed with `kb_`). "
         "Delegate all order lookup, shipment tracking, customer profile, refund eligibility or "

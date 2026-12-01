@@ -15,7 +15,7 @@
 [project]
 name = "order-ops-specialist"
 version = "0.1.0"
-description = "A2A order operations specialist agent for Solara Market with MCP tool connections"
+description = "A2A order operations specialist agent for Garimpo with MCP tool connections"
 requires-python = ">=3.12"
 dependencies = [
     "esmeralda",

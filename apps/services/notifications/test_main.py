@@ -108,7 +108,7 @@ def test_list_notifications_empty():
 def test_create_support_ticket_note():
     note = _create_support_ticket_note(
         "ord-2026-4102",
-        "Approved instant refund for damaged headphones.",
+        "Approved instant refund for warped vinyl LP sleeve.",
         category="refunds",
     )
     assert note["status"] == "recorded"

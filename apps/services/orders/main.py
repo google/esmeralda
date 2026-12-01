@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Solara Market Orders MCP server (order lookup, listing, and shipment tracking)."""
+"""Garimpo Orders MCP server (order lookup, listing, and shipment tracking)."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ from otel_setup import init_telemetry, trace_tool
 tracer = init_telemetry()
 
 # ---------------------------------------------------------------------------
-# Synthetic Solara Market order fixtures
+# Synthetic Garimpo order fixtures
 # ---------------------------------------------------------------------------
 
 
@@ -39,15 +39,15 @@ def _iso_date_offset(days_offset: int) -> str:
 
 
 def _orders_catalog() -> dict[str, dict]:
-    """Build synthetic Solara Market orders with dates anchored relative to today."""
+    """Build synthetic Garimpo orders with dates anchored relative to today."""
     return {
         "ORD-2026-4102": {
             "order_id": "ORD-2026-4102",
             "customer_id": "CUST-1001",
             "items": [
                 {
-                    "sku": "SKU-AUD-900",
-                    "name": "Noise-Cancelling Headphones",
+                    "sku": "SKU-VNL-900",
+                    "name": "Vintage 1974 Vinyl LP — Emerald Edition (Collector Pressing)",
                     "quantity": 1,
                     "unit_price": 189.90,
                 }
@@ -58,9 +58,9 @@ def _orders_catalog() -> dict[str, dict]:
             "order_date": _iso_date_offset(-7),
             "delivered_date": _iso_date_offset(-4),
             "days_since_delivery": 4,
-            "notes": "Customer reported damaged earcup upon delivery.",
+            "notes": "Customer reported warped sleeve and minor surface scratch upon delivery.",
             "shipment": {
-                "carrier": "Solara Express",
+                "carrier": "Garimpo Express",
                 "tracking_code": "TRK-882104",
                 "shipment_status": "delivered",
                 "last_scan_location": "Sao Paulo Distribution Center, BR",
@@ -76,7 +76,7 @@ def _orders_catalog() -> dict[str, dict]:
             "items": [
                 {
                     "sku": "SKU-KIT-204",
-                    "name": "Coffee Grinder",
+                    "name": "Vintage Brass Coffee Grinder",
                     "quantity": 1,
                     "unit_price": 74.50,
                 }
@@ -88,7 +88,7 @@ def _orders_catalog() -> dict[str, dict]:
             "delivered_date": _iso_date_offset(-48),
             "days_since_delivery": 48,
             "shipment": {
-                "carrier": "Solara Express",
+                "carrier": "Garimpo Express",
                 "tracking_code": "TRK-771045",
                 "shipment_status": "delivered",
                 "last_scan_location": "Sao Paulo Distribution Center, BR",
@@ -103,8 +103,8 @@ def _orders_catalog() -> dict[str, dict]:
             "customer_id": "CUST-1002",
             "items": [
                 {
-                    "sku": "SKU-MON-400",
-                    "name": "4K Studio Monitor",
+                    "sku": "SKU-CAM-400",
+                    "name": "1970s Analog Film Camera (Collector Grade)",
                     "quantity": 1,
                     "unit_price": 649.00,
                 }
@@ -131,8 +131,8 @@ def _orders_catalog() -> dict[str, dict]:
             "customer_id": "CUST-1003",
             "items": [
                 {
-                    "sku": "SKU-ACC-118",
-                    "name": "USB-C Hub",
+                    "sku": "SKU-BAG-118",
+                    "name": "Vintage Denim Tote Bag",
                     "quantity": 1,
                     "unit_price": 42.00,
                 }
@@ -160,8 +160,8 @@ def _orders_catalog() -> dict[str, dict]:
             "customer_id": "CUST-1004",
             "items": [
                 {
-                    "sku": "SKU-KEY-310",
-                    "name": "Mechanical Keyboard",
+                    "sku": "SKU-TYP-310",
+                    "name": "Restored Mechanical Typewriter",
                     "quantity": 1,
                     "unit_price": 120.00,
                 }
@@ -234,7 +234,7 @@ mcp = FastMCP(name="orders")
 
 @mcp.tool()
 def get_order(order_id: str) -> dict:
-    """Look up full details for a Solara Market order by order ID.
+    """Look up full details for a Garimpo order by order ID.
 
     Args:
         order_id: The unique order identifier (e.g. 'ORD-2026-4102').
@@ -248,7 +248,7 @@ def get_order(order_id: str) -> dict:
 
 @mcp.tool()
 def list_customer_orders(customer_id: str) -> dict:
-    """List all Solara Market orders for a customer, sorted newest first.
+    """List all Garimpo orders for a customer, sorted newest first.
 
     Args:
         customer_id: The customer identifier (e.g. 'CUST-1001').

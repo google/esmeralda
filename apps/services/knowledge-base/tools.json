@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "search_policies",
-      "description": "Search Solara Market support policies and FAQs by keyword and optional category.",
+      "description": "Search Garimpo support policies and FAQs by keyword and optional category.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -24,7 +24,7 @@
     },
     {
       "name": "get_policy",
-      "description": "Fetch the full text and rules of a Solara Market policy by its ID.",
+      "description": "Fetch the full text and rules of a Garimpo policy by its ID.",
       "inputSchema": {
         "type": "object",
         "properties": {

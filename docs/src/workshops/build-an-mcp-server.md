@@ -7,7 +7,7 @@ description: "Hands-on 15–30 minute lab: scaffold a FastMCP server from _templ
 
 **Estimated time:** 15–30 minutes
 
-In this lab you extend Esmeralda's **Solara Market** online store customer-support scenario (`support-assistant` → `order-ops-specialist`) by adding a 6th MCP tool server — **`loyalty`** — and routing it end-to-end through the **Envoy** gateway adapter with full platform governance.
+In this lab you extend Esmeralda's **Garimpo** (a curated online secondhand and vintage store) customer-support scenario (`support-assistant` → `order-ops-specialist`) by adding a 6th MCP tool server — **`loyalty`** — and routing it end-to-end through the **Envoy** gateway adapter with full platform governance.
 
 ```mermaid
 flowchart LR
@@ -48,7 +48,7 @@ The template already includes:
 
 ### 1.1 Implement the loyalty tools
 
-Update `apps/services/loyalty/pyproject.toml` so `name = "loyalty"`, then replace the example tool in `apps/services/loyalty/main.py` with two Solara Market loyalty tools using the synthetic customer IDs (`CUST-1001` through `CUST-1004`):
+Update `apps/services/loyalty/pyproject.toml` so `name = "loyalty"`, then replace the example tool in `apps/services/loyalty/main.py` with two Garimpo loyalty tools using the synthetic customer IDs (`CUST-1001` through `CUST-1004`):
 
 ```python
 BALANCES: dict[str, dict[str, object]] = {
@@ -61,7 +61,7 @@ BALANCES: dict[str, dict[str, object]] = {
 
 @mcp.tool()
 def get_loyalty_balance(customer_id: str) -> dict:
-    """Return the Solara Market loyalty tier and points balance for a synthetic customer ID."""
+    """Return the Garimpo loyalty tier and points balance for a synthetic customer ID."""
     with trace_tool("get_loyalty_balance", customer_id=customer_id):
         record = BALANCES.get(customer_id)
         if not record:
@@ -71,7 +71,7 @@ def get_loyalty_balance(customer_id: str) -> dict:
 
 @mcp.tool()
 def redeem_points(customer_id: str, points: int, order_id: str = "") -> dict:
-    """Redeem loyalty points toward a Solara Market order (100 points = $1.00 credit)."""
+    """Redeem loyalty points toward a Garimpo order (100 points = $1.00 credit)."""
     with trace_tool("redeem_points", customer_id=customer_id, points=points):
         record = BALANCES.get(customer_id)
         if not record:
@@ -161,7 +161,7 @@ schema_version: 1
 
 name: loyalty
 kind: mcp
-description: MCP server on Cloud Run that manages Solara Market loyalty points balances and redemptions (synthetic data).
+description: MCP server on Cloud Run that manages Garimpo loyalty points balances and redemptions (synthetic data).
 owner_team: ai-coe
 deploy: { unit: services/loyalty }
 serving: { token: id, probe: mcp }

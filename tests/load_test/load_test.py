@@ -107,7 +107,7 @@ SCENARIO_QUERIES: dict[str, list[str]] = {
     ],
     "store": [
         "Can you check order ORD-2026-4102 for Camila Rocha and tell me if it is eligible for a refund?",
-        "What is Solara Market's return window for electronics and damaged items?",
+        "What is Garimpo's return window for vintage and damaged items?",
         "Where is Priya Nair's shipment for order ORD-2026-4201?",
         "Can Mateo Alvarez get a refund on order ORD-2026-4155, and does it need supervisor approval?",
         "Check if order ORD-2026-3999 for Lucas Meyer has already been refunded.",

@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""ADK agent definition for the Solara Market order operations specialist."""
+"""ADK agent definition for the Garimpo order operations specialist."""
 
 import logging
 import os
@@ -127,7 +127,7 @@ order_ops_agent = Agent(
     model=os.environ.get("MODEL_NAME", "gemini-3.7-flash"),
     name=os.environ.get("AGENT_NAME", "order_ops_specialist").replace("-", "_"),
     description=(
-        "A Solara Market order operations specialist that connects to orders, customers, "
+        "A Garimpo order operations specialist that connects to orders, customers, "
         "refunds, and notifications systems through an Agent Gateway."
     ),
     instruction=ORDER_OPS_INSTRUCTION,

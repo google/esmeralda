@@ -83,7 +83,7 @@ framework: a2a
 
 agent_card:
   name: "order-ops-specialist"
-  description: "Solara Market order operations specialist with order lookup, shipment tracking, customer profile, refund processing, and customer notification capabilities."
+  description: "Garimpo order operations specialist with order lookup, shipment tracking, customer profile, refund processing, and customer notification capabilities."
   version: "1.0.0"
   url: "https://order-ops-specialist.esmeralda.internal"
   preferred_transport: "HTTP+JSON"
@@ -104,7 +104,7 @@ agent_card:
   skills:
     - id: "order-lookup"
       name: "Order Lookup"
-      description: "Look up Solara Market orders, list a customer's order history, and check shipment tracking status."
+      description: "Look up Garimpo orders, list a customer's order history, and check shipment tracking status."
       tags:
         - "orders"
         - "tracking"
@@ -118,7 +118,7 @@ agent_card:
         - "tier"
     - id: "refund-processing"
       name: "Refund Processing"
-      description: "Check refund eligibility against Solara Market return policy and initiate approved or supervisor-routed refunds."
+      description: "Check refund eligibility against Garimpo return policy and initiate approved or supervisor-routed refunds."
       tags:
         - "refunds"
         - "returns"

@@ -2,7 +2,7 @@
   "tools": [
     {
       "name": "check_refund_eligibility",
-      "description": "Check whether an order is eligible for a refund under Solara Market policy.",
+      "description": "Check whether an order is eligible for a refund under Garimpo policy.",
       "inputSchema": {
         "type": "object",
         "properties": {

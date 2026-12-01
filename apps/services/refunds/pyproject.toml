@@ -15,7 +15,7 @@
 [project]
 name = "refunds"
 version = "1.0.0"
-description = "Solara Market refund eligibility and idempotent refund initiation MCP server."
+description = "Garimpo refund eligibility and idempotent refund initiation MCP server."
 requires-python = ">=3.12"
 dependencies = [
     "fastmcp>=4.1.4",

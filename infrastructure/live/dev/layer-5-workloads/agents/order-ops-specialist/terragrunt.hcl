@@ -1,5 +1,5 @@
 # infrastructure/live/dev/layer-5-workloads/agents/order-ops-specialist/terragrunt.hcl
-# Layer 5: Solara Market order operations specialist (A2A) Reasoning Engine, bound to the layer-4 Agent Gateway.
+# Layer 5: Garimpo order operations specialist (A2A) Reasoning Engine, bound to the layer-4 Agent Gateway.
 include "root" {
   path = find_in_parent_folders("root.hcl")
 }

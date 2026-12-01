@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Solara Market customer support orchestrator agent package.
+"""Garimpo customer support orchestrator agent package.
 
 ``adk api_server`` (the container command) loads ``app`` from here. ``esmeralda.prepare()``
 must run before the agent definition is imported, so its client patches apply to the clients

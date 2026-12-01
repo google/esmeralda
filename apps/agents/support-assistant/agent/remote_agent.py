@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""The Solara Market order operations specialist, as the orchestrator's sub-agent.
+"""The Garimpo order operations specialist, as the orchestrator's sub-agent.
 
 Deployed: an A2A call through the gateway (``A2A_AGENT_URL``), with the right bearer token for the
 host (access token or ID token, see ``esmeralda.auth.token_kind``), this agent's caller context and
@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 A2A_AGENT_URL = os.getenv("A2A_AGENT_URL", "https://order-ops-specialist.esmeralda.internal")
 NAME = "order_ops_agent"
 DESCRIPTION = (
-    "Solara Market order operations specialist with order lookup, shipment tracking, customer "
+    "Garimpo order operations specialist with order lookup, shipment tracking, customer "
     "profile, refund eligibility and processing, and customer notification capabilities. Delegate "
     "all order, customer, refund, and notification requests to this agent."
 )

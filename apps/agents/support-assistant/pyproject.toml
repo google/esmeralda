@@ -15,7 +15,7 @@
 [project]
 name = "support-assistant"
 version = "0.1.0"
-description = "ADK customer support orchestrator agent for Solara Market"
+description = "ADK customer support orchestrator agent for Garimpo"
 requires-python = ">=3.12"
 dependencies = [
     "esmeralda",

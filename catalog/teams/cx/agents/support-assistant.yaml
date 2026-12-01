@@ -4,7 +4,7 @@ schema_version: 1
 
 name: support-assistant
 kind: adk
-description: Customer-facing ADK support orchestrator for Solara Market; answers FAQs via knowledge-base and delegates order operations to order-ops-specialist.
+description: Customer-facing ADK support orchestrator for Garimpo; answers FAQs via knowledge-base and delegates order operations to order-ops-specialist.
 owner_team: cx
 deploy: { unit: agents/support-assistant }
 # No `identity`: it calls out with its own Agent Identity (the unit's agent_identity_principal).

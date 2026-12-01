@@ -15,7 +15,7 @@
 [project]
 name = "customers"
 version = "1.0.0"
-description = "Solara Market customer profile MCP server with delegated user context."
+description = "Garimpo customer profile MCP server with delegated user context."
 requires-python = ">=3.12"
 dependencies = [
     "fastmcp>=4.1.4",

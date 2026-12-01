@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Solara Market Refunds MCP server (eligibility checks and idempotent refund initiation)."""
+"""Garimpo Refunds MCP server (eligibility checks and idempotent refund initiation)."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ from otel_setup import init_telemetry, trace_tool
 tracer = init_telemetry()
 
 # ---------------------------------------------------------------------------
-# Synthetic order snapshots and refund policy (Solara Market)
+# Synthetic order snapshots and refund policy (Garimpo)
 # ---------------------------------------------------------------------------
 
 RETURN_WINDOW_DAYS = 30
@@ -55,7 +55,7 @@ _ORDERS: dict[str, dict] = {
     "ORD-2026-4102": {
         "order_id": "ORD-2026-4102",
         "customer_id": "CUST-1001",
-        "item": "Noise-Cancelling Headphones",
+        "item": "Vintage 1974 Vinyl LP — Emerald Edition (Collector Pressing)",
         "amount": 189.90,
         "currency": "USD",
         "status": "delivered",
@@ -65,7 +65,7 @@ _ORDERS: dict[str, dict] = {
     "ORD-2026-3890": {
         "order_id": "ORD-2026-3890",
         "customer_id": "CUST-1001",
-        "item": "Coffee Grinder",
+        "item": "Vintage Brass Coffee Grinder",
         "amount": 74.50,
         "currency": "USD",
         "status": "delivered",
@@ -75,7 +75,7 @@ _ORDERS: dict[str, dict] = {
     "ORD-2026-4155": {
         "order_id": "ORD-2026-4155",
         "customer_id": "CUST-1002",
-        "item": "4K Studio Monitor",
+        "item": "1970s Analog Film Camera (Collector Grade)",
         "amount": 649.00,
         "currency": "USD",
         "status": "delivered",
@@ -85,7 +85,7 @@ _ORDERS: dict[str, dict] = {
     "ORD-2026-4201": {
         "order_id": "ORD-2026-4201",
         "customer_id": "CUST-1003",
-        "item": "USB-C Hub",
+        "item": "Vintage Denim Tote Bag",
         "amount": 42.00,
         "currency": "USD",
         "status": "shipped",
@@ -95,7 +95,7 @@ _ORDERS: dict[str, dict] = {
     "ORD-2026-3999": {
         "order_id": "ORD-2026-3999",
         "customer_id": "CUST-1004",
-        "item": "Mechanical Keyboard",
+        "item": "Restored Mechanical Typewriter",
         "amount": 120.00,
         "currency": "USD",
         "status": "refunded",
@@ -127,7 +127,7 @@ def _auto_approve_limit(customer_tier: str) -> float:
 
 
 def _check_eligibility(order_id: str, reason: str, customer_tier: str = "standard") -> dict:
-    """Evaluate Solara Market refund eligibility policy for an order."""
+    """Evaluate Garimpo refund eligibility policy for an order."""
     normalized_id = order_id.strip().upper()
     tier = (customer_tier or "standard").strip().lower() or "standard"
     order = _ORDERS.get(normalized_id)
@@ -275,7 +275,7 @@ mcp = FastMCP(name="refunds")
 
 @mcp.tool()
 def check_refund_eligibility(order_id: str, reason: str, customer_tier: str = "standard") -> dict:
-    """Check whether an order is eligible for a refund under Solara Market policy.
+    """Check whether an order is eligible for a refund under Garimpo policy.
 
     Args:
         order_id: Order identifier (for example, ORD-2026-4102).

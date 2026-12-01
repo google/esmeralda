@@ -1,5 +1,5 @@
 # infrastructure/live/prd/layer-5-workloads/agents/support-assistant/terragrunt.hcl
-# Layer 5: Solara Market support assistant Reasoning Engine (CX team), bound to the layer-4 Agent Gateway.
+# Layer 5: Garimpo support assistant Reasoning Engine (CX team), bound to the layer-4 Agent Gateway.
 # Answers FAQs directly via knowledge-base and delegates order operations to order-ops-specialist (A2A).
 include "root" {
   path = find_in_parent_folders("root.hcl")

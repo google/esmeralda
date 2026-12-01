@@ -73,14 +73,14 @@ def test_eligibility_outside_window_non_defect_denied():
 
 
 def test_eligibility_outside_window_defect_within_warranty_allowed():
-    result = _check_eligibility("ORD-2026-3890", "motor is defective under warranty", customer_tier="gold")
+    result = _check_eligibility("ORD-2026-3890", "grinder burrs are defective under warranty", customer_tier="gold")
     assert result["eligible"] is True
     assert result["policy_applied"] == "warranty_defect_exception"
     assert result["approval_path"] == "auto_approve"
 
 
 def test_eligibility_high_value_requires_supervisor_approval():
-    result = _check_eligibility("ORD-2026-4155", "dead pixels on screen", customer_tier="platinum")
+    result = _check_eligibility("ORD-2026-4155", "shutter mechanism jammed", customer_tier="platinum")
     assert result["eligible"] is True
     assert result["approval_path"] == "supervisor_approval"
     assert result["order_amount"] == 649.00
@@ -111,13 +111,13 @@ def test_eligibility_unknown_order_denied():
 
 
 def test_initiate_refund_auto_approved_and_idempotent():
-    first = _initiate_refund("ORD-2026-4102", "damaged headphones", 189.90, customer_tier="gold")
+    first = _initiate_refund("ORD-2026-4102", "warped vinyl sleeve and surface scratch", 189.90, customer_tier="gold")
     assert first["status"] == "approved"
     assert first["approval_path"] == "auto_approve"
     assert first["refund_id"] == "REF-2026-9001"
     assert first["duplicate"] is False
 
-    second = _initiate_refund("ord-2026-4102", "damaged headphones", 189.90, customer_tier="gold")
+    second = _initiate_refund("ord-2026-4102", "warped vinyl sleeve and surface scratch", 189.90, customer_tier="gold")
     assert second["refund_id"] == first["refund_id"]
     assert second["status"] == "approved"
     assert second["duplicate"] is True
@@ -129,7 +129,7 @@ def test_initiate_refund_auto_approved_and_idempotent():
 
 
 def test_initiate_refund_pending_supervisor_approval():
-    result = _initiate_refund("ORD-2026-4155", "damaged screen", 649.00, customer_tier="platinum")
+    result = _initiate_refund("ORD-2026-4155", "jammed camera shutter", 649.00, customer_tier="platinum")
     assert result["status"] == "pending_approval"
     assert result["approval_path"] == "supervisor_approval"
     assert result["refund_id"].startswith("REF-2026-")
@@ -182,7 +182,7 @@ def test_mcp_tool_call_initiate_refund():
                     "name": "initiate_refund",
                     "arguments": {
                         "order_id": "ORD-2026-4102",
-                        "reason": "damaged earcup",
+                        "reason": "warped vinyl sleeve",
                         "amount": 189.90,
                         "customer_tier": "gold",
                     },

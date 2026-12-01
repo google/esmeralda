@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Solara Market Knowledge Base MCP server (read-only policies and FAQs)."""
+"""Garimpo Knowledge Base MCP server (read-only policies and FAQs)."""
 
 from __future__ import annotations
 
@@ -29,35 +29,56 @@ from otel_setup import init_telemetry, trace_tool
 tracer = init_telemetry()
 
 # ---------------------------------------------------------------------------
-# Synthetic Solara Market policy catalog
+# Synthetic Garimpo policy catalog
 # ---------------------------------------------------------------------------
 
 _POLICIES: dict[str, dict] = {
     "POL-RETURNS": {
         "policy_id": "POL-RETURNS",
         "category": "returns",
-        "title": "Solara Market 30-Day Return Policy",
+        "title": "Garimpo 30-Day Return & Condition-Mismatch Policy",
         "effective_date": "2026-01-01",
         "summary": (
-            "Most items can be returned within 30 days of delivery in original condition. "
-            "Damaged or defective items receive a prepaid return label and full refund."
+            "Curated secondhand and vintage items can be returned within 30 days of delivery in the "
+            "same condition received. Items arriving damaged or not matching their listed condition grade "
+            "receive a prepaid return label and full refund."
         ),
-        "keywords": ["return", "returns", "window", "30-day", "damaged", "defective", "exchange", "label"],
+        "keywords": [
+            "return",
+            "returns",
+            "window",
+            "30-day",
+            "damaged",
+            "defective",
+            "condition",
+            "mismatch",
+            "vintage",
+            "secondhand",
+            "exchange",
+            "label",
+        ],
         "rules": [
             "Standard return window is 30 calendar days from the delivery date.",
-            "Items must be unused or in original packaging unless reported damaged or defective.",
-            "Damaged or defective items reported within 30 days qualify for a prepaid return shipping label.",
+            (
+                "Items must be returned in the same condition and packaging received unless reported "
+                "damaged in transit or mismatched against the listing's curated condition grade."
+            ),
+            (
+                "Damaged, defective, or condition-mismatched items reported within 30 days qualify for a "
+                "prepaid return shipping label and full refund."
+            ),
             (
                 "Orders delivered more than 30 days ago are outside the standard return window; "
-                "see POL-WARRANTY for hardware defects."
+                "see POL-WARRANTY for functional defects on restored mechanical and analog gear."
             ),
         ],
         "content": (
-            "Solara Market accepts returns within 30 calendar days of delivery. "
-            "If an item arrives damaged or defective, customers are eligible for a full refund or replacement "
-            "at no return shipping cost. Items past the 30-day delivery window are not eligible for standard "
-            "returns, though eligible electronics and appliances may be covered under our 1-year warranty "
-            "(POL-WARRANTY)."
+            "Garimpo, a curated online secondhand and vintage store, accepts returns within 30 calendar "
+            "days of delivery. If a piece arrives damaged in transit, defective, or below its listed "
+            "condition grade, customers are eligible for a full refund or store credit at no return "
+            "shipping cost. Items past the 30-day delivery window are not eligible for standard returns, "
+            "though restored analog cameras, audio gear, and mechanical pieces may be covered under our "
+            "1-year restoration warranty (POL-WARRANTY)."
         ),
     },
     "POL-REFUNDS": {
@@ -99,26 +120,41 @@ _POLICIES: dict[str, dict] = {
     "POL-WARRANTY": {
         "policy_id": "POL-WARRANTY",
         "category": "warranty",
-        "title": "1-Year Limited Product Warranty",
+        "title": "1-Year Limited Vintage & Restored Goods Warranty",
         "effective_date": "2026-01-01",
         "summary": (
-            "Electronics and small appliances include a 1-year limited warranty covering manufacturing "
-            "and hardware defects after the 30-day return window."
+            "Restored vintage electronics, analog cameras, and mechanical pieces include a 1-year limited "
+            "warranty covering functional and restoration defects after the 30-day return window."
         ),
-        "keywords": ["warranty", "defect", "defective", "repair", "replacement", "electronics", "appliance", "year"],
+        "keywords": [
+            "warranty",
+            "defect",
+            "defective",
+            "repair",
+            "replacement",
+            "vintage",
+            "restored",
+            "analog",
+            "mechanical",
+            "year",
+        ],
         "rules": [
             (
-                "Covers electronics (headphones, monitors, keyboards, hubs) and small appliances "
-                "for 12 months from delivery."
+                "Covers restored vintage electronics, analog cameras, audio gear, typewriters, and "
+                "mechanical kitchenware for 12 months from delivery."
             ),
-            "Applies to manufacturing and hardware defects only; excludes accidental damage, liquid spills, or misuse.",
-            "Remedy is repair, replacement, or store credit at Solara Market's discretion.",
+            (
+                "Applies to functional and restoration defects only; excludes normal vintage patina "
+                "disclosed in the listing, accidental damage, liquid spills, or misuse."
+            ),
+            "Remedy is specialist repair, equivalent replacement, or store credit at Garimpo's discretion.",
             "Proof of purchase (order ID) is required to open a warranty claim.",
         ],
         "content": (
-            "All Solara Market electronics and small appliances are backed by a 1-year limited warranty from "
-            "the date of delivery. If a hardware defect occurs after the 30-day return window has closed, "
-            "customers may open a warranty claim with their order ID for a repair, replacement, or store credit."
+            "All Garimpo restored vintage electronics, analog cameras, and mechanical pieces are backed "
+            "by a 1-year limited warranty from the date of delivery. If a functional defect occurs after "
+            "the 30-day return window has closed, customers may open a warranty claim with their order ID "
+            "for specialist repair, an equivalent replacement, or store credit."
         ),
     },
     "POL-SHIPPING": {
@@ -142,7 +178,7 @@ _POLICIES: dict[str, dict] = {
             ),
         ],
         "content": (
-            "Solara Market ships via regional carrier partners with full scan tracking. Gold and platinum "
+            "Garimpo ships via regional carrier partners with full scan tracking. Gold and platinum "
             "members enjoy complimentary standard shipping. If a shipment is delayed due to weather or carrier "
             "disruption, customers can track live scan updates using their order ID or tracking code."
         ),
@@ -164,7 +200,7 @@ _POLICIES: dict[str, dict] = {
             "Customers may request an account data export or account deletion through support.",
         ],
         "content": (
-            "Solara Market protects customer personal information with strict least-privilege access controls. "
+            "Garimpo protects customer personal information with strict least-privilege access controls. "
             "Customer profile data is isolated behind authenticated customer services and is only shared "
             "with authorized support workflows handling the customer's active request."
         ),
@@ -200,7 +236,7 @@ def _tokenize(text: str) -> list[str]:
 
 
 def _search_policies(query: str, category: str = "") -> dict:
-    """Search Solara Market support policies by keyword and optional category."""
+    """Search Garimpo support policies by keyword and optional category."""
     norm_category = category.strip().lower()
     tokens = _tokenize(query)
 
@@ -247,7 +283,7 @@ def _search_policies(query: str, category: str = "") -> dict:
 
 
 def _get_policy(policy_id: str) -> dict:
-    """Retrieve a full Solara Market policy document by ID."""
+    """Retrieve a full Garimpo policy document by ID."""
     key = policy_id.strip().upper()
     policy = _POLICIES.get(key)
     if policy:
@@ -267,7 +303,7 @@ mcp = FastMCP(name="knowledge-base")
 
 @mcp.tool()
 def search_policies(query: str, category: str = "") -> dict:
-    """Search Solara Market support policies and FAQs by keyword and optional category.
+    """Search Garimpo support policies and FAQs by keyword and optional category.
 
     Args:
         query: Search keywords (e.g. 'return window', 'refund threshold', 'shipping delay').
@@ -283,7 +319,7 @@ def search_policies(query: str, category: str = "") -> dict:
 
 @mcp.tool()
 def get_policy(policy_id: str) -> dict:
-    """Fetch the full text and rules of a Solara Market policy by its ID.
+    """Fetch the full text and rules of a Garimpo policy by its ID.
 
     Args:
         policy_id: Policy identifier (e.g. 'POL-RETURNS', 'POL-REFUNDS', 'POL-WARRANTY',

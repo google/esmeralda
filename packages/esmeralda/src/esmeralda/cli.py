@@ -1150,7 +1150,7 @@ def _parser() -> argparse.ArgumentParser:
         "--scenario",
         choices=["mortgage", "store", "all"],
         default="mortgage",
-        help="verification scenario: mortgage (default), store (Solara Market), or all",
+        help="verification scenario: mortgage (default), store (Garimpo), or all",
     )
     verify.add_argument("--probe", help="filter gateway conformance check to a specific host or probe kind")
     verify.add_argument(
