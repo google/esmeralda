@@ -68,10 +68,16 @@ module "trust_domain" {
 }
 
 resource "google_bigquery_dataset_iam_member" "agent_bq_writer" {
+  count      = var.agent_service_account != "" ? 1 : 0
   dataset_id = google_bigquery_dataset.analytics.dataset_id
   project    = var.project_id
   role       = "roles/bigquery.dataEditor"
   member     = "serviceAccount:${var.agent_service_account}"
+}
+
+moved {
+  from = google_bigquery_dataset_iam_member.agent_bq_writer
+  to   = google_bigquery_dataset_iam_member.agent_bq_writer[0]
 }
 
 resource "google_project_iam_member" "agent_identity_bq_writer" {
@@ -114,9 +120,15 @@ resource "google_bigquery_dataset_iam_member" "vertex_ai_bq_writer" {
 }
 
 resource "google_project_iam_member" "agent_bq_admin" {
+  count   = var.agent_service_account != "" ? 1 : 0
   project = var.project_id
   role    = "roles/bigquery.admin"
   member  = "serviceAccount:${var.agent_service_account}"
+}
+
+moved {
+  from = google_project_iam_member.agent_bq_admin
+  to   = google_project_iam_member.agent_bq_admin[0]
 }
 
 resource "google_project_iam_member" "invokers_aiplatform_user" {
@@ -375,10 +387,10 @@ resource "google_agent_registry_service" "core_gapi_services" {
   provider = google-beta
   project  = var.project_id
   location = var.region
-  # Keep service_id = "core-gapi-services": the provider plans a service_id change as in-place,
-  # but the Agent Registry API treats service_id as immutable ("inconsistent result after apply").
-  # Each agent runs in its own project so there is no collision today; per-agent naming is a follow-up.
-  service_id   = "core-gapi-services"
+  # Default service_id = "core-gapi-services" preserves existing single-agent units without
+  # replacement (the Agent Registry API treats service_id as immutable). Pass a per-agent
+  # core_gapi_service_id when deploying multiple agents into the same project.
+  service_id   = var.core_gapi_service_id
   display_name = "gapi.core.services"
   description  = "Core Google APIs and services required for Vertex AI Agent Engine and ADK runtime"
 

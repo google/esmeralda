@@ -56,8 +56,9 @@ variable "agent_name" {
 }
 
 variable "agent_service_account" {
-  description = "The email address of the dedicated A2A Agent service account created in Layer 3"
+  description = "Optional email address of a dedicated A2A Agent service account created in Layer 3 (unused when enable_agent_identity = true)"
   type        = string
+  default     = ""
 }
 
 variable "invoker_service_accounts" {
@@ -160,4 +161,10 @@ variable "model_gateway_url" {
   description = "Gemini base URL of the model gateway (governance.capabilities.model_gateway = \"apigee\"), set as ESMERALDA_MODEL_GATEWAY_URL; empty (default) = the agent calls Vertex AI directly"
   type        = string
   default     = ""
+}
+
+variable "core_gapi_service_id" {
+  description = "Agent Registry service_id for core Google APIs in this agent's project. Defaults to \"core-gapi-services\" for single-agent projects; set a per-agent ID when multiple agents share a project"
+  type        = string
+  default     = "core-gapi-services"
 }

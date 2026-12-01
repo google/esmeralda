@@ -22,8 +22,9 @@ variable "agent_name" {
 }
 
 variable "agent_service_account" {
-  description = "The email address of the dedicated Orchestrator Agent service account created in Layer 3"
+  description = "Optional email address of a dedicated Orchestrator Agent service account created in Layer 3 (unused when enable_agent_identity = true)"
   type        = string
+  default     = ""
 }
 
 variable "enable_agent_identity" {
@@ -157,4 +158,10 @@ variable "central_events_dataset_id" {
   description = "Central BigQuery dataset ID in the governance project for agent event logs"
   type        = string
   default     = ""
+}
+
+variable "core_gapi_service_id" {
+  description = "Agent Registry service_id for core Google APIs in this agent's project. Defaults to \"core-gapi-services\" for single-agent projects; set a per-agent ID when multiple agents share a project"
+  type        = string
+  default     = "core-gapi-services"
 }
