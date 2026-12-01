@@ -42,7 +42,7 @@ GOVERNANCE = REPO_ROOT / "infrastructure/modules/4-governance"
 MODULE = GOVERNANCE / "modules/8_agent_analytics_views"
 VIEWS_JSON = MODULE / "event_views.json"
 TEMPLATE = GOVERNANCE / "sql/agent_analytics_event_view.sql.tpl"
-PLUGIN_PY = REPO_ROOT / "apps/agents/ai-coe-mortgage-specialist/plugins/bq_analytics.py"
+PLUGIN_PY = REPO_ROOT / "apps/agents/order-ops-specialist/plugins/bq_analytics.py"
 UNITS = [REPO_ROOT / f"infrastructure/live/{env}/layer-4-governance/terragrunt.hcl" for env in ("dev", "prd")]
 
 

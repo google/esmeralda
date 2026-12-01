@@ -54,7 +54,7 @@ def test_workload_images_are_deployed_by_digest():
     assert not matches, (
         "Workload images must be deployed by digest, not by tag variable:\n"
         + "\n".join(matches)
-        + "\nUse local.image_by_digest (copy services/corporate-email/image.tf)."
+        + "\nUse local.image_by_digest (copy gateways/envoy/image.tf)."
     )
 
 

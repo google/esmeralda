@@ -116,25 +116,25 @@ def _snapshot(root: Path) -> dict[str, Any]:
 
 def test_fetch_maps_entities_to_inventory_and_groups(repo):
     entries = {e["id"]: e for e in _snapshot(repo)["entries"]}
-    assert sorted(entries) == ["API:default/pricing-api", "Component:default/loan-helper",
+    assert sorted(entries) == ["API:default/pricing-api", "Component:default/pricing-helper",
                                "Component:default/pricing-tools", "Group:default/ai-coe", "Group:default/cx-squad",
                                "Resource:default/rates-model"]
-    assert entries["Component:default/loan-helper"] == {
-        "id": "Component:default/loan-helper",
-        "name": "loan-helper",
+    assert entries["Component:default/pricing-helper"] == {
+        "id": "Component:default/pricing-helper",
+        "name": "pricing-helper",
         "consumes": ["API:default/pricing-api"],
         "inventory": {
             "kind": "a2a",
-            "description": "Loan helper agent registered in Backstage (synthetic).",
+            "description": "Pricing helper agent registered in Backstage (synthetic).",
             "owner_team": "ai-coe",
-            "system": "mortgage",
-            "deploy": {"endpoint": "https://loan-helper.example.com/a2a"},  # from the API it provides
-            "registry": {"id": "Component:default/loan-helper"},
+            "system": "resale",
+            "deploy": {"endpoint": "https://pricing-helper.example.com/a2a"},  # from the API it provides
+            "registry": {"id": "Component:default/pricing-helper"},
         },
     }
     assert entries["Component:default/pricing-tools"]["inventory"] == {
         "kind": "mcp", "description": "Pricing tools MCP server (synthetic)", "owner_team": "ai-coe",
-        "system": "mortgage", "deploy": {"endpoint": "https://pricing-tools.example.com/mcp"},
+        "system": "resale", "deploy": {"endpoint": "https://pricing-tools.example.com/mcp"},
         "registry": {"id": "Component:default/pricing-tools"}}
     assert entries["API:default/pricing-api"]["inventory"]["kind"] == "http"
     assert entries["API:default/pricing-api"]["inventory"]["owner_team"] == "cx"  # esmeralda.dev/team on the group
@@ -397,11 +397,11 @@ def test_secret_resource_name_is_validated(repo):
 
 def test_entities_are_discovered_inventory_and_never_compiled(repo):
     resolved = catalog.resolve(repo, "dev")
-    assert sorted(resolved.inventory) == ["loan-helper", "pricing-api", "pricing-tools", "rates-model"]
+    assert sorted(resolved.inventory) == ["pricing-api", "pricing-helper", "pricing-tools", "rates-model"]
     assert resolved.adopted == {}
-    assert resolved.provenance["inventory.loan-helper"] == {
-        "source": "backstage", "origin": "snapshots/backstage/dev.json#Component:default/loan-helper"}
-    assert "callers" not in resolved.inventory["loan-helper"], "consumesApis is never a caller"
+    assert resolved.provenance["inventory.pricing-helper"] == {
+        "source": "backstage", "origin": "snapshots/backstage/dev.json#Component:default/pricing-helper"}
+    assert "callers" not in resolved.inventory["pricing-helper"], "consumesApis is never a caller"
     data = json.loads(catalog.render_resolved_file(resolved))
     files_only = json.loads((REPO / "catalog/.resolved/dev.json").read_text())
     for block in COMPILED:
@@ -445,7 +445,7 @@ def test_consumes_apis_is_a_suggestion_never_a_grant(repo, capsys):
     assert cli.main(["catalog", "diff", "--env", "dev", "--json", "--repo", str(repo)]) == 3
     findings = json.loads(capsys.readouterr().out)["findings"]
     suggestions = [f for f in findings if f["kind"] == "suggested_grant"]
-    assert [(f["source"], f["subject"]) for f in suggestions] == [("backstage", "loan-helper")]
+    assert [(f["source"], f["subject"]) for f in suggestions] == [("backstage", "pricing-helper")]
     assert "API:default/pricing-api" in suggestions[0]["detail"] and "'pricing-api'" in suggestions[0]["detail"]
     catalog.resolve(repo, "dev")  # suggestions never fail the resolve
 
@@ -510,7 +510,7 @@ def test_adoption_by_backstage_pin_fills_description_and_system(repo):
     assert "pricing-api" not in resolved.inventory
     target = resolved.targets["pricing"]
     assert target["description"] == "Pricing REST API that no Backstage component provides (synthetic)."
-    assert target["system"] == "mortgage"
+    assert target["system"] == "resale"
     assert resolved.provenance["targets.pricing.system"] == {
         "source": "backstage", "origin": "snapshots/backstage/dev.json#API:default/pricing-api", "strategy": "first"}
     assert "callers" not in target and "registry" not in target, "adoption brings no caller and no registry data"
@@ -583,7 +583,7 @@ def test_a_backstage_pin_must_name_a_backstage_source(repo, monkeypatch):
 
 
 def _with_registry(repo: Path, monkeypatch) -> None:
-    """Add a second inventory source that also reports a `loan-helper` (an Agent Registry stand-in)."""
+    """Add a second inventory source that also reports a `pricing-helper` (an Agent Registry stand-in)."""
     monkeypatch.setattr(catalog_sources, "SOURCE_TYPES", dict(catalog_sources.SOURCE_TYPES))
 
     @register_source("fixture_registry")
@@ -593,12 +593,12 @@ def _with_registry(repo: Path, monkeypatch) -> None:
 
         def load(self) -> Layer:
             layer = Layer(source=self.name)
-            layer.inventory["loan-helper"] = {
-                "kind": "a2a", "description": "Loan helper, per the registry.",
-                "deploy": {"endpoint": "https://loan-helper.example.com/a2a"}, "runtime": "cloud_run",
+            layer.inventory["pricing-helper"] = {
+                "kind": "a2a", "description": "Pricing helper, per the registry.",
+                "deploy": {"endpoint": "https://pricing-helper.example.com/a2a"}, "runtime": "cloud_run",
                 "runtime_resource": "//run.googleapis.com/projects/{project:sandbox}/locations/{region}/services/lh",
-                "registry": {"id": "agents/loan-helper", "skills": ["quote"]}}
-            layer.origins[("inventory", "loan-helper")] = "snapshots/registry/dev.json#agents/loan-helper"
+                "registry": {"id": "agents/pricing-helper", "skills": ["quote"]}}
+            layer.origins[("inventory", "pricing-helper")] = "snapshots/registry/dev.json#agents/pricing-helper"
             return layer
 
     path = repo / "catalog/sources.yaml"
@@ -609,32 +609,32 @@ def _with_registry(repo: Path, monkeypatch) -> None:
 
 def test_two_sources_with_the_same_name_clash_until_a_file_joins_them(repo, monkeypatch):
     _with_registry(repo, monkeypatch)
-    assert "backstage: inventory.loan-helper: also reported by registry" in _problems(repo)
+    assert "backstage: inventory.pricing-helper: also reported by registry" in _problems(repo)
 
-    _write(repo, "teams/ai-coe/agents/loan-helper.yaml", """\
-name: loan-helper
+    _write(repo, "teams/ai-coe/agents/pricing-helper.yaml", """\
+name: pricing-helper
 kind: a2a
 owner_team: ai-coe
 example: true
 deploy:
   managed: false
-  endpoint: "https://loan-helper.example.com/a2a"
-  registry: { source: registry, id: agents/loan-helper }
-backstage: { source: backstage, ref: Component:default/loan-helper }
+  endpoint: "https://pricing-helper.example.com/a2a"
+  registry: { source: registry, id: agents/pricing-helper }
+backstage: { source: backstage, ref: Component:default/pricing-helper }
 """)
     resolved = catalog.resolve(repo, "dev")
-    assert resolved.adopted == {"loan-helper": "registry"}
-    assert resolved.adopted_by == {"loan-helper": ["registry", "backstage"]}
-    target = resolved.targets["loan-helper"]
-    assert target["description"] == "Loan helper, per the registry.", "first: the earlier source wins"
-    assert resolved.provenance["targets.loan-helper.description"]["shadowed"][0]["source"] == "backstage"
-    assert target["system"] == "mortgage" and target["runtime"] == "cloud_run"
-    assert target["registry"] == {"id": "agents/loan-helper", "skills": ["quote"]}
-    assert "loan-helper" not in resolved.inventory
+    assert resolved.adopted == {"pricing-helper": "registry"}
+    assert resolved.adopted_by == {"pricing-helper": ["registry", "backstage"]}
+    target = resolved.targets["pricing-helper"]
+    assert target["description"] == "Pricing helper, per the registry.", "first: the earlier source wins"
+    assert resolved.provenance["targets.pricing-helper.description"]["shadowed"][0]["source"] == "backstage"
+    assert target["system"] == "resale" and target["runtime"] == "cloud_run"
+    assert target["registry"] == {"id": "agents/pricing-helper", "skills": ["quote"]}
+    assert "pricing-helper" not in resolved.inventory
     data = json.loads(catalog.render_resolved_file(resolved))
     assert data["inventory_summary"] == {"backstage": {"adopted": 1, "discovered": 3},
                                          "registry": {"adopted": 1, "discovered": 0}}
-    row = catalog.show(resolved, target="loan-helper")["targets"][0]
+    row = catalog.show(resolved, target="pricing-helper")["targets"][0]
     assert row["adopted_from"] == "registry, backstage"
 
 

@@ -39,29 +39,29 @@
     {
       "apiVersion": "backstage.io/v1alpha1",
       "kind": "System",
-      "metadata": {"name": "mortgage", "description": "Mortgage underwriting (synthetic)."},
+      "metadata": {"name": "resale", "description": "Secondhand resale operations (synthetic)."},
       "spec": {"owner": "group:default/ai-coe"}
     },
     {
       "apiVersion": "backstage.io/v1alpha1",
       "kind": "Component",
       "metadata": {
-        "name": "loan-helper",
-        "description": "Loan helper agent  registered in Backstage (synthetic).",
-        "annotations": {"backstage.io/source-location": "url:https://git.example.com/loan-helper"},
+        "name": "pricing-helper",
+        "description": "Pricing helper agent  registered in Backstage (synthetic).",
+        "annotations": {"backstage.io/source-location": "url:https://git.example.com/pricing-helper"},
         "tags": ["a2a"]
       },
       "spec": {
         "type": "agent",
         "lifecycle": "production",
         "owner": "group:default/ai-coe",
-        "system": "mortgage",
-        "providesApis": ["loan-helper-a2a"],
+        "system": "resale",
+        "providesApis": ["pricing-helper-a2a"],
         "consumesApis": ["api:default/pricing-api"]
       },
       "relations": [
         {"type": "ownedBy", "targetRef": "group:default/ai-coe"},
-        {"type": "providesApi", "targetRef": "api:default/loan-helper-a2a"},
+        {"type": "providesApi", "targetRef": "api:default/pricing-helper-a2a"},
         {"type": "consumesApi", "targetRef": "api:default/pricing-api"}
       ]
     },
@@ -69,8 +69,8 @@
       "apiVersion": "backstage.io/v1alpha1",
       "kind": "API",
       "metadata": {
-        "name": "loan-helper-a2a",
-        "annotations": {"esmeralda.dev/endpoint": "https://loan-helper.example.com/a2a"}
+        "name": "pricing-helper-a2a",
+        "annotations": {"esmeralda.dev/endpoint": "https://pricing-helper.example.com/a2a"}
       },
       "spec": {"type": "a2a", "lifecycle": "production", "owner": "ai-coe", "definition": "{\"large\": \"never copied\"}"}
     },
@@ -82,7 +82,7 @@
         "title": "Pricing tools MCP server (synthetic)",
         "annotations": {"esmeralda.dev/endpoint": "https://pricing-tools.example.com/mcp"}
       },
-      "spec": {"type": "mcp-server", "lifecycle": "production", "owner": "ai-coe", "system": "system:default/mortgage"}
+      "spec": {"type": "mcp-server", "lifecycle": "production", "owner": "ai-coe", "system": "system:default/resale"}
     },
     {
       "apiVersion": "backstage.io/v1alpha1",
@@ -92,7 +92,7 @@
         "description": "Pricing REST API that no Backstage component provides (synthetic).",
         "annotations": {"esmeralda.dev/endpoint": "https://pricing.example.com"}
       },
-      "spec": {"type": "openapi", "lifecycle": "production", "owner": "group:cx-squad", "system": "mortgage",
+      "spec": {"type": "openapi", "lifecycle": "production", "owner": "group:cx-squad", "system": "resale",
                "definition": "openapi: 3.0.0"}
     },
     {

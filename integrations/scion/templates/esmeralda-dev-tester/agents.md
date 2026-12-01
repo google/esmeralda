@@ -83,7 +83,7 @@ scion message conv:<conversation-id> \
 
 ### 3c. End-to-end verification in `dev`
 
-Always run full `esmeralda verify --env dev` (gateway conformance probes + remote `ai-coe-mortgage-specialist` and `cx-mortgage-orchestrator` queries):
+Always run full `esmeralda verify --env dev` (gateway conformance probes + remote `order-ops-specialist` and `support-assistant` queries):
 
 ```sh no-execute
 scion message conv:<conversation-id> \

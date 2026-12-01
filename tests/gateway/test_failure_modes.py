@@ -17,7 +17,7 @@ are refused after the connection retries."""
 
 from fakes import bearer
 
-SPECIALIST_HOST = "ai-coe-mortgage-specialist.esmeralda.internal"
+SPECIALIST_HOST = "order-ops-specialist.esmeralda.internal"
 
 
 def test_metadata_outage_forwards_caller_token_unchanged(outage_gateway, specialist_upstream):

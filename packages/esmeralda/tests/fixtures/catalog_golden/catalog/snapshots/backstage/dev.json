@@ -12,41 +12,41 @@
         "registry": {
           "id": "API:default/pricing-api"
         },
-        "system": "mortgage"
+        "system": "resale"
       },
       "name": "pricing-api"
     },
     {
-      "id": "Component:default/ai-coe-mortgage-specialist",
+      "id": "Component:default/order-ops-specialist",
       "inventory": {
-        "description": "Mortgage specialist, as Backstage describes it (synthetic).",
+        "description": "Order operations specialist, as Backstage describes it (synthetic).",
         "kind": "a2a",
         "owner_team": "ai-coe",
         "registry": {
-          "id": "Component:default/ai-coe-mortgage-specialist"
+          "id": "Component:default/order-ops-specialist"
         },
-        "system": "mortgage"
+        "system": "resale"
       },
-      "name": "ai-coe-mortgage-specialist"
+      "name": "order-ops-specialist"
     },
     {
       "consumes": [
         "API:default/pricing-api"
       ],
-      "id": "Component:default/loan-helper",
+      "id": "Component:default/pricing-helper",
       "inventory": {
         "deploy": {
-          "endpoint": "https://loan-helper.{domain}/a2a"
+          "endpoint": "https://pricing-helper.{domain}/a2a"
         },
-        "description": "Loan helper agent, as Backstage describes it (synthetic).",
+        "description": "Pricing helper agent, as Backstage describes it (synthetic).",
         "kind": "a2a",
         "owner_team": "ai-coe",
         "registry": {
-          "id": "Component:default/loan-helper"
+          "id": "Component:default/pricing-helper"
         },
-        "system": "mortgage"
+        "system": "resale"
       },
-      "name": "loan-helper"
+      "name": "pricing-helper"
     },
     {
       "id": "Group:default/ai-coe",

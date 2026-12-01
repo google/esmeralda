@@ -16,7 +16,7 @@
 
 import time
 
-SPECIALIST_HOST = "ai-coe-mortgage-specialist.esmeralda.internal"
+SPECIALIST_HOST = "order-ops-specialist.esmeralda.internal"
 
 
 def test_blocking_call_longer_than_envoy_default_timeout_succeeds(gateway, specialist_upstream):
@@ -28,7 +28,7 @@ def test_blocking_call_longer_than_envoy_default_timeout_succeeds(gateway, speci
     assert response.status_code == 200
 
 
-ORCHESTRATOR_HOST = "cx-mortgage-orchestrator.esmeralda.internal"
+ORCHESTRATOR_HOST = "support-assistant.esmeralda.internal"
 
 
 def test_sse_events_arrive_unbuffered_past_15_seconds(gateway, orchestrator_upstream):

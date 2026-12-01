@@ -223,7 +223,7 @@ def test_envoy_invokers_are_the_catalog_callers_of_its_hosts(env: str):
     assert re.search(r'lookup\(local\.gateways\.host_rules,\s*name,\s*local\.gateways\.default\)\s*==\s*"envoy"', code)
     block = code.split("invoker_service_accounts", 1)[1].split("\n\n", 1)[0]
     assert "local.envoy_callers" in block
-    for hardcoded in ("cx_mortgage_orchestrator_sa_email", "ai_coe_mortgage_specialist_sa_email", "test_vm_sa_email"):
+    for hardcoded in ("support_assistant_sa_email", "order_ops_specialist_sa_email", "test_vm_sa_email"):
         assert hardcoded not in block, f"{env}: Envoy invokers hard-code {hardcoded}"
 
 

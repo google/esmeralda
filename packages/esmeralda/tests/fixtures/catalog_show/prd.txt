@@ -6,12 +6,13 @@
    order-ops-specialist  workload (agent)  direct  ai-coe / cc-ai-coe          [enforced]
    test-vm               service_account   direct  platform / cc-platform      [enforced]
 
-🎯 example-core-banking · http · owner platform
-   https://core-banking.example.com · route: apigee · [example] [not compiled]
-   caller                identity          via     pays (team / cost centers)  extras
-   order-ops-specialist  workload (agent)  apigee  ai-coe / cc-ai-coe          product=tier-internal [declared only]
-   aws-underwriter       federated         apigee  example-cloud-underwriting  product=tier-premium [declared only]
-                                                   / cc-underwriting-example
+🎯 example-legacy-warehouse · http · owner platform
+   https://warehouse.example.com · route: apigee · [example] [not compiled]
+   caller                  identity          via     pays (team / cost centers)     extras
+   order-ops-specialist    workload (agent)  apigee  ai-coe / cc-ai-coe             product=tier-internal
+                                                                                    [declared only]
+   aws-installments-agent  federated         apigee  payments-partner               product=tier-premium [declared only]
+                                                     / cc-payments-partner-example
 
 🎯 factory-llm · model · owner factory
    https://aiplatform.googleapis.com · route: apigee · [example] [not compiled]

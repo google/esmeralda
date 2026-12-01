@@ -26,10 +26,10 @@ from harness import GOOGLE_AUDIENCE, EnvoyProcess, Gateway, RenderedConfig, free
 
 # Targets the fixture gateway serves, mirroring the real ones (plus two TLS failure cases).
 UPSTREAMS = (
-    "legacy-dms",
-    "corporate-email",
-    "ai-coe-mortgage-specialist",
-    "cx-mortgage-orchestrator",
+    "knowledge-base",
+    "notifications",
+    "order-ops-specialist",
+    "support-assistant",
     "untrusted",
     "mismatched",
 )
@@ -74,11 +74,11 @@ def endpoints(ports) -> dict[str, dict]:
         }
 
     return {
-        "legacy-dms": endpoint("legacy-dms", audience=""),
-        "corporate-email": endpoint("corporate-email", audience=""),
-        "ai-coe-mortgage-specialist": endpoint("ai-coe-mortgage-specialist", SPECIALIST_A2A_PATH, GOOGLE_AUDIENCE),
-        "cx-mortgage-orchestrator": endpoint(
-            "cx-mortgage-orchestrator",
+        "knowledge-base": endpoint("knowledge-base", audience=""),
+        "notifications": endpoint("notifications", audience=""),
+        "order-ops-specialist": endpoint("order-ops-specialist", SPECIALIST_A2A_PATH, GOOGLE_AUDIENCE),
+        "support-assistant": endpoint(
+            "support-assistant",
             ORCHESTRATOR_ENGINE_PATH,
             GOOGLE_AUDIENCE,
             path_map={"/api/stream_reasoning_engine": ":streamQuery?alt=sse"},
@@ -185,7 +185,7 @@ def id_token_gateway(start_variant, endpoints, ports) -> Gateway:
     with_audience = {
         name: {**ep, "audience": f"https://localhost:{ports.upstreams[name]}"}
         for name, ep in endpoints.items()
-        if name in ("legacy-dms", "corporate-email")
+        if name in ("knowledge-base", "notifications")
     }
     return start_variant("id-token", agent_endpoints={**endpoints, **with_audience})
 
@@ -199,17 +199,17 @@ def _fresh(upstream: MockUpstream):
 
 @pytest.fixture
 def mcp_upstream(upstreams):
-    yield from _fresh(upstreams["legacy-dms"])
+    yield from _fresh(upstreams["knowledge-base"])
 
 
 @pytest.fixture
 def specialist_upstream(upstreams):
-    yield from _fresh(upstreams["ai-coe-mortgage-specialist"])
+    yield from _fresh(upstreams["order-ops-specialist"])
 
 
 @pytest.fixture
 def orchestrator_upstream(upstreams):
-    yield from _fresh(upstreams["cx-mortgage-orchestrator"])
+    yield from _fresh(upstreams["support-assistant"])
 
 
 def pytest_configure(config):

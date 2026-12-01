@@ -605,7 +605,7 @@ def test_slos_target_real_services():
     slo = "\n".join(line.split("#", 1)[0] for line in _read(ALERTS_DIR / "slo.tf").splitlines())
     # The orchestrator runs on Agent Engine: no CLOUD_RUN basic service pointing at it.
     assert "CLOUD_RUN" not in slo and "basic_service" not in slo
-    assert "cx-mortgage-orchestrator" not in slo
+    assert "support-assistant" not in slo
     services = _blocks(slo, "resource", "google_monitoring_custom_service")
     assert set(services) == {"mcp", "agents"}
     slos = _blocks(slo, "resource", "google_monitoring_slo")

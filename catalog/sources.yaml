@@ -27,7 +27,7 @@ sources:
     enabled: false
     options:
       projects: [governance, ai_coe_agents, cx_agents, mcps]   # aliases of layer-1 <alias>_project_id
-      # names: { "<registry id>": loan-helper }   # catalog name for an entry (default: derived)
+      # names: { "<registry id>": pricing-helper }   # catalog name for an entry (default: derived)
       # exclude: ["urn:agent:googleapis.com:*"]   # registry ids to skip (default: Google's global agents)
 
   # Discovered inventory and team profile metadata from a Backstage software catalog (the Catalog

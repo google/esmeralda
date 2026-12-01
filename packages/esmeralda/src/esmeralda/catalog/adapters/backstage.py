@@ -71,8 +71,8 @@ Options (``sources.yaml``)::
         component_types: [agent, mcp-server, service]
         # filters: ["kind=component,spec.type=agent", "kind=api", "kind=group"]   # default: from component_types
         # include_experimental: false
-        # names: {"Component:default/loan-helper": loan-helper-bs}   # catalog name (default: metadata.name)
-        # team_map: {mortgage-squad: ai-coe}                         # group name or ref -> catalog team
+        # names: {"Component:default/pricing-helper": pricing-helper-bs}   # catalog name (default: metadata.name)
+        # team_map: {resale-squad: ai-coe}                                 # group name or ref -> catalog team
         # placeholders: [domain, region]   # replace the entry point domain / region with {domain} / {region}
 """
 
@@ -143,7 +143,7 @@ def parse_ref(ref: Any, default_kind: str, namespace: str = "default") -> tuple[
 
 
 def format_ref(kind: str, namespace: str, name: str) -> str:
-    """The canonical ref ``Kind:namespace/name`` (``Component:default/loan-helper``)."""
+    """The canonical ref ``Kind:namespace/name`` (``Component:default/pricing-helper``)."""
     return f"{KIND_NAMES.get(kind.lower(), kind[:1].upper() + kind[1:].lower())}:{namespace}/{name}"
 
 

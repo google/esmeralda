@@ -16,7 +16,7 @@
 
 import uuid
 
-MCP_HOST = "legacy-dms.esmeralda.internal"
+MCP_HOST = "knowledge-base.esmeralda.internal"
 LIMIT = 5
 
 

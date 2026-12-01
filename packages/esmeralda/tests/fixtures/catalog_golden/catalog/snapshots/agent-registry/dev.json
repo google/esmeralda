@@ -4,27 +4,27 @@
       "id": "urn:agent:projects-{project_number:ai_coe_agents}:projects:{project_number:ai_coe_agents}:locations:{region}:aiplatform:reasoningEngines:5550001",
       "inventory": {
         "deploy": {
-          "endpoint": "https://loan-helper.{domain}/a2a"
+          "endpoint": "https://pricing-helper.{domain}/a2a"
         },
-        "description": "Loan helper agent on Agent Runtime (synthetic).",
+        "description": "Pricing helper agent on Agent Runtime (synthetic).",
         "kind": "a2a",
         "registry": {
           "id": "urn:agent:projects-{project_number:ai_coe_agents}:projects:{project_number:ai_coe_agents}:locations:{region}:aiplatform:reasoningEngines:5550001",
           "interfaces": [
             {
               "protocol_binding": "HTTP+JSON",
-              "url": "https://loan-helper.{domain}/a2a"
+              "url": "https://pricing-helper.{domain}/a2a"
             }
           ],
           "skills": [
-            "amortize",
+            "appraise",
             "quote"
           ]
         },
         "runtime": "agent_runtime",
         "runtime_resource": "//aiplatform.googleapis.com/projects/{project_number:ai_coe_agents}/locations/{region}/reasoningEngines/5550001"
       },
-      "name": "loan-helper"
+      "name": "pricing-helper"
     },
     {
       "id": "urn:agent:projects-{project_number:cx_agents}:projects:{project_number:cx_agents}:locations:{region}:run:services:quote-bot",

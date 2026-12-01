@@ -255,7 +255,7 @@
       "required": ["source", "ref"],
       "properties": {
         "source": {"type": "string", "minLength": 1},
-        "ref": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*:[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$", "description": "Entity ref Kind:namespace/name, for example Component:default/loan-helper (compared case-insensitively)."}
+        "ref": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9]*:[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$", "description": "Entity ref Kind:namespace/name, for example Component:default/pricing-helper (compared case-insensitively)."}
       }
     },
     "registry_data": {

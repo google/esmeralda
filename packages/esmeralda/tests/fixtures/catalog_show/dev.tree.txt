@@ -5,11 +5,11 @@
 │  ├─ order-ops-specialist · workload (agent) · via envoy · pays: ai-coe / cc-ai-coe · [enforced]
 │  └─ test-vm · service_account · via envoy · pays: platform / cc-platform · [enforced]
 
-├─ 🎯 example-core-banking · http · owner platform
-│  ├─ https://core-banking.example.com · route: apigee · [example] [not compiled]
+├─ 🎯 example-legacy-warehouse · http · owner platform
+│  ├─ https://warehouse.example.com · route: apigee · [example] [not compiled]
 │  ├─ order-ops-specialist · workload (agent) · via apigee · pays: ai-coe / cc-ai-coe · product=tier-internal
 │  │  [declared only]
-│  └─ aws-underwriter · federated · via apigee · pays: example-cloud-underwriting / cc-underwriting-example
+│  └─ aws-installments-agent · federated · via apigee · pays: payments-partner / cc-payments-partner-example
 │     product=tier-premium · [declared only]
 
 ├─ 🎯 external-probe · http · owner platform

@@ -57,7 +57,7 @@ def _squash(text: str) -> str:
 
 
 def test_malformed_endpoint_url_is_rejected_with_a_clear_error(tmp_path, endpoints):
-    broken = {"legacy-dms": {**endpoints["legacy-dms"], "endpoint_url": "legacy-dms.a.run.app/mcp"}}
+    broken = {"knowledge-base": {**endpoints["knowledge-base"], "endpoint_url": "knowledge-base.a.run.app/mcp"}}
 
     with pytest.raises(AssertionError) as failure:
         render_config(tmp_path, agent_endpoints=broken)
@@ -67,10 +67,10 @@ def test_malformed_endpoint_url_is_rejected_with_a_clear_error(tmp_path, endpoin
 
 def test_gateway_tokens_never_travel_in_clear_text(tmp_path, endpoints):
     plain = {
-        "legacy-dms": {
-            **endpoints["legacy-dms"],
-            "endpoint_url": "http://legacy-dms.internal",
-            "audience": "https://legacy-dms.internal",
+        "knowledge-base": {
+            **endpoints["knowledge-base"],
+            "endpoint_url": "http://knowledge-base.internal",
+            "audience": "https://knowledge-base.internal",
         }
     }
 
@@ -92,7 +92,7 @@ def _port(cluster: dict) -> int:
 
 def test_endpoint_ports_default_to_the_scheme(tmp_path, endpoints):
     """https:// means TLS on 443; plain http:// (only without an audience) means port 80 and no TLS."""
-    base = endpoints["legacy-dms"]
+    base = endpoints["knowledge-base"]
     targets = {
         "secure": {**base, "logical_name": "secure", "endpoint_url": "https://secure.example/base"},
         "plain": {**base, "logical_name": "plain", "endpoint_url": "http://plain.example", "audience": ""},
@@ -107,13 +107,13 @@ def test_endpoint_ports_default_to_the_scheme(tmp_path, endpoints):
 
 def test_target_without_audience_gets_no_gateway_token(tmp_path, endpoints):
     """Same rule as Kong had: no audience, no token (the caller's own Authorization goes through)."""
-    config = render_config(tmp_path, agent_endpoints={"legacy-dms": {**endpoints["legacy-dms"], "audience": ""}})
+    config = render_config(tmp_path, agent_endpoints={"knowledge-base": {**endpoints["knowledge-base"], "audience": ""}})
 
-    assert "metadata" not in _cluster(config, "legacy-dms")
+    assert "metadata" not in _cluster(config, "knowledge-base")
 
 
 def test_config_too_big_for_one_secret_version_is_rejected(tmp_path, endpoints):
-    many = {f"t{i}": {**endpoints["legacy-dms"], "logical_name": f"t{i}"} for i in range(30)}
+    many = {f"t{i}": {**endpoints["knowledge-base"], "logical_name": f"t{i}"} for i in range(30)}
 
     with pytest.raises(AssertionError) as failure:
         render_config(tmp_path, agent_endpoints=many)

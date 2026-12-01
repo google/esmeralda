@@ -85,8 +85,8 @@ process.stdout.write(JSON.stringify(store));
 def test_adk_stream_query_sse_event_stream() -> None:
     """Verifies ADK :streamQuery multi-chunk SSE stream extracts prompt, candidates, and total tokens."""
     chunks = [
-        'data: {"content":{"parts":[{"text":"Checking Julian Sterling\'s income..."}]},"partial":true}\n\n',
-        'data: {"content":{"parts":[{"text":" Income verified at $185,000."}]},"partial":false,'
+        'data: {"content":{"parts":[{"text":"Checking Camila Rocha\'s order..."}]},"partial":true}\n\n',
+        'data: {"content":{"parts":[{"text":" Refund approved for $185.00."}]},"partial":false,'
         '"model_version":"gemini-2.5-flash",'
         '"usage_metadata":{"prompt_token_count":142,"candidates_token_count":58,"total_token_count":200}}\n\n',
     ]
@@ -189,7 +189,7 @@ def test_non_streaming_json_response() -> None:
     json_body = json.dumps(
         {
             "model_version": "gemini-2.5-flash",
-            "output": "Applicant Julian Sterling qualifies for the prime rate.",
+            "output": "Order ORD-2026-4102 qualifies for a full refund.",
             "usage_metadata": {
                 "prompt_token_count": 120,
                 "candidates_token_count": 34,
@@ -229,7 +229,7 @@ def test_ndjson_stream_query_response() -> None:
             json.dumps(
                 {
                     "content": {
-                        "parts": [{"text": "Julian Sterling's income is verified at $92,000."}],
+                        "parts": [{"text": "Camila Rocha's refund is approved at $92.00."}],
                         "role": "model",
                     }
                 }

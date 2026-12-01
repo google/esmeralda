@@ -9,7 +9,7 @@ In **[2.3 FinOps, Telemetry & Cross-Team Chargeback](../3-agentops-and-lifecycle
 
 Multi-cloud breaks that assumption three ways at once:
 
-* The payments partner's underwriting agent on another cloud is written in a **different framework**, maybe a different language.
+* The payments partner's installments agent on another cloud is written in a **different framework**, maybe a different language.
 * Its telemetry lands in a **different cloud's** logging and tracing stack.
 * Its token usage is billed by a **different model provider**.
 
@@ -54,7 +54,7 @@ The contract is the same everywhere; only the producer changes.
 | **Envoy** | Gateway adapter | A JSON access-log format that matches the schema. |
 | **Fixed-format gateways** (such as Agent Gateway logs) | Google Cloud | Mapped to the schema by a BigQuery view. |
 
-For a Python agent on another cloud, the span adapter is usually all it takes. The workload declares where it runs through environment variables (`ESMERALDA_CLOUD=aws`, `ESMERALDA_RUNTIME=external`, `ESMERALDA_TEAM=example-cloud-underwriting`) and switches the transport to OpenTelemetry logs so a collector can ship the records:
+For a Python agent on another cloud, the span adapter is usually all it takes. The workload declares where it runs through environment variables (`ESMERALDA_CLOUD=aws`, `ESMERALDA_RUNTIME=external`, `ESMERALDA_TEAM=payments-partner`) and switches the transport to OpenTelemetry logs so a collector can ship the records:
 
 ```python
 from opentelemetry.sdk.trace import TracerProvider
@@ -154,7 +154,7 @@ A month-end chargeback row for the worked example in [5.4](./04-bringing-an-agen
 
 | Calling Team (verified) | Serving Team | Serving Cloud | Requests | Input Tokens | Output Tokens |
 | :--- | :--- | :--- | ---: | ---: | ---: |
-| `example-cloud-underwriting` | `ai-coe` | `gcp` | 1,240 | 4,860,800 | 812,200 |
+| `payments-partner` | `ai-coe` | `gcp` | 1,240 | 4,860,800 | 812,200 |
 | `cx` | `ai-coe` | `gcp` | 9,310 | 36,494,000 | 6,098,050 |
 
 *(Synthetic numbers.)*

@@ -16,9 +16,9 @@ A throwaway GCP project that runs [`gateways/envoy`](../../../infrastructure/mod
 | `test-vm-sbx` (e2-micro, no external IP, IAP SSH) | The caller: mints ID tokens from its metadata server and trusts the sandbox CA |
 
 The gateway serves three targets that mirror the real ones:
-- `legacy-dms` → the upstream, with an ID token;
-- `ai-coe-mortgage-specialist` → Vertex AI (`…/locations/<region>/reasoningEngines`), with an OAuth2 access token;
-- `cx-mortgage-orchestrator` → the upstream's SSE stream, through the `/api/stream_reasoning_engine` path mapping.
+- `knowledge-base` → the upstream, with an ID token;
+- `order-ops-specialist` → Vertex AI (`…/locations/<region>/reasoningEngines`), with an OAuth2 access token;
+- `support-assistant` → the upstream's SSE stream, through the `/api/stream_reasoning_engine` path mapping.
 
 ## Use it
 
