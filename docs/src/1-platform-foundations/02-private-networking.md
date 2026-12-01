@@ -24,6 +24,9 @@ Historically, teams tried two flawed workarounds:
 * **Live config:** `infrastructure/live/<env>/layer-2-networking/`
 * **Deploy:** `uv run esmeralda deploy --layer 2 --env <env>` (or `make deploy-networking ENV=<env>`)
 
+> [!NOTE]
+> **Private networking scope:** Esmeralda enforces private-only workload paths using Shared VPC, Private Service Connect, internal load balancing, and no public IPs on Cloud Run or Cloud SQL. VPC Service Controls (VPC-SC) perimeters are not provisioned by this blueprint.
+
 ---
 
 ## 2. Why We Built It This Way (Key Decisions & Rationale)

@@ -71,8 +71,8 @@ flowchart TD
     EP -->|"MCP hosts"| SNEG --> MCP
     EP -->|"agent hosts"| PNEG --> AR
     EP -.->|"host_rules"| Adapter
-    Adapter -.->|"token swap"| MCP
-    Adapter -.->|"token swap"| AR
+    Adapter -.->|"forwards caller ID token"| MCP
+    Adapter -.->|"token swap (agent hosts)"| AR
 ```
 
 ---
@@ -181,7 +181,7 @@ Module `infrastructure/modules/5-workloads/gateways/direct`, live unit `infrastr
 | Host Routed To | MCP Host | Agent Host |
 | :--- | :--- | :--- |
 | `direct` | ID token (audience `https://<name>.esmeralda.internal`) | OAuth2 access token |
-| An adapter (`envoy`) | ID token | ID token (the adapter's front door is Cloud Run IAM; it swaps the token for the upstream credential) |
+| An adapter (`envoy`) | ID token (audience `https://<name>.esmeralda.internal`; Envoy forwards the caller's token unchanged so Cloud Run IAM and `CallerGuard` verify the real caller) | ID token (the adapter's front door is Cloud Run IAM; Envoy swaps to an OAuth2 access token for Agent Runtime) |
 
 The `esmeralda` runtime library selects the right token automatically via `esmeralda.auth.token_kind(url)`: it returns `access` for hosts listed in the `ACCESS_TOKEN_HOSTS` environment variable (comma-separated, computed by Terraform from the catalog and active gateway routing) and for `*.googleapis.com`, and `id` otherwise. Both `esmeralda.a2a` and `esmeralda.mcp` use this helper transparently.
 
@@ -200,9 +200,18 @@ Agents mint outbound tokens as their own Agent Identity: each callee grants the 
 * **Pure-Terraform Bootstrap Config:** The provider-free [`config`](../../../infrastructure/modules/5-workloads/gateways/envoy/config/main.tf) submodule renders `envoy.yaml` from `agent_endpoints` (derived from `catalog`), stores it in Secret Manager (`envoy-config-<env>`), and mounts the exact secret version at `/etc/envoy/envoy.yaml` on Cloud Run (`envoy-gateway-<env>`, running as `sa-esmeralda-envoy-<env>`):
   * Creates host routes (`<name>.esmeralda.internal`), apex path routes (`/<name>/...`, `/agents/<name>/...`), and `GET /healthz`.
   * Rewrites `/api/stream_reasoning_engine` to `<engine>:streamQuery?alt=sse` with `streaming = true`.
-  * Injects cached OAuth2 **access tokens** for `*.googleapis.com` (Agent Runtime) and OIDC **ID tokens** for Cloud Run upstreams.
+  * **For MCP hosts (`audience = ""`):** forwards the caller's own Google OIDC ID token unchanged (`gcp_authn` is not applied to that cluster), so the downstream MCP server's Cloud Run IAM (`roles/run.invoker`) and in-process `CallerGuard` still verify the real calling agent or service account. Envoy itself does not need `roles/run.invoker` on MCP services.
+  * **For agent hosts (`*.googleapis.com`):** uses `gcp_authn` to inject cached OAuth2 **access tokens** for Vertex AI Agent Runtime (which rejects ID tokens).
   * Enforces path normalization, rejects encoded slashes, strips upstream timing headers, and applies a per-`X-API-Key` local rate limit (120 req/min per instance).
 * **Offline & Sandbox Test Harnesses:** `make test-gateway-unit` renders the Terraform config and tests a real Envoy 1.40 binary against a mock metadata server and TLS upstreams ([`tests/gateway`](../../../tests/gateway)).
+
+#### Why Envoy for Internal MCP Servers
+
+Routing internal MCP servers through Envoy gives teams L7 gateway observability and controls without deploying Apigee X for internal east-west tool traffic:
+
+* **Preserves real caller identity end to end:** Because both Envoy and each MCP Cloud Run service accept the same `https://<name>.esmeralda.internal` custom audience and Envoy passes `Authorization` through unchanged on MCP routes, each MCP server's Cloud Run IAM and `CallerGuard` still enforce per-caller authorization and team attribution on the original caller.
+* **Gateway-side `esmeralda.usage` metering without Apigee:** Envoy emits structured `esmeralda.usage` (`gateway.request`) records with the verified caller, route, HTTP status, latency, and W3C `trace_id` directly to Cloud Logging and BigQuery, alongside per-`X-API-Key` local rate limiting.
+* **Cloud Run today, portable to GKE sidecars in the future:** Today Envoy runs as a shared serverless Cloud Run service (`envoy-gateway-<env>`) behind the internal entry point. Because it uses standard upstream `envoyproxy/envoy:distroless` with a declarative `envoy.yaml` config, the same routing, token-passthrough, and `esmeralda.usage` logging pattern can be adapted to GKE Envoy sidecars or Gateway API in the future (not provisioned in this blueprint today).
 
 #### Usage records
 
@@ -220,7 +229,7 @@ zero-token units in `vw_usage_billable`.
 The Cloud Run module (`gateways/envoy`) enables `token_validated_by_cloud_run_iam` in every environment
 where Envoy is deployed. Its Cloud Run service requires IAM invoker authentication and internal ingress.
 A Lua filter reads the platform-validated
-caller **before** `gcp_authn` replaces the upstream Authorization credential. As in the library's
+caller **before** `gcp_authn` runs (for agent hosts where `gcp_authn` replaces the upstream `Authorization` credential; on MCP hosts, the caller's token is forwarded unchanged). As in the library's
 caller guard, `X-Serverless-Authorization` takes precedence over `Authorization`, even when empty or
 malformed. A service-account email or subject becomes `caller.principal`; Agent Identity subjects
 are normalized from `spiffe://` to `principal://`. Team attribution is resolved by the existing
