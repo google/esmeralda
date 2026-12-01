@@ -127,6 +127,20 @@
   } else if (location === 'us' || location === 'eu') {
     host = 'aiplatform.' + location + '.rep.googleapis.com';
   }
-  context.setVariable('llm.target.url', 'https://' + host + suffix);
+  // Forward only the allowlisted `alt=sse` parameter on streamGenerateContent.
+  // Assigning target.url omits request.querystring by default, and forwarding raw
+  // query parameters would allow Google API system params (e.g. fields= to strip
+  // usageMetadata and bypass token quota, or access_token=/key=).
+  var query = '';
+  if (method === 'streamGenerateContent') {
+    var params = str('request.querystring').split('&');
+    for (var q = 0; q < params.length; q++) {
+      if (params[q] === 'alt=sse') {
+        query = '?alt=sse';
+        break;
+      }
+    }
+  }
+  context.setVariable('llm.target.url', 'https://' + host + suffix + query);
   context.setVariable('llmgw.denied.reason', reason);
 })();

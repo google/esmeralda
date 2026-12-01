@@ -5,15 +5,19 @@
 -->
 <AssignMessage name="AM-Set-Target-Url" continueOnError="false" enabled="true">
   <DisplayName>AM-Set-Target-Url</DisplayName>
-  <!-- llm.target.url = https://<location host><validated Vertex AI path>, built by
-       JS-Authorize-LLM-Call from the allowed location only. Query parameters (alt=sse) are
-       still copied. -->
+  <!-- llm.target.url = https://<location host><validated Vertex AI path>[?alt=sse], built by
+       JS-Authorize-LLM-Call from the allowed location and allowlisted query params only.
+       Disable path-suffix and query-param copying so unvalidated caller input never reaches Vertex. -->
   <AssignVariable>
     <Name>target.url</Name>
     <Ref>llm.target.url</Ref>
   </AssignVariable>
   <AssignVariable>
     <Name>target.copy.pathsuffix</Name>
+    <Value>false</Value>
+  </AssignVariable>
+  <AssignVariable>
+    <Name>target.copy.queryparams</Name>
     <Value>false</Value>
   </AssignVariable>
   <IgnoreUnresolvedVariables>false</IgnoreUnresolvedVariables>
