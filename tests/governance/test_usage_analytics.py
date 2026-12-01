@@ -186,6 +186,23 @@ def test_legacy_tables_are_kept_for_historical_data():
         assert name in tables, name
 
 
+def test_governance_bigquery_datasets_and_tables_have_readability_metadata():
+    sinks = _module_tf(SINKS_DIR)
+    datasets = _blocks(sinks, "resource", "google_bigquery_dataset")
+    for name in ("telemetry_logs", "usage_events"):
+        body = datasets[name]
+        assert re.search(r'\bfriendly_name\s*=\s*"[^"]+"', body), name
+        assert re.search(r'\bdescription\s*=\s*"[^"]+"', body), name
+        for label in ("managed_by", "environment", "layer", "domain"):
+            assert re.search(rf"\b{label}\s*=", body), (name, label)
+    assert "esmeralda_telemetry_logs_${var.environment}.usage_events" in datasets["usage_events"]
+    landing = _blocks(sinks, "resource", "google_bigquery_table")["usage_landing"]
+    assert "esmeralda_telemetry_logs_${var.environment}.usage_events" in landing
+
+    for name, body in _blocks(_read(FINOPS_TF), "resource", "google_bigquery_table").items():
+        assert re.search(r'\bdescription\s*=\s*"[^"]+"', body), f"missing description on {name}"
+
+
 @pytest.mark.parametrize(
     ("view", "template", "must_reference", "must_not_reference"),
     [
