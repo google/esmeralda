@@ -164,7 +164,13 @@ variable "model_gateway_url" {
 }
 
 variable "core_gapi_service_id" {
-  description = "Agent Registry service_id for core Google APIs in this agent's project. Defaults to \"core-gapi-services\" for single-agent projects; set a per-agent ID when multiple agents share a project"
+  description = "Agent Registry service_id for core Google APIs in this agent's project. Defaults to \"core-gapi-services\" for single-agent projects."
   type        = string
   default     = "core-gapi-services"
+}
+
+variable "create_core_gapi_services" {
+  description = "Whether to create the project-level Agent Registry entry for core Google APIs. Set to false for additional agents sharing a project where another agent unit already owns core-gapi-services (Agent Registry enforces unique interface URLs per project)."
+  type        = bool
+  default     = true
 }

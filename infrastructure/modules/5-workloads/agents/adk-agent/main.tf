@@ -368,13 +368,18 @@ resource "null_resource" "runtime_config_sync" {
 # 5. AGENT REGISTRY CORE GOOGLE APIS & SERVICES
 # -----------------------------------------------------------------------------
 
+moved {
+  from = google_agent_registry_service.core_gapi_services
+  to   = google_agent_registry_service.core_gapi_services[0]
+}
+
 resource "google_agent_registry_service" "core_gapi_services" {
+  count    = var.create_core_gapi_services ? 1 : 0
   provider = google-beta
   project  = var.project_id
   location = var.region
-  # Default service_id = "core-gapi-services" preserves existing single-agent units without
-  # replacement (the Agent Registry API treats service_id as immutable). Pass a per-agent
-  # core_gapi_service_id when deploying multiple agents into the same project.
+  # Project-level Agent Registry entry (Agent Registry enforces unique interface URLs per project).
+  # Set create_core_gapi_services = false on additional agents sharing a project.
   service_id   = var.core_gapi_service_id
   display_name = "gapi.core.services"
   description  = "Core Google APIs and services required for Vertex AI Agent Engine and ADK runtime"
