@@ -1,0 +1,639 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Localhost OIDC auth-injecting proxy for Scion-to-Envoy Streamable HTTP MCP calls.
+
+Runs inside a Scion agent container on ``127.0.0.1:<port>`` (default ``8788``) so harnesses
+such as Gemini CLI can connect to Esmeralda's internal MCP servers over plain localhost HTTP
+while this proxy handles:
+
+* Per-service routing: ``/<service>/mcp`` -> ``https://<service>.<domain>/mcp``
+* Internal CA verification via ``ESMERALDA_CA_CERT_PATH``
+* Per-target-audience Google OIDC ID tokens (``format=full``, ``aud = https://<service>.<domain>``)
+  fetched from the GCE/Scion metadata server and cached with JWT ``exp``-aware pre-expiry refresh
+* Attribution header injection (``X-Esmeralda-Billed-Team``, ``X-Esmeralda-Cost-Center``)
+* Unbuffered SSE and Streamable HTTP chunked response passthrough
+
+Standard library only — zero third-party dependencies.
+"""
+
+from __future__ import annotations
+
+import base64
+import http.client
+import http.server
+import json
+import logging
+import os
+import re
+import signal
+import ssl
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+logger = logging.getLogger("esmeralda.scion.mcp_proxy")
+
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 8788
+DEFAULT_DOMAIN = "esmeralda.internal"
+DEFAULT_UPSTREAM_SCHEME = "https"
+DEFAULT_UPSTREAM_PORT = 443
+DEFAULT_METADATA_HOST = "metadata.google.internal"
+DEFAULT_REFRESH_MARGIN_SECONDS = 300
+DEFAULT_FALLBACK_TTL_SECONDS = 60
+DEFAULT_METADATA_TIMEOUT_SECONDS = 5.0
+DEFAULT_UPSTREAM_TIMEOUT_SECONDS = 300.0
+DEFAULT_STREAM_CHUNK_SIZE = 8192
+
+# Strict RFC 1123 DNS label: lowercase alphanumeric and internal hyphens, 1..63 chars.
+SERVICE_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+# Hop-by-hop headers that must not be forwarded between client and upstream (RFC 9110 §7.6.1).
+HOP_BY_HOP_HEADERS = frozenset(
+    {
+        "connection",
+        "keep-alive",
+        "proxy-authenticate",
+        "proxy-authorization",
+        "proxy-connection",
+        "te",
+        "trailer",
+        "trailers",
+        "transfer-encoding",
+        "upgrade",
+    }
+)
+
+
+class ProxyConfigError(ValueError):
+    """Raised when proxy configuration is invalid."""
+
+
+class TokenFetchError(RuntimeError):
+    """Raised when an OIDC ID token cannot be fetched from the metadata server."""
+
+
+@dataclass(frozen=True)
+class ProxyConfig:
+    """Runtime configuration for :class:`MCPOidcProxyServer`."""
+
+    listen_host: str = DEFAULT_HOST
+    listen_port: int = DEFAULT_PORT
+    internal_domain: str = DEFAULT_DOMAIN
+    upstream_scheme: str = DEFAULT_UPSTREAM_SCHEME
+    upstream_port: int = DEFAULT_UPSTREAM_PORT
+    ca_cert_path: str | None = None
+    metadata_host: str = DEFAULT_METADATA_HOST
+    metadata_timeout: float = DEFAULT_METADATA_TIMEOUT_SECONDS
+    upstream_timeout: float = DEFAULT_UPSTREAM_TIMEOUT_SECONDS
+    refresh_margin_seconds: int = DEFAULT_REFRESH_MARGIN_SECONDS
+    billed_team: str | None = None
+    cost_center: str | None = None
+    allowed_services: frozenset[str] | None = None
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> ProxyConfig:
+        env = os.environ if environ is None else environ
+
+        port_raw = env.get("ESMERALDA_MCP_PROXY_PORT", "").strip()
+        listen_port = int(port_raw) if port_raw else DEFAULT_PORT
+        if not (0 <= listen_port <= 65535):
+            raise ProxyConfigError(f"ESMERALDA_MCP_PROXY_PORT out of range: {listen_port}")
+
+        domain = env.get("ESMERALDA_INTERNAL_DOMAIN", "").strip().strip(".") or DEFAULT_DOMAIN
+        scheme = env.get("ESMERALDA_UPSTREAM_SCHEME", "").strip().lower() or DEFAULT_UPSTREAM_SCHEME
+        if scheme not in ("https", "http"):
+            raise ProxyConfigError(f"ESMERALDA_UPSTREAM_SCHEME must be 'https' or 'http', got {scheme!r}")
+
+        up_port_raw = env.get("ESMERALDA_UPSTREAM_PORT", "").strip()
+        upstream_port = int(up_port_raw) if up_port_raw else (443 if scheme == "https" else 80)
+
+        ca_cert_path = env.get("ESMERALDA_CA_CERT_PATH", "").strip() or None
+        metadata_host = (
+            env.get("ESMERALDA_METADATA_HOST", "").strip()
+            or env.get("GCE_METADATA_HOST", "").strip()
+            or DEFAULT_METADATA_HOST
+        )
+
+        margin_raw = env.get("ESMERALDA_TOKEN_REFRESH_MARGIN_SECONDS", "").strip()
+        refresh_margin = int(margin_raw) if margin_raw else DEFAULT_REFRESH_MARGIN_SECONDS
+        if refresh_margin < 0:
+            raise ProxyConfigError("ESMERALDA_TOKEN_REFRESH_MARGIN_SECONDS must be >= 0")
+
+        timeout_raw = env.get("ESMERALDA_UPSTREAM_TIMEOUT_SECONDS", "").strip()
+        upstream_timeout = float(timeout_raw) if timeout_raw else DEFAULT_UPSTREAM_TIMEOUT_SECONDS
+
+        billed_team = env.get("ESMERALDA_BILLED_TEAM", "").strip() or None
+        cost_center = env.get("ESMERALDA_COST_CENTER", "").strip() or None
+
+        allowed_raw = env.get("ESMERALDA_MCP_ALLOWED_SERVICES", "").strip()
+        allowed_services: frozenset[str] | None = None
+        if allowed_raw:
+            parsed = []
+            for item in allowed_raw.split(","):
+                name = item.strip()
+                if not name:
+                    continue
+                if not is_valid_service_name(name):
+                    raise ProxyConfigError(f"Invalid service name in ESMERALDA_MCP_ALLOWED_SERVICES: {name!r}")
+                parsed.append(name)
+            allowed_services = frozenset(parsed)
+
+        return cls(
+            listen_host=DEFAULT_HOST,
+            listen_port=listen_port,
+            internal_domain=domain,
+            upstream_scheme=scheme,
+            upstream_port=upstream_port,
+            ca_cert_path=ca_cert_path,
+            metadata_host=metadata_host,
+            upstream_timeout=upstream_timeout,
+            refresh_margin_seconds=refresh_margin,
+            billed_team=billed_team,
+            cost_center=cost_center,
+            allowed_services=allowed_services,
+        )
+
+    def audience_for(self, service: str) -> str:
+        """Return the OIDC ID token audience for ``service`` (origin without default port)."""
+        host = f"{service}.{self.internal_domain}"
+        default_port = 443 if self.upstream_scheme == "https" else 80
+        if self.upstream_port != default_port:
+            return f"{self.upstream_scheme}://{host}:{self.upstream_port}"
+        return f"{self.upstream_scheme}://{host}"
+
+    def upstream_host_header(self, service: str) -> str:
+        host = f"{service}.{self.internal_domain}"
+        default_port = 443 if self.upstream_scheme == "https" else 80
+        if self.upstream_port != default_port:
+            return f"{host}:{self.upstream_port}"
+        return host
+
+
+def is_valid_service_name(name: str) -> bool:
+    """Return True iff ``name`` is a valid lowercase RFC 1123 DNS label."""
+    return bool(SERVICE_NAME_RE.fullmatch(name))
+
+
+def parse_mcp_route(raw_path: str) -> tuple[str, str]:
+    """Parse ``/<service>/mcp[...][?query]`` into ``(service, upstream_path_with_query)``.
+
+    Raises :class:`ValueError` with a descriptive reason when the path is invalid or uses
+    encoded slashes / traversal segments.
+    """
+    if not raw_path or not raw_path.startswith("/"):
+        raise ValueError("Path must start with '/'")
+
+    split = urllib.parse.urlsplit(raw_path)
+    path = split.path
+
+    # Reject percent-encoded slashes or backslashes to prevent path confusion.
+    lower_path = path.lower()
+    if "%2f" in lower_path or "%5c" in lower_path or "\\" in path:
+        raise ValueError("Encoded slashes and backslashes are not allowed")
+
+    parts = path.lstrip("/").split("/")
+    if len(parts) < 2:
+        raise ValueError("Expected path '/<service>/mcp'")
+
+    service = parts[0]
+    if not is_valid_service_name(service):
+        raise ValueError(f"Invalid service name: {service!r}")
+
+    if parts[1] != "mcp":
+        raise ValueError("Expected '/<service>/mcp' route")
+
+    tail_segments = parts[2:]
+    if any(seg in ("..", ".") for seg in tail_segments):
+        raise ValueError("Dot segments are not allowed in MCP path")
+
+    upstream_path = "/mcp" if not tail_segments else "/mcp/" + "/".join(tail_segments)
+    if split.query:
+        upstream_path = f"{upstream_path}?{split.query}"
+    return service, upstream_path
+
+
+def extract_jwt_exp(token: str) -> float | None:
+    """Extract numeric ``exp`` claim from a JWT without verifying the signature.
+
+    Returns ``None`` if the token is not a 3-segment JWT or lacks a numeric ``exp`` claim.
+    """
+    parts = token.split(".")
+    if len(parts) != 3 or not parts[1]:
+        return None
+    try:
+        padded = parts[1] + "=" * (-len(parts[1]) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+    except Exception:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    exp = payload.get("exp")
+    if isinstance(exp, (int, float)) and not isinstance(exp, bool):
+        return float(exp)
+    return None
+
+
+def build_metadata_identity_url(metadata_host: str, audience: str) -> str:
+    """Build the GCE/Scion metadata server URL for a full-format OIDC ID token."""
+    base = metadata_host.strip().rstrip("/")
+    if not base.startswith(("http://", "https://")):
+        base = f"http://{base}"
+    query = urllib.parse.urlencode({"audience": audience, "format": "full"})
+    return f"{base}/computeMetadata/v1/instance/service-accounts/default/identity?{query}"
+
+
+def fetch_metadata_id_token(
+    audience: str,
+    *,
+    metadata_host: str = DEFAULT_METADATA_HOST,
+    timeout: float = DEFAULT_METADATA_TIMEOUT_SECONDS,
+) -> str:
+    """Fetch a Google OIDC ID token (``format=full``) from the metadata server.
+
+    Bypasses environment ``HTTP_PROXY`` settings because the metadata server is always
+    link-local or loopback.
+    """
+    url = build_metadata_identity_url(metadata_host, audience)
+    req = urllib.request.Request(url, headers={"Metadata-Flavor": "Google"}, method="GET")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            status = getattr(resp, "status", 200)
+            body = resp.read().decode("utf-8").strip()
+    except urllib.error.HTTPError as exc:
+        raise TokenFetchError(f"Metadata server returned HTTP {exc.code} for audience {audience}") from exc
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise TokenFetchError(f"Failed to reach metadata server for audience {audience}: {exc}") from exc
+
+    if status != 200 or not body:
+        raise TokenFetchError(f"Empty or invalid metadata token response (status={status})")
+    return body
+
+
+@dataclass(frozen=True)
+class _CachedToken:
+    token: str
+    refresh_at: float
+
+
+class OidcTokenCache:
+    """Thread-safe per-audience OIDC ID token cache with JWT ``exp``-aware pre-expiry refresh."""
+
+    def __init__(
+        self,
+        fetcher: Callable[[str], str],
+        *,
+        refresh_margin_seconds: int = DEFAULT_REFRESH_MARGIN_SECONDS,
+        fallback_ttl_seconds: int = DEFAULT_FALLBACK_TTL_SECONDS,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self._fetcher = fetcher
+        self._refresh_margin = refresh_margin_seconds
+        self._fallback_ttl = fallback_ttl_seconds
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._entries: dict[str, _CachedToken] = {}
+
+    def get_token(self, audience: str) -> str:
+        """Return a valid ID token for ``audience``, refreshing before expiry."""
+        now = self._clock()
+        with self._lock:
+            cached = self._entries.get(audience)
+            if cached is not None and now < cached.refresh_at:
+                return cached.token
+
+        token = self._fetcher(audience)
+        now = self._clock()
+        exp = extract_jwt_exp(token)
+        if exp is not None:
+            refresh_at = exp - self._refresh_margin
+        else:
+            refresh_at = now + self._fallback_ttl
+
+        with self._lock:
+            self._entries[audience] = _CachedToken(token=token, refresh_at=refresh_at)
+        return token
+
+    def invalidate(self, audience: str) -> None:
+        """Remove a cached token for ``audience``."""
+        with self._lock:
+            self._entries.pop(audience, None)
+
+
+def build_ssl_context(ca_cert_path: str | None) -> ssl.SSLContext:
+    """Build a TLS client context using Esmeralda's internal CA bundle when configured."""
+    if ca_cert_path:
+        if not os.path.isfile(ca_cert_path):
+            raise ProxyConfigError(f"ESMERALDA_CA_CERT_PATH does not exist: {ca_cert_path}")
+        ctx = ssl.create_default_context(cafile=ca_cert_path)
+    else:
+        ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    return ctx
+
+
+def _connection_header_tokens(headers: Mapping[str, str] | list[tuple[str, str]]) -> set[str]:
+    """Return header names nominated as hop-by-hop by any ``Connection`` header."""
+    items = headers.items() if isinstance(headers, Mapping) else headers
+    extra: set[str] = set()
+    for name, value in items:
+        if name.lower() == "connection":
+            for token in value.split(","):
+                tok = token.strip().lower()
+                if tok:
+                    extra.add(tok)
+    return extra
+
+
+def _read_chunked_body(rfile: Any) -> bytes:
+    """Decode an HTTP/1.1 ``Transfer-Encoding: chunked`` request body."""
+    chunks: list[bytes] = []
+    while True:
+        size_line = rfile.readline()
+        if not size_line:
+            break
+        size_token = size_line.split(b";", 1)[0].strip()
+        chunk_size = int(size_token, 16)
+        if chunk_size == 0:
+            # Consume trailing headers until empty line.
+            while True:
+                trailer = rfile.readline()
+                if not trailer or trailer in (b"\r\n", b"\n"):
+                    break
+            break
+        data = rfile.read(chunk_size)
+        chunks.append(data)
+        # Consume trailing CRLF after chunk payload.
+        rfile.read(2)
+    return b"".join(chunks)
+
+
+class MCPOidcProxyServer(http.server.ThreadingHTTPServer):
+    """Multi-threaded localhost HTTP/1.1 server that bridges Scion MCP calls to Envoy."""
+
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(
+        self,
+        config: ProxyConfig,
+        *,
+        token_cache: OidcTokenCache | None = None,
+        ssl_context: ssl.SSLContext | None = None,
+        connection_factory: Callable[[str, int, float, ssl.SSLContext | None], http.client.HTTPConnection] | None = None,
+    ) -> None:
+        self.config = config
+        self.token_cache = token_cache or OidcTokenCache(
+            lambda aud: fetch_metadata_id_token(
+                aud,
+                metadata_host=config.metadata_host,
+                timeout=config.metadata_timeout,
+            ),
+            refresh_margin_seconds=config.refresh_margin_seconds,
+        )
+        if ssl_context is not None:
+            self.ssl_context: ssl.SSLContext | None = ssl_context
+        elif config.upstream_scheme == "https":
+            self.ssl_context = build_ssl_context(config.ca_cert_path)
+        else:
+            self.ssl_context = None
+        self._connection_factory = connection_factory
+        super().__init__((config.listen_host, config.listen_port), _MCPOidcProxyHandler)
+
+    def open_upstream_connection(self, host: str) -> http.client.HTTPConnection:
+        if self._connection_factory is not None:
+            return self._connection_factory(host, self.config.upstream_port, self.config.upstream_timeout, self.ssl_context)
+        if self.config.upstream_scheme == "https":
+            return http.client.HTTPSConnection(
+                host,
+                port=self.config.upstream_port,
+                timeout=self.config.upstream_timeout,
+                context=self.ssl_context,
+            )
+        return http.client.HTTPConnection(
+            host,
+            port=self.config.upstream_port,
+            timeout=self.config.upstream_timeout,
+        )
+
+
+class _MCPOidcProxyHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server: MCPOidcProxyServer
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        logger.info("%s - %s", self.address_string(), format % args)
+
+    def do_GET(self) -> None:  # noqa: N802
+        if self.path in ("/healthz", "/health"):
+            self._send_json(200, {"status": "ok"})
+            return
+        self._proxy_request()
+
+    def do_POST(self) -> None:  # noqa: N802
+        self._proxy_request()
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        self._proxy_request()
+
+    def do_OPTIONS(self) -> None:  # noqa: N802
+        self._proxy_request()
+
+    def _send_json(self, status: int, payload: dict[str, Any]) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+        self.wfile.flush()
+        self.close_connection = True
+
+    def _read_request_body(self) -> bytes | None:
+        te = (self.headers.get("Transfer-Encoding") or "").lower()
+        if "chunked" in te:
+            return _read_chunked_body(self.rfile)
+        length_raw = self.headers.get("Content-Length")
+        if length_raw is None:
+            return None
+        length = int(length_raw)
+        if length <= 0:
+            return b""
+        return self.rfile.read(length)
+
+    def _build_upstream_headers(self, service: str, id_token: str, body: bytes | None) -> dict[str, str]:
+        incoming = list(self.headers.items())
+        skip = HOP_BY_HOP_HEADERS | _connection_header_tokens(incoming) | {
+            "host",
+            "authorization",
+            "x-serverless-authorization",
+            "content-length",
+        }
+        out: dict[str, str] = {}
+        for name, value in incoming:
+            if name.lower() in skip:
+                continue
+            out[name] = value
+
+        out["Host"] = self.server.config.upstream_host_header(service)
+        out["Authorization"] = f"Bearer {id_token}"
+        if self.server.config.billed_team:
+            out["X-Esmeralda-Billed-Team"] = self.server.config.billed_team
+        if self.server.config.cost_center:
+            out["X-Esmeralda-Cost-Center"] = self.server.config.cost_center
+        if body is not None:
+            out["Content-Length"] = str(len(body))
+        return out
+
+    def _proxy_request(self) -> None:
+        try:
+            service, upstream_path = parse_mcp_route(self.path)
+        except ValueError as exc:
+            self._send_json(400, {"error": "invalid_mcp_route", "detail": str(exc)})
+            return
+
+        allowed = self.server.config.allowed_services
+        if allowed is not None and service not in allowed:
+            self._send_json(403, {"error": "service_not_allowed", "service": service})
+            return
+
+        try:
+            body = self._read_request_body()
+        except (ValueError, OSError) as exc:
+            self._send_json(400, {"error": "invalid_request_body", "detail": str(exc)})
+            return
+
+        audience = self.server.config.audience_for(service)
+        try:
+            id_token = self.server.token_cache.get_token(audience)
+        except TokenFetchError as exc:
+            logger.error("Token fetch failed for service=%s: %s", service, exc)
+            self._send_json(502, {"error": "token_fetch_failed", "service": service})
+            return
+
+        upstream_host = f"{service}.{self.server.config.internal_domain}"
+        upstream_headers = self._build_upstream_headers(service, id_token, body)
+
+        conn: http.client.HTTPConnection | None = None
+        try:
+            conn = self.server.open_upstream_connection(upstream_host)
+            conn.request(self.command, upstream_path, body=body, headers=upstream_headers)
+            resp = conn.getresponse()
+            self._stream_upstream_response(resp)
+        except TimeoutError:
+            logger.error("Upstream timeout for service=%s path=%s", service, upstream_path)
+            self._send_json(504, {"error": "upstream_timeout", "service": service})
+        except (http.client.HTTPException, ssl.SSLError, OSError) as exc:
+            logger.error("Upstream error for service=%s: %s", service, exc)
+            self._send_json(502, {"error": "upstream_error", "service": service})
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+    def _stream_upstream_response(self, resp: http.client.HTTPResponse) -> None:
+        raw_headers = resp.getheaders()
+        skip = HOP_BY_HOP_HEADERS | _connection_header_tokens(raw_headers)
+
+        content_type = (resp.getheader("Content-Type") or "").lower()
+        content_length = resp.getheader("Content-Length")
+        is_sse = "text/event-stream" in content_type
+        use_chunked = is_sse or resp.chunked or content_length is None
+
+        self.send_response(resp.status, resp.reason)
+        for name, value in raw_headers:
+            lower = name.lower()
+            if lower in skip:
+                continue
+            if use_chunked and lower == "content-length":
+                continue
+            self.send_header(name, value)
+
+        if use_chunked:
+            self.send_header("Transfer-Encoding", "chunked")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+
+        try:
+            if use_chunked:
+                while True:
+                    # read1() returns immediately when bytes arrive from the socket,
+                    # preserving low-latency SSE event framing.
+                    chunk = resp.read1(DEFAULT_STREAM_CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    self.wfile.write(f"{len(chunk):x}\r\n".encode("ascii"))
+                    self.wfile.write(chunk)
+                    self.wfile.write(b"\r\n")
+                    self.wfile.flush()
+                self.wfile.write(b"0\r\n\r\n")
+                self.wfile.flush()
+            else:
+                while True:
+                    chunk = resp.read(DEFAULT_STREAM_CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            logger.debug("Downstream client disconnected during response streaming")
+
+
+def main() -> int:
+    logging.basicConfig(
+        level=os.environ.get("ESMERALDA_MCP_PROXY_LOG_LEVEL", "INFO").upper(),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    try:
+        config = ProxyConfig.from_env()
+        server = MCPOidcProxyServer(config)
+    except ProxyConfigError as exc:
+        logger.error("Configuration error: %s", exc)
+        return 2
+
+    def _handle_signal(signum: int, _frame: Any) -> None:
+        logger.info("Received signal %d, shutting down", signum)
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, _handle_signal)
+    signal.signal(signal.SIGINT, _handle_signal)
+
+    logger.info(
+        "Esmeralda Scion MCP OIDC proxy listening on http://%s:%d -> %s://*.%s/mcp",
+        config.listen_host,
+        server.server_port,
+        config.upstream_scheme,
+        config.internal_domain,
+    )
+    try:
+        server.serve_forever()
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
