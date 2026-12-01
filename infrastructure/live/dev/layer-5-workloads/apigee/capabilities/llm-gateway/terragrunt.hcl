@@ -108,11 +108,9 @@ inputs = {
       "agents/order-ops-specialist:agent_identity_principal" = dependency.order_ops_specialist.outputs.agent_identity_principal
     }[ref]
   }
-  # Service account callers (Google ID tokens): the test VM, for probes, and the active
-  # Scion spike's factory agent SA if present in layer-3-security state (dropped by compact otherwise).
+  # Service account callers (Google ID tokens): the test VM, for probes.
   allowed_callers = compact([
     try(dependency.security.outputs.test_vm_sa_email, ""),
-    try(dependency.security.outputs.factory_agent_sa_email, ""),
   ])
   model_projects = [
     dependency.projects.outputs.cx_agents_project_id,
