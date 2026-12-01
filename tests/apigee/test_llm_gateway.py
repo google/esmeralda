@@ -212,6 +212,7 @@ def test_caller_credentials_never_reach_vertex() -> None:
     assigned = {(a.findtext("Name") or "").strip(): a for a in set_url.findall("./AssignVariable")}
     assert (assigned["target.url"].findtext("Ref") or "").strip() == "llm.target.url"
     assert (assigned["target.copy.pathsuffix"].findtext("Value") or "").strip() == "false"
+    assert (assigned["target.copy.queryparams"].findtext("Value") or "").strip() == "false"
 
 
 def _authorize(**overrides: Any) -> dict[str, Any]:
@@ -247,6 +248,32 @@ def test_authorize_streaming_and_global_location() -> None:
     assert state["llmgw.denied.reason"] == ""
     assert state["llm.stream"] is True
     assert state["llm.target.url"] == f"https://aiplatform.googleapis.com{path}"
+
+
+@pytest.mark.parametrize(
+    ("method", "querystring", "expected_query"),
+    [
+        ("streamGenerateContent", "alt=sse", "?alt=sse"),
+        ("streamGenerateContent", "fields=candidates&alt=sse&key=evil", "?alt=sse"),
+        ("streamGenerateContent", "alt=sse&access_token=secret", "?alt=sse"),
+        ("streamGenerateContent", "", ""),
+        ("streamGenerateContent", None, ""),
+        ("streamGenerateContent", "fields=candidates", ""),
+        ("streamGenerateContent", "alt=json", ""),
+        ("streamGenerateContent", "alt=sse#fragment", ""),
+        ("generateContent", None, ""),
+        ("generateContent", "", ""),
+        ("generateContent", "alt=sse", ""),
+        ("generateContent", "fields=candidates&access_token=secret", ""),
+        ("countTokens", "alt=sse&key=evil", ""),
+    ],
+)
+def test_authorize_querystring_allowlist(method: str, querystring: str | None, expected_query: str) -> None:
+    """Only `alt=sse` on streamGenerateContent is forwarded; all other query parameters are stripped."""
+    path = f"{MODEL_PATH}:{method}"
+    state = _authorize(**{"proxy.pathsuffix": path, "request.querystring": querystring})
+    assert state["llmgw.denied.reason"] == ""
+    assert state["llm.target.url"] == f"https://us-central1-aiplatform.googleapis.com{path}{expected_query}"
 
 
 def test_authorize_project_number_in_the_path() -> None:
