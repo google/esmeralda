@@ -66,7 +66,7 @@ scion start dev-tester-pr-123 \
 The template sets:
 - `default_harness_config: gemini-cli`
 - `model: gemini-3.7-flash`
-- Tight run limits (`max_turns: 30`, `max_model_calls: 40`, `max_duration: 45m`)
+- Run limits for one cycle (`max_turns: 0` (off), `max_model_calls: 150`, `max_duration: 2h`): few model calls, but long waits for the approver and the commands themselves
 - `persistence: ephemeral` and `UV_FROZEN: "1"`
 
 ---

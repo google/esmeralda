@@ -7,10 +7,21 @@ system_prompt: system-prompt.md
 default_harness_config: gemini-cli
 model: gemini-3.7-flash
 
-# Tight run limits for a single live dev test cycle (plan -> propose -> wait -> verify/revert)
-max_turns: 30
-max_model_calls: 40
-max_duration: "45m"
+# Run limits for a single live dev test cycle (plan -> propose -> wait -> verify/revert).
+# Scion v0.4.0-preview.5 schema: 0 means no limit for max_turns and
+# max_model_calls, and overrides any inherited default.
+# - Few model calls, long waits: most of the run is the human approving each
+#   command request and the commands running (build up to 30m, each apply up to
+#   20m, verify up to 15m), so the duration is 2h while calls stay low.
+# - max_turns counts AfterAgent events; the tester ends a turn at every
+#   approval wait, so a turn limit would cut off the verify or revert step. It
+#   is off.
+# - max_model_calls is inflated about 2.5x today: sciontool counts every
+#   AfterModel hook event, and gemini-cli sends several per model request
+#   (upstream issue pending). 150 counted calls is roughly 60 real requests.
+max_turns: 0
+max_model_calls: 150
+max_duration: "2h"
 
 persistence: ephemeral
 message_mode: project

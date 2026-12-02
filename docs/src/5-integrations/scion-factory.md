@@ -222,6 +222,14 @@ Once the GitHub App is installed on your fork and bound to a Scion project creat
 3. Optionally start **`esmeralda-reviewer`** on the fork PR for a review draft (it never posts, approves, or merges).
 4. Merging on the fork and opening the upstream PR stay human steps. Each agent's model usage shows up in BigQuery billed to the team whose project ran it (`vw_usage_billable.billed_team`, workload = agent name), because each agent runs as that team's own service account for it; join `factory_agent_owners` on the agent name for the owner team.
 
+How the lead keeps the loop cheap and visible:
+
+* **Slices follow the issue's real asks.** It reads the body and every comment, makes one slice per concrete deliverable, and writes acceptance tests that fail on current `main`; a slice whose acceptance already passes is never dispatched. Each child's `scion start` task names the deliverable, the files it owns, the acceptance tests and the "do not" rules.
+* **No polling.** After dispatching it signals `sciontool status blocked` and ends its turn; the hub wakes it with each child's notifications (input needed, completed, limits exceeded). It never loops on `scion look` / `scion list`.
+* **Checked approvals.** gemini-cli asks to confirm shell commands that reuse arguments from earlier tool output, even in yolo mode. The lead reads the exact command and approves only read-only or in-workspace toolchain commands; anything touching credentials, pushing elsewhere than the fork branch or reaching other hosts goes to the human.
+* **Status in the chat.** The plan, each slice's status and the final report go to one hub conversation (`scion message conv:<id>`), which is what the hub UI shows.
+* **Run limits** in each `scion-agent.yaml`: `max_turns: 0` (off: a factory agent works through one long task turn), `max_duration` as the real bound (lead 3h, builders 60m, reviewers and architect 45m, dev tester 2h), and `max_model_calls` (lead 600, builders 400, reviewers and architect 250, dev tester 150). The model-call counts are inflated about 2.5× today, because `sciontool` counts every `AfterModel` hook event and gemini-cli sends several per request. Builders don't install toolchains (they are in the harness image), run the narrowest tests first and push a WIP commit early, so partial work survives a limit stop.
+
 The Hub UI steps (project creation, installation binding, per-agent service accounts, agent roles) and ready-made task texts are in [`integrations/scion/README.md`](../../../integrations/scion/README.md).
 
 ---

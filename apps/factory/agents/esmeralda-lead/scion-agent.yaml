@@ -7,9 +7,21 @@ system_prompt: system-prompt.md
 default_harness_config: gemini-cli
 model: gemini-3.7-flash
 
-max_turns: 80
-max_model_calls: 150
-max_duration: "2h"
+# Run limits (Scion v0.4.0-preview.5 schema: 0 means no limit for max_turns and
+# max_model_calls, and overrides any inherited default).
+# - The lead must outlive its children: if it stops first, their notifications
+#   (WAITING_FOR_INPUT, COMPLETED, LIMITS_EXCEEDED) cannot be delivered and no
+#   reviewer is ever dispatched. Hence 3h, three builder durations.
+# - max_turns counts AfterAgent events; the lead wakes once per notification,
+#   so a turn limit would only cut off the reviewers' phase. It is off.
+# - max_model_calls is inflated about 2.5x today: sciontool counts every
+#   AfterModel hook event, and gemini-cli sends several per model request
+#   (upstream issue pending). 600 counted calls is roughly 240 real requests,
+#   enough for planning, dispatch and one short turn per notification, but not
+#   for polling (see agents.md).
+max_turns: 0
+max_model_calls: 600
+max_duration: "3h"
 
 # Public upstream repository the issues are read from (read-only). Override per
 # project with a Hub env var of the same name.

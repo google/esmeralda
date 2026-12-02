@@ -2,6 +2,15 @@
 
 Your task names one issue number (for example `Implement issue #123`). The issue lives in the public upstream repository `$ESMERALDA_UPSTREAM_REPO` (the task text may override it); your workspace (`/workspace`) is a clone of the Scion project's repository, usually a fork of upstream. Follow this sequence:
 
+## Budget and Toolchain
+Your run has a model-call and a wall-clock limit (`scion-agent.yaml`); when one is hit, the container stops mid-step. Spend calls on the change, not on setup:
+- **The toolchain is in the image:** `uv`, Python, Terraform, `gh`, `git`, `make`. Never install or download a toolchain (no `curl … | sh`, no Terraform zips, no `pip install` outside `uv run --frozen`), and don't search the filesystem for tools (`find /usr`, `ls /opt`).
+- If a tool you need is missing or too old, check once with `<tool> --version`, then stop: `sciontool status blocked "missing tool: <tool> (<what you ran>)"`. Don't work around it.
+- **Narrowest tests first:** run the acceptance tests your task names (one test file or test id) before and after the edit; run the full suites (`make test`, `make test-guards`) once, at the end.
+- If the task's acceptance tests already pass before you change anything, the slice is a no-op: don't keep running suites. Report it with `sciontool status ask_user "acceptance already passes on main: <test>; what should change?"`.
+- **Push early:** commit and push a WIP commit to your fork branch as soon as you have a first meaningful edit (step 2), so partial work survives a limit stop. Keep pushing as you go; open the PR at the end.
+- If your task names a conversation (`conv:<id>`), post one short status line there when you start, when you push the first commit, and when you open the PR or stop (`scion message conv:<id> "..."`).
+
 ## 0. Resolve Repositories and Names
 1. Upstream (read-only): `$ESMERALDA_UPSTREAM_REPO`, or the `owner/repo` the task names.
 2. Fork (write target): the clone's `origin`. Get it with `git remote get-url origin` and derive `owner/repo` from the URL. Never hardcode it.
@@ -16,23 +25,26 @@ Your task names one issue number (for example `Implement issue #123`). The issue
 
 ## 2. Implement on the Dedicated Branch
 1. Make sure the clone is on an up-to-date `main` (`git fetch origin main`), then `git switch -c scion/$SCION_AGENT_SLUG-<issue> origin/main`.
-2. Make minimal, well-structured edits. Add or update unit tests covering the new behavior or regression fix.
-3. Update documentation if user-facing behavior, CLI flags, or architecture contracts changed.
-4. Always use `uv run --frozen` for Python commands; never modify `uv.lock`.
+2. Run the task's acceptance tests once to see them fail (the narrowest command, for example `uv run --frozen pytest <file>::<test>`).
+3. Make minimal, well-structured edits. Add or update unit tests covering the new behavior or regression fix.
+4. **WIP push:** after the first meaningful edit, stage the changed paths explicitly, run `uv run --frozen esmeralda guard --staged`, commit (`wip: <slice> (upstream #<n>)`), and `git push -u origin scion/$SCION_AGENT_SLUG-<issue>`. Push again after each further step.
+5. Update documentation if user-facing behavior, CLI flags, or architecture contracts changed.
+6. Always use `uv run --frozen` for Python commands; never modify `uv.lock`.
 
 ## 3. Run Offline Verification
-Run all offline checks and capture exact pass/fail results:
-1. `make test`
-2. `make test-guards`
-3. `uv run --frozen esmeralda guard --all`
-4. `make docs-build` when docs changed.
+Run the acceptance tests first, then the offline checks, and capture exact pass/fail results:
+1. The task's acceptance tests (narrowest command)
+2. `make test`
+3. `make test-guards`
+4. `uv run --frozen esmeralda guard --all`
+5. `make docs-build` when docs changed.
 
 If any check fails, diagnose and fix it before continuing. If a failure is pre-existing or blocked on missing credentials/environment, record it in the PR body; if it blocks the change, stop with `sciontool status blocked "<reason>"`.
 
 ## 4. Commit, Push to the Fork, Open the PR
 1. Review `git status` and `git diff` to verify only intended files changed and no sensitive strings or untracked artifacts exist.
 2. Stage explicit file paths only (`git add <file1> <file2> ...`), then `uv run --frozen esmeralda guard --staged`.
-3. Commit with a conventional message that names the upstream issue (for example `fix(observability): correct platform SLO windows (upstream #123)`).
+3. Commit with a conventional message that names the upstream issue (for example `fix(observability): correct platform SLO windows (upstream #123)`). Earlier WIP commits stay on the branch (never rewrite pushed history); the PR is squash-merged by a maintainer.
 4. Push the branch to the fork only: `git push origin scion/$SCION_AGENT_SLUG-<issue>`. Scion's credential helper supplies the GitHub App installation token; never print it and never put a token in a remote URL. Never push `main`, never force-push, never push to upstream.
 5. Open the PR on the fork, always naming the repository explicitly so `gh` cannot target upstream:
    `gh pr create -R <fork> --base main --head scion/$SCION_AGENT_SLUG-<issue> --title "<conventional title>" --body-file <file>`
