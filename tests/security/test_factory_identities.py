@@ -554,6 +554,77 @@ def test_lead_dispatches_children_with_their_own_service_account():
     assert "ESMERALDA_BUILDER_SA" not in playbook and "ESMERALDA_REVIEWER_SA" not in playbook
 
 
+# Run limits per template: (max_turns, max_model_calls, max_duration). max_turns counts ended model
+# turns and never moves for a single-task agent, so it is 0 (no limit in the Scion v0.4.0-preview.5
+# schema); max_model_calls is inflated ~2.5x by sciontool's AfterModel counting; the lead outlives
+# its children.
+EXPECTED_LIMITS = {
+    "esmeralda-lead": (0, 600, "3h"),
+    "esmeralda-builder": (0, 400, "60m"),
+    "esmeralda-mcp-builder": (0, 400, "60m"),
+    "esmeralda-reviewer": (0, 250, "45m"),
+    "esmeralda-security-reviewer": (0, 250, "45m"),
+    "esmeralda-architect": (0, 250, "45m"),
+    "esmeralda-dev-tester": (0, 150, "2h"),
+}
+
+
+def _duration_minutes(value: str) -> float:
+    match = re.fullmatch(r"([0-9]+)(s|m|h)", value)  # agent-v1 schema pattern for max_duration
+    assert match, f"max_duration {value!r} does not match ^[0-9]+(s|m|h)$"
+    return int(match.group(1)) * {"s": 1 / 60, "m": 1, "h": 60}[match.group(2)]
+
+
+def test_factory_agent_run_limits():
+    """Every template sets all three limits, valid for the Scion schema, and explains the 2.5x factor."""
+    assert set(EXPECTED_LIMITS) == set(EXPECTED_OWNERS)
+    for name, expected in EXPECTED_LIMITS.items():
+        path = AGENTS_DIR / name / "scion-agent.yaml"
+        raw = path.read_text()
+        doc = yaml.safe_load(raw)
+        got = (doc.get("max_turns"), doc.get("max_model_calls"), doc.get("max_duration"))
+        assert got == expected, f"{path}: limits {got}, want {expected}"
+        assert isinstance(doc["max_turns"], int) and doc["max_turns"] >= 0, path
+        assert isinstance(doc["max_model_calls"], int) and doc["max_model_calls"] > 0, path
+        _duration_minutes(doc["max_duration"])
+        assert "2.5x" in raw and "AfterModel" in raw, f"{path}: explain the inflated model-call count"
+    lead = _duration_minutes(EXPECTED_LIMITS["esmeralda-lead"][2])
+    for name, (_, calls, duration) in EXPECTED_LIMITS.items():
+        if name != "esmeralda-lead":
+            assert lead > _duration_minutes(duration), f"the lead must outlive {name}"
+            assert EXPECTED_LIMITS["esmeralda-lead"][1] >= calls
+
+
+def test_lead_waits_for_events_slices_real_asks_and_checks_approvals():
+    """The lead doesn't poll, slices by the issue's asks, checks approvals and reports in the chat."""
+    playbook = (AGENTS_DIR / "esmeralda-lead/agents.md").read_text()
+    prompt = (AGENTS_DIR / "esmeralda-lead/system-prompt.md").read_text()
+    for text in (playbook, prompt):
+        assert "sciontool status blocked" in text
+        assert "scion look" in text and "scion list" in text
+        assert "fail on current `main`" in text
+        assert "scion message conv:" in text
+        assert "sciontool status ask_user" in text
+    assert "Never loop on `scion look` or `scion list`" in playbook
+    assert "--comments" in playbook and "/comments" in playbook, "read the issue comments too"
+    assert "one slice per concrete deliverable" in playbook
+    assert "Never approve" in playbook and "scion keys <name> Enter" in playbook
+    assert 'scion conversation create "issue-<n>" --json' in playbook
+    assert "Watch progress with `scion list" not in playbook, "polling instructions are gone"
+
+
+@pytest.mark.parametrize("name", ["esmeralda-builder", "esmeralda-mcp-builder"])
+def test_builders_use_the_image_toolchain_and_push_early(name: str):
+    """Builders don't install toolchains, stop on a missing tool, test narrowly and push WIP early."""
+    playbook = (AGENTS_DIR / name / "agents.md").read_text()
+    prompt = (AGENTS_DIR / name / "system-prompt.md").read_text()
+    assert "Never install or download a toolchain" in playbook
+    assert 'sciontool status blocked "missing tool' in playbook
+    assert "Narrowest tests first" in playbook
+    assert "wip:" in playbook and "git push -u origin scion/$SCION_AGENT_SLUG-<issue>" in playbook
+    assert "never install toolchains" in prompt and "WIP commit" in prompt
+
+
 def test_team_scion_projects_are_the_billing_boundary():
     """A team declares its Scion project; it compiles to factory_projects, and the team pays for its runs."""
     committed = json.loads((REPO_ROOT / "catalog/.resolved/dev.json").read_text())

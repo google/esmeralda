@@ -7,9 +7,19 @@ system_prompt: system-prompt.md
 default_harness_config: gemini-cli
 model: gemini-3.7-flash
 
-max_turns: 40
-max_model_calls: 80
-max_duration: "30m"
+# Run limits (Scion v0.4.0-preview.5 schema: 0 means no limit for max_turns and
+# max_model_calls, and overrides any inherited default).
+# - A review reads one diff and runs the offline suite once (make test and
+#   make test-guards take about 10 minutes), so it gets well under a builder's
+#   budget: 45m and 250 counted calls.
+# - max_turns counts AfterAgent events; a single long task turn never triggers
+#   it, so it is off.
+# - max_model_calls is inflated about 2.5x today: sciontool counts every
+#   AfterModel hook event, and gemini-cli sends several per model request
+#   (upstream issue pending). 250 counted calls is roughly 100 real requests.
+max_turns: 0
+max_model_calls: 250
+max_duration: "45m"
 
 # Public upstream repository the linked issues are read from (read-only).
 # Override per project with a Hub env var of the same name.

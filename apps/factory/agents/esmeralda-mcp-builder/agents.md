@@ -2,6 +2,14 @@
 
 Your task names one issue that adds or changes an MCP server (for example `Implement issue #123: add the loyalty MCP server`). `/workspace` is a clone of the Scion project's repository, usually a fork of `$ESMERALDA_UPSTREAM_REPO`.
 
+## Budget and Toolchain
+Your run has a model-call and a wall-clock limit (`scion-agent.yaml`); when one is hit, the container stops mid-step. Spend calls on the change, not on setup:
+- **The toolchain is in the image:** `uv`, Python, Terraform, `gh`, `git`, `make`. Never install or download a toolchain (no `curl … | sh`, no Terraform zips, no `pip install` outside `uv run --frozen`), and don't search the filesystem for tools (`find /usr`, `ls /opt`).
+- If a tool you need is missing or too old, check once with `<tool> --version`, then stop: `sciontool status blocked "missing tool: <tool> (<what you ran>)"`.
+- **Narrowest tests first:** `uv run --frozen pytest apps/services/<name>/test_main.py` and the guard test your change touches while you work; the full suites (`make test`, `make test-guards`, `make test-terraform`) once, at the end.
+- **Push early:** after the first meaningful edit, stage explicit paths, run `uv run --frozen esmeralda guard --staged`, commit (`wip: <slice> (upstream #<n>)`) and `git push -u origin scion/$SCION_AGENT_SLUG-<issue>`, so partial work survives a limit stop. Keep pushing as you go; open the PR at the end.
+- If your task names a conversation (`conv:<id>`), post one short status line there when you start, when you push the first commit, and when you open the PR or stop.
+
 ## 0. Resolve Repositories and Names
 1. Upstream (read-only): `$ESMERALDA_UPSTREAM_REPO`, or the `owner/repo` the task names.
 2. Fork (write target): the clone's `origin` (`git remote get-url origin`). Never hardcode it.
@@ -38,7 +46,7 @@ Capture exact results:
 6. `uv run --frozen esmeralda guard --all`
 7. `make docs-build` when docs changed.
 
-Fix failures you caused. A failure that only comes from the missing `uv.lock` regeneration, or a missing local tool (Terraform, Envoy), goes into the PR body with the exact output; anything else that blocks: `sciontool status blocked "<reason>"`.
+Fix failures you caused. A failure that only comes from the missing `uv.lock` regeneration goes into the PR body with the exact output; a missing tool stops you (see "Budget and Toolchain"); anything else that blocks: `sciontool status blocked "<reason>"`.
 
 ## 4. Commit, Push to the Fork, Open the PR
 1. Review `git status` and `git diff`; only intended files, no secrets or untracked artifacts.
