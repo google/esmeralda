@@ -350,7 +350,7 @@ def test_changed_skill_without_version_bump_is_flagged(root):
     (root / factory.SKILL_DIR / "SKILL.md").write_text("---\ndescription: changed\n---\n")
     drift = factory.status(root, _ctx(), _client(hub), team="cx")["projects"][0]["drift"]
     assert [d["kind"] for d in drift] == ["skill-version-reused"] and drift[0]["manual"]
-    assert factory.status(root, _ctx(), _client(hub), team="cx", skill_version="1.2.0")["projects"][0]["drift"][0][
+    assert factory.status(root, _ctx(), _client(hub), team="cx", skill_version="9.9.9")["projects"][0]["drift"][0][
         "kind"] == "skill"
 
 

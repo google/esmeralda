@@ -52,4 +52,21 @@ if [[ -f "${CA_CERT_PATH}" && -z "${NODE_EXTRA_CA_CERTS:-}" ]]; then
   export NODE_EXTRA_CA_CERTS="${CA_CERT_PATH}"
 fi
 
+# git push auth for the agent's shell commands. gemini-cli runs every shell command with
+# GIT_CONFIG_NOSYSTEM=1 and appends its own overrides to GIT_CONFIG_COUNT, starting with an empty
+# credential helper, which clears every helper git has read so far: the system, global
+# (~/.gitconfig, where sciontool and gh's setup-git write theirs) and repository ones. So the
+# first push failed with "could not read Username". gemini-cli keeps GIT_CONFIG_PARAMETERS
+# (what `git -c` exports), and git reads it after GIT_CONFIG_COUNT, so a helper set here survives.
+# It is Scion's own helper, scoped to github.com: `sciontool credential-helper` answers with the
+# current GitHub App installation token from the file sciontool keeps refreshed (or refreshes it
+# from the hub on demand). No token is ever in the image, the environment or a gitconfig file.
+GIT_CREDENTIAL_HELPER_PARAM="'credential.https://github.com.helper'='!sciontool credential-helper'"
+case "${GIT_CONFIG_PARAMETERS:-}" in
+  *"${GIT_CREDENTIAL_HELPER_PARAM}"*) ;;
+  "") export GIT_CONFIG_PARAMETERS="${GIT_CREDENTIAL_HELPER_PARAM}" ;;
+  *) export GIT_CONFIG_PARAMETERS="${GIT_CONFIG_PARAMETERS} ${GIT_CREDENTIAL_HELPER_PARAM}" ;;
+esac
+unset GIT_CREDENTIAL_HELPER_PARAM
+
 exec "$@"

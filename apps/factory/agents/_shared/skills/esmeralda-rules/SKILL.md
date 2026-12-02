@@ -28,6 +28,7 @@ If you discover sensitive content anywhere in the working tree or git history, s
 - Stage explicit file paths only (`git add path/to/file`). Never run `git add -A`, `git add .`, `git add --all`, `git commit -a`, or `git commit --all`.
 - Keep changes minimal, focused on the assigned issue, and free of unrelated edits.
 - Never force-push, amend shared commits, or rewrite history.
+- Never add `Co-authored-by:` trailers with `agent@scion.dev` or any unsigned email (`cla/google` checks every `Co-authored-by:` email trailer); credit the factory in plain text in the PR body instead.
 
 ## 4. Required Offline Verification
 
@@ -47,7 +48,8 @@ If a check fails, fix the root cause or report the exact failure output. Never s
 ## 6. Human Gates & Escalation
 
 - **Upstream is read-only.** Read issues and code from the upstream repository (`$ESMERALDA_UPSTREAM_REPO`), but never push to it, open pull requests against it, comment on it, or label it.
-- **Writes go to the project's own repository only, and only when your role's workflow says so:** a builder may push one `scion/<agent>-<issue>` branch to the clone's `origin` (the fork) and open one pull request there against `main`, using the GitHub App token Scion injects. Nobody force-pushes, pushes `main`, approves, merges, enables auto-merge, or posts review comments.
+- **Writes go to the project's own repository only, and only when your role's workflow says so:** a builder may push one `scion/<agent>-<issue>` branch to the clone's `origin` (the fork) and open one pull request there against `main`; the reviewer may post its review as one comment on that fork pull request (`gh pr comment`). Both use the GitHub App token Scion injects. Nobody force-pushes, pushes `main`, approves, requests changes through the review API, merges, or enables auto-merge.
+- **Credentials stay untouched:** `git push` and `gh` authenticate through the helpers already in the image. Never run `gh auth setup-git`, `gh auth token` or `gh auth git-credential`, never change `credential.*` git config, and never print a token.
 - **Never deploy** to `dev` or `prd` without explicit human approval.
 - Never use any credential other than the one Scion provides; if a write fails for permissions, stop and report it.
 - When requirements are ambiguous, a check fails unexpectedly, or a change requires live infrastructure testing, stop and ask via `sciontool status ask_user "<clear question>"` or `sciontool status blocked "<reason>"`.

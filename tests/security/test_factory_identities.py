@@ -625,6 +625,68 @@ def test_builders_use_the_image_toolchain_and_push_early(name: str):
     assert "never install toolchains" in prompt and "WIP commit" in prompt
 
 
+@pytest.mark.parametrize(
+    "name",
+    ["esmeralda-lead", "esmeralda-builder", "esmeralda-mcp-builder", "esmeralda-reviewer"],
+)
+def test_factory_prompts_post_inline_without_tmp_heredoc(name: str):
+    """Status and verdict lines go inline as a single-quoted arg, never via /tmp heredoc + --body-file."""
+    playbook = (AGENTS_DIR / name / "agents.md").read_text()
+    prompt = (AGENTS_DIR / name / "system-prompt.md").read_text()
+    assert "scion message conv:<id> '<text>'" in playbook
+    assert "scion message conv:<id> '<text>'" in prompt
+    assert "heredoc" in playbook.lower() and "/tmp" in playbook
+    assert "heredoc" in prompt.lower() and "/tmp" in prompt
+    assert "scion message conv:<id> --body-file" not in playbook
+    assert "scion message conv:<id> --body-file" not in prompt
+
+
+def test_builders_and_reviewer_enforce_red_first_tests():
+    """Builders write and push failing acceptance tests first; the reviewer reproduces them on main."""
+    for name in ("esmeralda-builder", "esmeralda-mcp-builder"):
+        playbook = (AGENTS_DIR / name / "agents.md").read_text()
+        prompt = (AGENTS_DIR / name / "system-prompt.md").read_text()
+        assert "Red first:" in playbook
+        assert "wip: red acceptance tests" in playbook
+        assert "Red-first evidence" in playbook
+        assert "gh auth setup-git" in playbook and "credential.*" in playbook
+        assert "Red first:" in prompt
+        assert "Never touch git credential settings" in prompt
+
+    rev_playbook = (AGENTS_DIR / "esmeralda-reviewer/agents.md").read_text()
+    rev_prompt = (AGENTS_DIR / "esmeralda-reviewer/system-prompt.md").read_text()
+    assert "Verify Red-First Evidence" in rev_playbook
+    assert "git switch --detach origin/main" in rev_playbook
+    assert "not proven red-first" in rev_playbook
+    assert "**Red-first:**" in rev_playbook
+    assert "not proven red-first" in rev_prompt
+    assert "against `main`" in rev_prompt
+
+    lead_playbook = (AGENTS_DIR / "esmeralda-lead/agents.md").read_text()
+    lead_prompt = (AGENTS_DIR / "esmeralda-lead/system-prompt.md").read_text()
+    assert "red first" in lead_playbook.lower() and "red-first" in lead_playbook.lower()
+    assert "red first" in lead_prompt.lower()
+
+
+def test_reviewer_posts_one_comment_on_fork_pr_and_never_approves():
+    """Reviewer posts its structured review as one fork PR comment and never approves or merges."""
+    rev_playbook = (AGENTS_DIR / "esmeralda-reviewer/agents.md").read_text()
+    rev_prompt = (AGENTS_DIR / "esmeralda-reviewer/system-prompt.md").read_text()
+    skill = (AGENTS_DIR / "_shared/skills/esmeralda-rules/SKILL.md").read_text()
+
+    assert "gh pr comment <pr> -R <fork> --body-file /tmp/review-<pr>.md" in rev_playbook
+    assert "Never approve, request changes through the GitHub review API, merge" in rev_playbook
+    assert "gh pr comment <pr> -R <fork>" in rev_prompt
+    assert "Never approve, request changes through the review API, push, merge" in rev_prompt
+    assert "gh pr comment" in skill
+    assert "Never run `gh auth setup-git`, `gh auth token` or `gh auth git-credential`" in skill
+    assert "never change `credential.*` git config" in skill
+    assert "Co-authored-by:" in skill and "agent@scion.dev" in skill
+    for name in ("esmeralda-builder", "esmeralda-mcp-builder"):
+        playbook = (AGENTS_DIR / name / "agents.md").read_text()
+        assert "Co-authored-by:" in playbook and "agent@scion.dev" in playbook
+
+
 def test_team_scion_projects_are_the_billing_boundary():
     """A team declares its Scion project; it compiles to factory_projects, and the team pays for its runs."""
     committed = json.loads((REPO_ROOT / "catalog/.resolved/dev.json").read_text())

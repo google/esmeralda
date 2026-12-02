@@ -22,8 +22,11 @@ authenticates at runtime with the GitHub App token Scion injects.
 
 from __future__ import annotations
 
+import os
 import pathlib
 import re
+import shutil
+import subprocess
 
 import pytest
 
@@ -130,3 +133,131 @@ def test_pipeline_builds_both_targets_from_the_pinned_scion_chain():
     for ref in ("${_IMAGE}:${_SHA_TAG}", "${_IMAGE}:${_TAG}", "${_SHELL_IMAGE}:${_SHA_TAG}", "${_SHELL_IMAGE}:${_TAG}"):
         assert f"'${{_REPOSITORY_URL}}/{ref}'" in images, ref
     assert "_SHELL_IMAGE: 'scion-base'" in text
+
+
+# --- git push auth ---------------------------------------------------------------------------------
+# gemini-cli runs each shell command with GIT_CONFIG_NOSYSTEM=1 and appends these overrides to
+# GIT_CONFIG_COUNT (gemini-cli 0.72, shellExecutionService). The empty credential.helper clears every
+# helper read before it, so a helper in /etc/gitconfig or ~/.gitconfig never runs.
+GEMINI_SHELL_GIT_OVERRIDES = (
+    ("credential.helper", ""),
+    ("core.fsmonitor", ""),
+    ("core.hooksPath", ""),
+    ("core.sshCommand", ""),
+    ("core.pager", "cat"),
+    ("core.editor", ""),
+    ("sequence.editor", ""),
+)
+HELPER = "!sciontool credential-helper"
+
+
+def _gemini_shell_env(tmp_path: pathlib.Path, extra: dict[str, str] | None = None) -> dict[str, str]:
+    """The env a gemini-cli shell command sees, with a fake `sciontool` first on PATH."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    fake = bin_dir / "sciontool"
+    # Stands in for `sciontool credential-helper`: answers with whatever token the (refreshed) file holds.
+    fake.write_text(
+        '#!/bin/sh\n[ "$1" = credential-helper ] || exit 2\n'
+        'echo username=oauth2\necho "password=$(cat "$FAKE_TOKEN_FILE")"\n'
+    )
+    fake.chmod(0o755)
+    (tmp_path / "token").write_text("probe-token-1\n")
+    # Run 2's ~/.gitconfig after `gh auth setup-git`: helpers that the reset wipes anyway.
+    (tmp_path / "gitconfig").write_text(
+        '[credential "https://github.com"]\n\thelper =\n\thelper = !/usr/bin/gh.real auth git-credential\n'
+    )
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(
+        PATH=f"{bin_dir}{os.pathsep}{env.get('PATH', '')}",
+        HOME=str(tmp_path),
+        FAKE_TOKEN_FILE=str(tmp_path / "token"),
+        ESMERALDA_DISABLE_LLM_PROXY="1",
+        ESMERALDA_CA_CERT_PATH=str(tmp_path / "no-ca.pem"),
+        GIT_CONFIG_GLOBAL=str(tmp_path / "gitconfig"),
+        GIT_TERMINAL_PROMPT="0",
+    )
+    env.update(extra or {})
+    return env
+
+
+def _with_gemini_overrides(env: dict[str, str]) -> dict[str, str]:
+    """Apply gemini-cli's shell-command git overrides the way it does: appended to GIT_CONFIG_COUNT."""
+    env = dict(env)
+    base = int(env.get("GIT_CONFIG_COUNT", "0"))
+    for i, (key, value) in enumerate(GEMINI_SHELL_GIT_OVERRIDES):
+        env[f"GIT_CONFIG_KEY_{base + i}"] = key
+        env[f"GIT_CONFIG_VALUE_{base + i}"] = value
+    env["GIT_CONFIG_COUNT"] = str(base + len(GEMINI_SHELL_GIT_OVERRIDES))
+    env["GIT_CONFIG_SYSTEM"] = os.devnull
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    return env
+
+
+def _wrapper_env(env: dict[str, str]) -> dict[str, str]:
+    """The env entrypoint-wrapper.sh hands to the harness (gemini)."""
+    out = subprocess.run(
+        ["bash", str(HARNESS / "entrypoint-wrapper.sh"), "env", "-0"],
+        env=env, capture_output=True, check=True,
+    ).stdout.decode()
+    return dict(item.split("=", 1) for item in out.split("\0") if "=" in item)
+
+
+def _credential_fill(env: dict[str, str], host: str = "github.com") -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", "credential", "fill"], input=f"protocol=https\nhost={host}\npath=owner/repo.git\n\n",
+        env=env, capture_output=True, text=True, cwd=env["HOME"],
+    )
+
+
+needs_git = pytest.mark.skipif(not (shutil.which("git") and shutil.which("bash")), reason="needs git and bash")
+
+
+def test_wrapper_configures_scions_credential_helper_without_a_token():
+    """git gets Scion's refreshing helper for github.com through GIT_CONFIG_PARAMETERS; no token anywhere."""
+    wrapper = (HARNESS / "entrypoint-wrapper.sh").read_text()
+    assert f"GIT_CREDENTIAL_HELPER_PARAM=\"'credential.https://github.com.helper'='{HELPER}'\"" in wrapper
+    assert "export GIT_CONFIG_PARAMETERS=" in wrapper
+    # Never a token, an unscoped helper or a config file write.
+    for forbidden in ("password=", "x-access-token", "ghs_", "git config", "credential.helper=", "gh auth"):
+        assert forbidden not in wrapper, forbidden
+    # The image build fails if its git can't read the helper back under gemini-cli's overrides.
+    code = _dockerfile()
+    assert "GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0=" in code
+    assert "git config --get-all credential.https://github.com.helper" in code
+    assert f"[[ \"$helper\" == '{HELPER}' ]]" in code
+
+
+@needs_git
+def test_run2_push_failure_reproduces_without_the_wrapper(tmp_path):
+    """Root cause of run 2's failed pushes: gemini-cli's empty credential.helper wipes ~/.gitconfig's helper."""
+    res = _credential_fill(_with_gemini_overrides(_gemini_shell_env(tmp_path)))
+    assert res.returncode != 0
+    assert "could not read Username for 'https://github.com'" in res.stderr
+
+
+@needs_git
+def test_git_push_auth_survives_gemini_shell_overrides_and_follows_token_refresh(tmp_path):
+    env = _with_gemini_overrides(_wrapper_env(_gemini_shell_env(tmp_path)))
+    res = _credential_fill(env)
+    assert res.returncode == 0, res.stderr
+    assert "password=probe-token-1" in res.stdout.splitlines()
+    # sciontool refreshes the App token into its file; the helper is asked again on every git call.
+    (tmp_path / "token").write_text("probe-token-2\n")
+    assert "password=probe-token-2" in _credential_fill(env).stdout.splitlines()
+    # Scoped to github.com: other hosts get nothing.
+    other = _credential_fill(env, host="gitlab.example")
+    assert other.returncode != 0 and "password=" not in other.stdout
+
+
+@needs_git
+def test_wrapper_keeps_existing_git_config_parameters_and_is_idempotent(tmp_path):
+    first = _wrapper_env(_gemini_shell_env(tmp_path, {"GIT_CONFIG_PARAMETERS": "'user.name'='Scion Agent'"}))
+    assert first["GIT_CONFIG_PARAMETERS"] == f"'user.name'='Scion Agent' 'credential.https://github.com.helper'='{HELPER}'"
+    second = _wrapper_env({**_gemini_shell_env(tmp_path), "GIT_CONFIG_PARAMETERS": first["GIT_CONFIG_PARAMETERS"]})
+    assert second["GIT_CONFIG_PARAMETERS"] == first["GIT_CONFIG_PARAMETERS"]
+    names = subprocess.run(
+        ["git", "config", "--get", "user.name"], env=_with_gemini_overrides(second),
+        capture_output=True, text=True, cwd=str(tmp_path), check=True,
+    ).stdout.strip()
+    assert names == "Scion Agent"

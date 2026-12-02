@@ -1418,7 +1418,7 @@ def _parser() -> argparse.ArgumentParser:
         "read-only debugging (logs, look, conversations, inspect)",
     )
     # Literal copies of esmeralda.ops.factory defaults (not imported here: it pulls in httpx); a test pins them.
-    factory_defaults = {"base_url": "http://127.0.0.1:8787", "skill_version": "1.1.0"}
+    factory_defaults = {"base_url": "http://127.0.0.1:8787", "skill_version": "1.2.0"}
     factory_sub = factory_p.add_subparsers(dest="factory_cmd", required=True)
     f_status = factory_sub.add_parser(
         "status", help="hub health, team projects, and drift between the catalog and the hub (exit 3 on drift)"

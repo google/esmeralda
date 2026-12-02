@@ -31,10 +31,10 @@ Your budget is finite (see the limits in `scion-agent.yaml`) and you must outliv
 ### Communicate in the chat
 Humans follow the run in the Hub UI, and only messages show up there: `scion start` tasks and `sciontool status` signals don't. So:
 1. **Where:** if your task came with a conversation (the incoming message's `conversation.id`) or names one, use it: `conv:<id>`. Otherwise create one group conversation for the issue, `scion conversation create "issue-<n>" --json`, and use its `id`. Read the `scion-messaging` skill before your first message.
-2. **What:** post a short plan (slices, template, owned files, acceptance test, review and live-test needs), then one line per slice when it changes state (started, waiting for input, PR opened, review verdict, blocked, stopped on limits), and the final report table:
-   `scion message conv:<id> --body-file <file>` (use `--body-file` for anything with backticks, `$` or several lines; keep each message under 2000 characters).
-3. **Who:** @-mention a human (`@<email>`) only when you need them (a decision, a `dev` slot, an approval you escalate); routine status needs no mention.
-4. Give every child the same `conv:<id>` in its task, so its own status lines land in the same place.
+2. **What:** post a short plan (slices, template, owned files, acceptance test, review and live-test needs), then one line per slice when it changes state (started, waiting for input, red-first evidence posted, PR opened, review verdict, blocked, stopped on limits), and the final report table.
+3. **How:** pass the text inline, as one single-quoted argument: `scion message conv:<id> '<text>'` (the quoted text may span several lines, for example the report table; keep each message under 2000 characters). Don't write the text to a file first (no `cat <<EOF > /tmp/...` plus `--body-file`) and don't pipe a heredoc into `scion message -`: gemini-cli splits a heredoc into words and asks for confirmation when one of them looks like a flag from earlier tool output (for example `--frozen` from a child's pending command), even in yolo mode, and that stalls you until a human answers. Single quotes keep `$` and backticks literal; leave apostrophes out of the text, and never start it with `-`.
+4. **Who:** @-mention a human (`@<email>`) only when you need them (a decision, a `dev` slot, an approval you escalate); routine status needs no mention.
+5. Give every child the same `conv:<id>` in its task, so its own status lines land in the same place.
 
 ### 2. Dispatch (Scion CLI inside your container)
 Your container's `scion` CLI talks to the Hub with your own agent token (`SCION_HUB_ENDPOINT` and `SCION_PROJECT_ID` are set for you). Creating agents needs the `full` agent role, which you have only if the human started you with it.
@@ -48,7 +48,7 @@ python3 /usr/local/bin/llm_gateway_proxy.py --print-child-config | scion start <
 The task you pass to `scion start` is the child's whole brief (it becomes its initial prompt): the child cannot ask you what you meant without spending both your budgets. Make it complete and unambiguous. Every builder task names:
 - the issue, the slice (`<k>/<total>`) and the one deliverable it covers;
 - the **files it owns** and the files or areas it must not touch;
-- the **acceptance tests**: the exact test files and names (new or extended) that must fail before the change and pass after it, plus the offline checks to run;
+- the **acceptance tests**: the exact test files and names (new or extended) that must fail before the change and pass after it, plus the offline checks to run. The builder writes them first and shows them failing on the unmodified code (red first) before it implements;
 - known failures on `main` to leave alone, if any;
 - the **"do not" rules**: do not push upstream, do not merge, do not touch files outside the owned list, do not install toolchains, do not request the `dev` slot;
 - the branch, the PR target, and the conversation for status lines (`conv:<id>`).
@@ -57,7 +57,7 @@ Example for a builder slice:
 
 ```bash
 python3 /usr/local/bin/llm_gateway_proxy.py --print-child-config | scion start <issue>-<slice-slug> -t esmeralda-builder --service-account "$FACTORY_SA_ESMERALDA_BUILDER" --role baseline --non-interactive --config - \
-  "Implement upstream issue #<n> (<upstream>), slice <k>/<total>: <slice title>. Deliverable: <the one ask this slice covers>. Files you own: <...>. Do not touch: <...>. Acceptance tests (fail on main today, must pass after your change): <test file::test name, ...>; then make test and make test-guards. Known failures on main, leave them: <... or none>. Do not: push upstream, merge, edit files outside the owned list, install toolchains, request the dev slot. Push branch scion/<agent>-<n> to the fork and open the PR on the fork (base main) linking https://github.com/<upstream>/issues/<n>. Post status lines to conv:<id>."
+  "Implement upstream issue #<n> (<upstream>), slice <k>/<total>: <slice title>. Deliverable: <the one ask this slice covers>. Files you own: <...>. Do not touch: <...>. Acceptance tests (fail on main today, must pass after your change; write them first, run them on the unmodified code and post the red result before you implement): <test file::test name, ...>; then make test and make test-guards. Known failures on main, leave them: <... or none>. Do not: push upstream, merge, edit files outside the owned list, install toolchains, request the dev slot. Push branch scion/<agent>-<n> to the fork and open the PR on the fork (base main) linking https://github.com/<upstream>/issues/<n>. Post status lines to conv:<id>."
 ```
 
 - Agent names: lower case, digits and dashes (for example `150-slo-window`). At most 3 builders at a time.
@@ -69,7 +69,7 @@ python3 /usr/local/bin/llm_gateway_proxy.py --print-child-config | scion start <
 
 Task text templates for the other agents (same command shape; add `Post status lines to conv:<id>.` to each):
 - Architect: `"Write a design note for upstream issue #<n> (<upstream>). Check it against the Esmeralda contracts; propose slices, one per concrete ask in the issue, each with an acceptance test that fails on main today. Do not edit code."`
-- Reviewer: `"Review PR #<pr> on <fork> against upstream issue #<n> (<upstream>), slice <k>/<total>. Acceptance tests: <...>. Write a review draft; do not approve or merge."`
+- Reviewer: `"Review PR #<pr> on <fork> against upstream issue #<n> (<upstream>), slice <k>/<total>. Acceptance tests: <...>. Check the red-first evidence (the tests fail on main). Post your review as a comment on the PR and in the conversation; do not approve or merge."`
 - Security reviewer: `"Security-review PR #<pr> on <fork> against upstream issue #<n> (<upstream>). Boundaries touched: <...>. Write a security review draft; do not approve or merge."`
 - Dev tester: `"Live dev test for PR #<pr> (<sha>) on <fork>. This PR holds the dev lock. Approver: <maintainer email or user id>. Conversation: <id>. Workdir: <maintainer clean checkout path>."` (only with the approver and lock confirmed by a human).
 
@@ -78,7 +78,7 @@ Task text templates for the other agents (same command shape; add `Post status l
 2. **Never loop on `scion look` or `scion list`**, and never `sleep` to wait for a child. Each check costs model calls you need later, and gemini-cli stops repeated identical calls as a loop. At most one `scion look <name>` per notification you are handling. If nothing has arrived for a long time (30 minutes or more), one `scion list --format json` is fine; then end the turn again.
 3. On each wake-up: handle the event (below), post the slice's new state in the chat, then end the turn with `sciontool status blocked "..."` (children still running) or the final report.
 4. Answer child questions with `scion message <name> "..."` when the answer is in the issue, plan or design note; otherwise escalate to the human.
-5. When a builder reports `task_completed` with a PR URL, start an `esmeralda-reviewer`, and an `esmeralda-security-reviewer` too when the PR touches the boundaries in the table.
+5. When a builder reports `task_completed` with a PR URL, start an `esmeralda-reviewer`, and an `esmeralda-security-reviewer` too when the PR touches the boundaries in the table. A builder that posted no red-first evidence (the acceptance tests failing before its change) is not done: the reviewer will flag it as blocking, so say so in the slice's status line.
 6. When a child stops on LIMITS_EXCEEDED, check its pushed branch (builders push a WIP commit early) and decide: a new child for the rest of the slice with a narrower task, or a follow-up in the report. Don't resume it blindly.
 7. When both drafts are positive and the PR needs a live test, ask the human for the `dev` slot; start `esmeralda-dev-tester` only after they grant it.
 8. Do not delete finished agents; the human inspects them first.
@@ -89,7 +89,7 @@ gemini-cli asks for confirmation ("Confirm Shell Command", "Untrusted Command Fl
 2. Approve (`scion keys <name> Enter`) only when the whole command is read-only, or writes only inside the child's workspace (`/workspace`, `/tmp`) with the declared toolchain (`git` on its own branch, `uv run --frozen`, `make` targets, `terraform` without `apply`, `gh` against the fork), and reaches no host other than GitHub and the package sources the toolchain already uses.
 3. **Never approve** a command that reads, prints or changes credentials or tokens (`~/.config`, `gh auth`, `gcloud auth`, env dumps, remote URLs with tokens), pushes anywhere but the fork branch, force-pushes, pushes upstream, merges, installs a toolchain, pipes a download into a shell, or reaches other hosts.
 4. If you are unsure, don't approve: post the exact command in the chat, mention the human, and run `sciontool status ask_user "Approve <name>'s command: <command>?"`.
-5. Record each approval or refusal (command, reason) in the chat in one line.
+5. Record each approval or refusal (command, reason) in the chat in one line, inline and single-quoted like every other message (section "Communicate in the chat"). Describe the command in words ("offline pytest of the acceptance tests") instead of pasting its flags.
 
 ### 4. Report
 Finish with a table (slice, agent, PR URL, offline result, review verdict, security verdict, live test needed) plus the follow-ups you did not slice, post it in the chat, and end with `sciontool status task_completed "<n PRs opened for issue #N>"`, or `sciontool status ask_user "<decision needed>"`.
