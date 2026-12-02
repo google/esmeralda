@@ -7,7 +7,8 @@
 #   - a separate persistent data disk for /home/scion (hub.db, workspaces, local secrets), so the VM
 #     can be replaced without losing the hub state;
 #   - converge.sh as the startup script: Docker, the checksum-verified pinned Scion release, hub.env,
-#     settings.yaml (IAP proxy auth), the systemd unit, hub env vars and the digest-pinned harness;
+#     settings.yaml (IAP proxy auth, telemetry defaults), the systemd unit, hub env vars and the
+#     digest-pinned harness and shell images;
 #   - the Cloud Run IAP proxy in front of it (proxy.tf).
 # Network resources (subnet, firewall, NAT) belong to layer 2 and IAM on the hub's identity to layer
 # 3: this module creates neither.
@@ -118,6 +119,9 @@ resource "google_compute_instance" "hub" {
     default-harness-config = var.default_harness_config
     harness-image          = var.harness_image == "" ? "" : local.image_by_digest["harness"]
     harness-local-image    = var.harness_local_image
+    shell-image            = var.shell_image == "" ? "" : local.image_by_digest["shell"]
+    shell-local-image      = var.shell_local_image
+    agent-telemetry        = var.agent_telemetry ? "cloud" : "off"
     internal-ca-pem        = var.internal_ca_cert_pem
   }
 

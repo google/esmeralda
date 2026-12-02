@@ -6,6 +6,7 @@ locals {
   image_inputs = {
     proxy   = var.proxy_image
     harness = var.harness_image
+    shell   = var.shell_image
   }
   image_resolvable = {
     for k, ref in local.image_inputs : k => can(regex("^[a-z0-9-]+-docker\\.pkg\\.dev/[^/]+/[^/]+/[^/@]+:[^/@]+$", ref))

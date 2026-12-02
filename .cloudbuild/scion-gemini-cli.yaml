@@ -6,10 +6,16 @@
 #   2. core-base -> scion-base (the release's own scion/sciontool binaries, verified against its
 #      SHA256SUMS by image-build/lib/install-release-binaries.sh) -> harnesses/gemini-cli, pushed as
 #      scion-gemini-cli-base:<_SCION_VERSION>;
-#   3. the Esmeralda layer on top (apps/harnesses/scion-gemini-cli: llm-gateway auth-swap proxy),
-#      pushed as _IMAGE:_TAG and _IMAGE:_SHA_TAG.
-# Deployments pin the digest (layer 5 factories/scion-hub resolves the tag at plan time). No
-# certificate is baked in: the hub VM adds the internal CA at deploy time.
+#   3. the Esmeralda layers on top (apps/harnesses/scion-gemini-cli/Dockerfile): a pinned,
+#      checksum-verified toolchain (uv, Terraform, Terragrunt, gh) and, for the harness, the
+#      llm-gateway auth-swap proxy. Pushed as
+#        _IMAGE:_TAG / _IMAGE:_SHA_TAG                (target harness, on gemini-cli: the agents' image)
+#        _SHELL_IMAGE:_TAG / _SHELL_IMAGE:_SHA_TAG    (target shell, on scion-base: the image of
+#                                                      Scion's built-in `shell` harness, i.e. the
+#                                                      approvers' execution containers)
+# Deployments pin the digests (layer 5 factories/scion-hub resolves the tags at plan time). No
+# certificate or credential is baked in: the hub VM adds the internal CA at deploy time, and `gh`
+# authenticates at runtime with the GitHub App token Scion injects.
 #
 # Submitted by `uv run esmeralda build scion` (source: apps/harnesses/scion-gemini-cli), or by hand:
 #   gcloud builds submit apps/harnesses/scion-gemini-cli --config=.cloudbuild/scion-gemini-cli.yaml \
@@ -88,10 +94,31 @@ steps:
         path: '/scion'
 
   - name: 'gcr.io/cloud-builders/docker'
+    id: 'esmeralda-shell'
+    env: ['DOCKER_BUILDKIT=1']
+    args:
+      - 'build'
+      - '--target'
+      - 'shell'
+      - '--build-arg'
+      - 'BASE_IMAGE=scion-base:local'
+      - '--label'
+      - 'org.opencontainers.image.revision=${_COMMIT_SHA}'
+      - '--label'
+      - 'dev.esmeralda.scion-version=${_SCION_VERSION}'
+      - '-t'
+      - '${_REPOSITORY_URL}/${_SHELL_IMAGE}:${_SHA_TAG}'
+      - '-t'
+      - '${_REPOSITORY_URL}/${_SHELL_IMAGE}:${_TAG}'
+      - '.'
+
+  - name: 'gcr.io/cloud-builders/docker'
     id: 'esmeralda-layer'
     env: ['DOCKER_BUILDKIT=1']
     args:
       - 'build'
+      - '--target'
+      - 'harness'
       - '--build-arg'
       - 'BASE_IMAGE=${_REPOSITORY_URL}/scion-gemini-cli-base:${_SCION_VERSION}'
       - '--label'
@@ -113,6 +140,10 @@ steps:
     args: ['push', '--all-tags', '${_REPOSITORY_URL}/${_IMAGE}']
 
   - name: 'gcr.io/cloud-builders/docker'
+    id: 'push-shell'
+    args: ['push', '--all-tags', '${_REPOSITORY_URL}/${_SHELL_IMAGE}']
+
+  - name: 'gcr.io/cloud-builders/docker'
     id: 'record-digest'
     entrypoint: 'bash'
     args:
@@ -120,17 +151,24 @@ steps:
       - 'pipefail'
       - '-c'
       - |
-        DIGEST="$$(docker inspect --format='{{index .RepoDigests 0}}' "${_REPOSITORY_URL}/${_IMAGE}:${_SHA_TAG}")"
-        echo "IMAGE_DIGEST=$${DIGEST}"
+        for image in "${_IMAGE}" "${_SHELL_IMAGE}"; do
+          DIGEST="$$(docker inspect --format='{{index .RepoDigests 0}}' "${_REPOSITORY_URL}/$${image}:${_SHA_TAG}")"
+          echo "IMAGE_DIGEST=$${DIGEST}"
+        done
 
 # Cloud Build records the pushed digests in the build provenance (results.images[].digest).
 images:
   - '${_REPOSITORY_URL}/${_IMAGE}:${_SHA_TAG}'
   - '${_REPOSITORY_URL}/${_IMAGE}:${_TAG}'
+  - '${_REPOSITORY_URL}/${_SHELL_IMAGE}:${_SHA_TAG}'
+  - '${_REPOSITORY_URL}/${_SHELL_IMAGE}:${_TAG}'
   - '${_REPOSITORY_URL}/scion-gemini-cli-base:${_SCION_VERSION}'
 
 substitutions:
   _IMAGE: 'scion-gemini-cli'
+  # Image of Scion's built-in `shell` harness (approvers' execution containers): Scion's scion-base
+  # plus the same Esmeralda toolchain; the hub VM tags it localhost/scion/scion-base.
+  _SHELL_IMAGE: 'scion-base'
   _REPOSITORY_URL: ''
   _TAG: 'dev-latest'
   _SHA_TAG: 'sha-${SHORT_SHA}'

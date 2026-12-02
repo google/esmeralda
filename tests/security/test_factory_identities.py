@@ -290,6 +290,7 @@ def test_enable_agent_factory_defaults_to_false_and_gates_every_resource():
         ("google_service_account_iam_member", "factory_identity_hub_token_creator"),
         ("google_service_account", "factory_agent"),
         ("google_service_account_iam_member", "factory_hub_token_creator"),
+        ("google_project_iam_member", "factory_agent_telemetry"),
     }
 
     for rtype, name, body in resources:
@@ -309,6 +310,34 @@ def test_enable_agent_factory_defaults_to_false_and_gates_every_resource():
         # The member is the Terraform-managed hub account (factory_hub.tf), never a hand-built email string.
         assert 'member             = "serviceAccount:${google_service_account.factory_hub[0].email}"' in body
     assert "factory_identities" in variables
+
+
+def test_agent_accounts_only_write_telemetry_to_the_factory_project():
+    """The agents' only project roles: write-only telemetry roles on the factory project (hub UI)."""
+    variables = {name: body for _, name, body in _tf_blocks(VARIABLES_TF.read_text(), "variable")}
+    assert re.search(r"\bdefault\s*=\s*true\b", variables["factory_agent_telemetry"])
+    code = _strip_comments(FACTORY_TF.read_text())
+    roles = re.search(r"factory_agent_telemetry_roles = \[([^\]]*)\]", code).group(1)
+    assert set(re.findall(r'"(roles/[A-Za-z.]+)"', roles)) == {
+        "roles/logging.logWriter",
+        "roles/monitoring.metricWriter",
+        "roles/cloudtrace.agent",
+    }
+    assert set(re.findall(r'"(roles/[A-Za-z.]+)"', code)) == {
+        "roles/logging.logWriter",
+        "roles/monitoring.metricWriter",
+        "roles/cloudtrace.agent",
+        "roles/iam.serviceAccountTokenCreator",
+    }, "agent accounts must not get any read or admin role"
+    body = {name: b for rtype, name, b in _tf_blocks(FACTORY_TF.read_text(), "resource")}["factory_agent_telemetry"]
+    assert "var.enable_agent_factory && var.factory_agent_telemetry ?" in body
+    assert "project  = local.factory_project_id" in body
+    # Both kinds of agent account (team x agent, and the legacy per-agent ones) export as themselves.
+    assert "google_service_account.factory_identity[k].email" in code
+    assert "google_service_account.factory_agent[k].email" in code
+    for env in ("dev", "prd"):
+        unit = (REPO_ROOT / f"infrastructure/live/{env}/layer-3-security/terragrunt.hcl").read_text()
+        assert "factory_agent_telemetry = try(local.factory_hub.vm.agent_telemetry, true)" in unit
 
 
 def test_legacy_role_addresses_move_instead_of_being_destroyed():

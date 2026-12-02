@@ -10,15 +10,19 @@
 #   scion-version, scion-sha256 (optional pin of the linux archive), hub-name, admin-emails (comma
 #   separated), iap-audience, factory-project, model-project, model-location, update-policy,
 #   default-identity-mode, default-harness-config, harness-image (Artifact Registry digest ref),
-#   harness-local-image, internal-ca-pem.
+#   harness-local-image, shell-image (Artifact Registry digest ref), shell-local-image,
+#   agent-telemetry (cloud|off), internal-ca-pem.
 #
 # What it reproduces from Scion's single-node installer (scripts/single-node-vm/deploy.sh at the
 # pinned release): Docker + the `scion` user (cloud-init.yaml), the checksum-verified release in the
 # versioned layout /opt/scion/{releases/<tag>,current,previous} (scion-layout.sh), hub.env with a
 # session secret generated once on the VM, settings.yaml in proxy (IAP) auth mode, the systemd unit,
-# and the hub-scoped GOOGLE_CLOUD_PROJECT / GOOGLE_CLOUD_LOCATION env vars. What it does not do: no
-# network resources (layer 2), no IAM (layer 3), no image builds (Cloud Build); the harness image is
-# pulled by digest from Artifact Registry and only gets the internal CA added in a local layer.
+# and the hub-scoped GOOGLE_CLOUD_PROJECT / GOOGLE_CLOUD_LOCATION env vars. What it adds: the hub's
+# telemetry defaults (agents export to Cloud Logging/Monitoring/Trace in the factory project, the
+# hub logs to Cloud Logging, so the hub UI's Logs and Metrics tabs have data). What it does not do:
+# no network resources (layer 2), no IAM (layer 3), no image builds (Cloud Build); the harness and
+# shell images are pulled by digest from Artifact Registry and only get the internal CA added in a
+# local layer.
 set -euo pipefail
 umask 022
 
@@ -51,8 +55,12 @@ IDENTITY_MODE="$(md default-identity-mode)"
 DEFAULT_HARNESS="$(md default-harness-config)"
 HARNESS_IMAGE="$(md_opt harness-image)"
 HARNESS_LOCAL="$(md_opt harness-local-image)"
+SHELL_IMAGE="$(md_opt shell-image)"
+SHELL_LOCAL="$(md_opt shell-local-image)"
+AGENT_TELEMETRY="$(md_opt agent-telemetry)"
 CA_PEM="$(md_opt internal-ca-pem)"
 MODEL_LOCATION="${MODEL_LOCATION:-global}"
+AGENT_TELEMETRY="${AGENT_TELEMETRY:-off}"
 
 # Everything below lands in files, SQL or shell words: validate the shapes first.
 [[ "$SCION_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(preview|rc)\.[0-9]+)?$ ]] || fail "scion-version '$SCION_VERSION' is not a release tag"
@@ -65,8 +73,12 @@ MODEL_LOCATION="${MODEL_LOCATION:-global}"
 [[ "$UPDATE_POLICY" =~ ^(disabled|notify|auto)$ ]] || fail "update-policy is invalid"
 [[ "$IDENTITY_MODE" =~ ^(block|assign|passthrough)$ ]] || fail "default-identity-mode is invalid"
 [[ "$DEFAULT_HARNESS" =~ ^[a-z0-9-]+$ ]] || fail "default-harness-config is invalid"
-[[ -z "$HARNESS_IMAGE" || "$HARNESS_IMAGE" =~ ^[a-z0-9-]+-docker\.pkg\.dev/[a-z0-9-]+/[a-z0-9-]+/[a-z0-9-]+@sha256:[0-9a-f]{64}$ ]] || fail "harness-image must be an Artifact Registry digest reference"
+readonly AR_DIGEST_RE='^[a-z0-9-]+-docker\.pkg\.dev/[a-z0-9-]+/[a-z0-9-]+/[a-z0-9-]+@sha256:[0-9a-f]{64}$'
+[[ -z "$HARNESS_IMAGE" || "$HARNESS_IMAGE" =~ $AR_DIGEST_RE ]] || fail "harness-image must be an Artifact Registry digest reference"
 [[ -z "$HARNESS_LOCAL" || "$HARNESS_LOCAL" =~ ^[a-z0-9-]+$ ]] || fail "harness-local-image is invalid"
+[[ -z "$SHELL_IMAGE" || "$SHELL_IMAGE" =~ $AR_DIGEST_RE ]] || fail "shell-image must be an Artifact Registry digest reference"
+[[ -z "$SHELL_LOCAL" || "$SHELL_LOCAL" =~ ^[a-z0-9-]+$ ]] || fail "shell-local-image is invalid"
+[[ "$AGENT_TELEMETRY" =~ ^(cloud|off)$ ]] || fail "agent-telemetry must be cloud or off"
 IFS=',' read -r -a ADMINS <<< "$ADMIN_EMAILS"
 for admin in "${ADMINS[@]}"; do
   [[ "$admin" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$ ]] || fail "admin-emails has an invalid entry"
@@ -196,6 +208,28 @@ admins_yaml=""
 for admin in "${ADMINS[@]}"; do
   admins_yaml+="      - \"${admin}\""$'\n'
 done
+# Telemetry defaults for every agent of the hub (projects keep "Use hub default"): sciontool in each
+# container exports to Cloud Logging, Monitoring and Trace in the factory project with the agent's
+# own service account (layer 3 grants the writer roles), and the gemini-cli provisioner points the
+# harness's native OTel at sciontool's local collector. cloud_logging sends the hub's own logs to
+# Cloud Logging. The hub UI reads both back with the hub's account (layer 3 grants the viewers).
+# Prompts are never exported (the provisioner sets logPrompts false; the event is filtered too).
+# agent-telemetry=off writes no telemetry block (Scion's defaults: no cloud export).
+telemetry_yaml=""
+if [[ "$AGENT_TELEMETRY" == "cloud" ]]; then
+  telemetry_yaml="telemetry:
+  enabled: true
+  cloud:
+    enabled: true
+    provider: gcp
+    gcp_project_id: \"${FACTORY_PROJECT}\"
+    cloud_logging: true
+  filter:
+    events:
+      exclude:
+        - \"agent.user.prompt\"
+"
+fi
 settings="# Managed by Esmeralda (layer 5 factories/scion-hub). Rewritten when its Terraform inputs change.
 schema_version: \"1\"
 default_harness_config: ${DEFAULT_HARNESS}
@@ -203,7 +237,7 @@ image_registry: \"localhost/scion\"
 # Fail closed: agents get no GCP identity unless their project assigns a factory role service
 # account (assign mode; the hub holds roles/iam.serviceAccountTokenCreator on each).
 default_gcp_identity_mode: ${IDENTITY_MODE}
-server:
+${telemetry_yaml}server:
   hub:
     hub_name: \"${HUB_NAME}\"
 ${admins_yaml:+    admin_emails:
@@ -299,40 +333,49 @@ else
   log "WARNING: no hub_id in /healthz; hub env vars not seeded"
 fi
 
-# --- 10. Harness image: pulled by digest, plus the internal CA in a local layer -------------------
-# The built-in harness-config resolves its image against image_registry localhost/scion, so the
-# digest-pinned Artifact Registry image is re-tagged there. Certificates never live in images
-# built by CI: the CA (a layer-3 output) is added here, at deploy time.
-if [[ -n "$HARNESS_IMAGE" && -n "$HARNESS_LOCAL" ]]; then
+# --- 10. Harness and shell images: pulled by digest, plus the internal CA in a local layer ---------
+# The built-in harness-configs resolve their images against image_registry localhost/scion, so the
+# digest-pinned Artifact Registry images are re-tagged there: the harness as the gemini-cli
+# harness-config's image, the shell image as scion-base (the stock `shell` harness-config's image,
+# used by the approvers' execution containers). Certificates never live in images built by CI: the
+# CA (a layer-3 output) is added here, at deploy time.
+# local_image DIGEST_REF LOCAL_NAME
+local_image() {
+  local image="$1" name="$2" ca_sum want have registry token ctx short
   ca_sum="$(printf '%s' "$CA_PEM" | sha256sum | cut -d' ' -f1)"
-  want="${HARNESS_IMAGE} ca:${ca_sum}"
-  have="$(docker image inspect -f '{{ index .Config.Labels "dev.esmeralda.source" }}' "localhost/scion/${HARNESS_LOCAL}:latest" 2>/dev/null || true)"
-  if [[ "$have" != "$want" ]]; then
-    log "pulling ${HARNESS_IMAGE}"
-    registry="${HARNESS_IMAGE%%/*}"
-    token="$(curl -fsS -H 'Metadata-Flavor: Google' "${MD}/instance/service-accounts/default/token" \
-      | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')"
-    [[ -n "$token" ]] || fail "no access token from the metadata server"
-    printf '%s' "$token" | docker login -u oauth2accesstoken --password-stdin "https://${registry}" >/dev/null
-    docker pull -q "$HARNESS_IMAGE"
-    docker logout "https://${registry}" >/dev/null || true
-    ctx="$(mktemp -d /tmp/harness-ctx.XXXXXX)"
-    printf '%s\n' "$CA_PEM" > "$ctx/internal-ca.pem"
-    chmod 0644 "$ctx/internal-ca.pem"
-    cat > "$ctx/Dockerfile" <<EOF
-FROM ${HARNESS_IMAGE}
+  want="${image} ca:${ca_sum}"
+  have="$(docker image inspect -f '{{ index .Config.Labels "dev.esmeralda.source" }}' "localhost/scion/${name}:latest" 2>/dev/null || true)"
+  [[ "$have" == "$want" ]] && return 0
+  log "pulling ${image}"
+  registry="${image%%/*}"
+  token="$(curl -fsS -H 'Metadata-Flavor: Google' "${MD}/instance/service-accounts/default/token" \
+    | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')"
+  [[ -n "$token" ]] || fail "no access token from the metadata server"
+  printf '%s' "$token" | docker login -u oauth2accesstoken --password-stdin "https://${registry}" >/dev/null
+  docker pull -q "$image"
+  docker logout "https://${registry}" >/dev/null || true
+  ctx="$(mktemp -d /tmp/image-ctx.XXXXXX)"
+  printf '%s\n' "$CA_PEM" > "$ctx/internal-ca.pem"
+  chmod 0644 "$ctx/internal-ca.pem"
+  cat > "$ctx/Dockerfile" <<EOF
+FROM ${image}
 COPY internal-ca.pem /etc/esmeralda/internal-ca.pem
 LABEL dev.esmeralda.source="${want}"
 EOF
-    short="${HARNESS_IMAGE##*sha256:}"
-    # :latest is what the harness-config names; the hosted broker has also been seen launching the
-    # release-versioned tag (localhost/scion/<image>:<scion version>), so both point at this image.
-    DOCKER_BUILDKIT=0 docker build -q -t "localhost/scion/${HARNESS_LOCAL}:latest" \
-      -t "localhost/scion/${HARNESS_LOCAL}:${SCION_VERSION}" \
-      -t "localhost/scion/${HARNESS_LOCAL}:${short:0:12}" "$ctx" >/dev/null
-    rm -rf "$ctx"
-    log "localhost/scion/${HARNESS_LOCAL}:latest <- ${HARNESS_IMAGE}"
-  fi
+  short="${image##*sha256:}"
+  # :latest is what the harness-config names; the hosted broker has also been seen launching the
+  # release-versioned tag (localhost/scion/<image>:<scion version>), so both point at this image.
+  DOCKER_BUILDKIT=0 docker build -q -t "localhost/scion/${name}:latest" \
+    -t "localhost/scion/${name}:${SCION_VERSION}" \
+    -t "localhost/scion/${name}:${short:0:12}" "$ctx" >/dev/null
+  rm -rf "$ctx"
+  log "localhost/scion/${name}:latest <- ${image}"
+}
+if [[ -n "$HARNESS_IMAGE" && -n "$HARNESS_LOCAL" ]]; then
+  local_image "$HARNESS_IMAGE" "$HARNESS_LOCAL"
+fi
+if [[ -n "$SHELL_IMAGE" && -n "$SHELL_LOCAL" ]]; then
+  local_image "$SHELL_IMAGE" "$SHELL_LOCAL"
 fi
 
 # --- 11. Converge timer ---------------------------------------------------------------------------

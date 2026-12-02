@@ -97,13 +97,19 @@ def test_hub_identity_is_least_privilege():
         "roles/logging.logWriter",
         "roles/monitoring.metricWriter",
         "roles/cloudtrace.agent",
+        "roles/logging.viewer",
+        "roles/monitoring.viewer",
         "roles/iam.serviceAccountTokenCreator",
         "roles/artifactregistry.reader",
     }, roles
     for forbidden in ("serviceAccountAdmin", "aiplatform.user", "artifactregistry.writer", "roles/owner", "roles/editor"):
         assert forbidden not in clean
+    # The hub UI's read roles (Logs and Metrics tabs) follow the telemetry toggle and stay read-only.
+    assert 'var.factory_agent_telemetry ? ["roles/logging.viewer", "roles/monitoring.viewer"] : []' in clean
+    for broad in ("logging.admin", "logging.privateLogViewer", "monitoring.editor", "monitoring.admin"):
+        assert broad not in clean
     # Token creator is granted per agent account, never project-wide.
-    project_roles = re.search(r"factory_hub_project_roles = \[([^\]]*)\]", clean).group(1)
+    project_roles = re.search(r"factory_hub_project_roles = concat\((.*?)\n  \)", clean, re.S).group(1)
     assert "serviceAccountTokenCreator" not in project_roles
     token_creator = _resources(HUB_TF.read_text())[("google_service_account_iam_member", "factory_hub_vm_token_creator")]
     assert "google_service_account.factory_agent[each.key].name" in token_creator
@@ -208,6 +214,7 @@ def test_proxy_is_iap_only_and_runs_a_digest():
     variables = {g[0]: b for g, b in _blocks((MODULE / "variables.tf").read_text(), r'variable\s+"([^"]+)"')}
     assert "^(user|group):" in variables["iap_members"]
     assert 'local.image_by_digest["harness"]' in resources[("google_compute_instance", "hub")]
+    assert 'local.image_by_digest["shell"]' in resources[("google_compute_instance", "hub")]
 
 
 def test_release_pin_rejects_moving_channels():
@@ -230,6 +237,83 @@ def test_converge_script_verifies_the_release_and_never_trusts_unverified_input(
     assert "@sha256:" in script, "the harness is pulled by digest only"
 
 
+def test_converge_script_provides_scion_base_from_a_digest_pinned_shell_image():
+    """The stock `shell` harness runs localhost/scion/scion-base: converge.sh tags it from a digest."""
+    script = (MODULE / "converge.sh").read_text()
+    assert 'SHELL_IMAGE="$(md_opt shell-image)"' in script
+    assert '"$SHELL_IMAGE" =~ $AR_DIGEST_RE' in script and '"$HARNESS_IMAGE" =~ $AR_DIGEST_RE' in script
+    assert "@sha256:[0-9a-f]{64}$" in script
+    assert 'local_image "$HARNESS_IMAGE" "$HARNESS_LOCAL"' in script
+    assert 'local_image "$SHELL_IMAGE" "$SHELL_LOCAL"' in script
+    # Both local names the broker resolves: :latest and the release-versioned tag.
+    assert '-t "localhost/scion/${name}:latest"' in script
+    assert '-t "localhost/scion/${name}:${SCION_VERSION}"' in script
+    variables = {g[0]: b for g, b in _blocks((MODULE / "variables.tf").read_text(), r'variable\s+"([^"]+)"')}
+    assert re.search(r'default\s*=\s*"scion-base"', variables["shell_local_image"])
+    vm = _resources(_module_code())[("google_compute_instance", "hub")]
+    assert 'shell-image            = var.shell_image == "" ? "" : local.image_by_digest["shell"]' in vm
+
+
+def test_converge_script_renders_hub_telemetry_for_the_ui():
+    """settings.yaml turns on GCP telemetry in the factory project (Logs/Metrics tabs), never prompts."""
+    script = (MODULE / "converge.sh").read_text()
+    assert 'AGENT_TELEMETRY="$(md_opt agent-telemetry)"' in script
+    assert '"$AGENT_TELEMETRY" =~ ^(cloud|off)$' in script
+    block = script[script.index('telemetry_yaml="telemetry:') :]
+    block = block[: block.index('"\nfi')]
+    for line in (
+        "enabled: true",
+        "provider: gcp",
+        'gcp_project_id: \\"${FACTORY_PROJECT}\\"',
+        "cloud_logging: true",
+        '- \\"agent.user.prompt\\"',
+    ):
+        assert line in block, line
+    assert "logPrompts" not in block and "log_prompts" not in block
+    assert "${telemetry_yaml}server:" in script
+    # The hub (and its Cloud Logging/Monitoring queries) uses the factory project.
+    assert "SCION_GCP_PROJECT_ID=${FACTORY_PROJECT}" in script
+    vm = _resources(_module_code())[("google_compute_instance", "hub")]
+    assert 'agent-telemetry        = var.agent_telemetry ? "cloud" : "off"' in vm
+    variables = {g[0]: b for g, b in _blocks((MODULE / "variables.tf").read_text(), r'variable\s+"([^"]+)"')}
+    assert re.search(r"default\s*=\s*true", variables["agent_telemetry"])
+
+
+@pytest.mark.skipif(not shutil.which("bash"), reason="bash not available")
+def test_converge_script_renders_valid_settings_yaml(tmp_path: pathlib.Path):
+    """Render the settings.yaml block of converge.sh with sample inputs and parse it."""
+    import yaml
+
+    script = (MODULE / "converge.sh").read_text()
+    start = script.index('admins_yaml=""')
+    end = script.index('settings_file="$SCION_HOME/.scion/settings.yaml"')
+    snippet = tmp_path / "render.sh"
+    for telemetry in ("cloud", "off"):
+        snippet.write_text(
+            "set -euo pipefail\n"
+            "ADMINS=(alice@example.com)\nDEFAULT_HARNESS=gemini-cli\nIDENTITY_MODE=block\n"
+            "HUB_NAME=factory\nUPDATE_POLICY=disabled\nINSTALL_ROOT=/opt/scion\nSCION_HOME=/home/scion\n"
+            "IAP_AUDIENCE=/projects/1/locations/r/services/s\nFACTORY_PROJECT=example-factory-project\n"
+            f"AGENT_TELEMETRY={telemetry}\n" + script[start:end] + '\nprintf "%s" "$settings"\n'
+        )
+        rendered = yaml.safe_load(subprocess.run(["bash", str(snippet)], check=True, capture_output=True, text=True).stdout)
+        assert rendered["server"]["auth"]["mode"] == "proxy"
+        assert rendered["server"]["hub"]["admin_emails"] == ["alice@example.com"]
+        if telemetry == "off":
+            assert "telemetry" not in rendered
+            continue
+        assert rendered["telemetry"] == {
+            "enabled": True,
+            "cloud": {
+                "enabled": True,
+                "provider": "gcp",
+                "gcp_project_id": "example-factory-project",
+                "cloud_logging": True,
+            },
+            "filter": {"events": {"exclude": ["agent.user.prompt"]}},
+        }
+
+
 @pytest.mark.skipif(not shutil.which("bash"), reason="bash not available")
 def test_converge_script_parses():
     subprocess.run(["bash", "-n", str(MODULE / "converge.sh")], check=True)
@@ -244,6 +328,9 @@ def test_env_pins_the_release_both_images_and_matches_the_build_pipelines(env: s
     assert re.search(r'scion_sha256\s*=\s*"[0-9a-f]{64}"', vm)
     assert re.search(r'harness_image\s*=\s*"scion-gemini-cli"', vm)
     assert re.search(r'proxy_image\s*=\s*"scion-hub-iap-proxy"', vm)
+    assert re.search(r'shell_image\s*=\s*"scion-base"', vm)
+    pipeline = (REPO_ROOT / ".cloudbuild/scion-gemini-cli.yaml").read_text()
+    assert "_SHELL_IMAGE: 'scion-base'" in pipeline, "the build pushes the shell image the env deploys"
     for pipeline in ("scion-gemini-cli.yaml", "scion-hub-iap-proxy.yaml"):
         text = (REPO_ROOT / ".cloudbuild" / pipeline).read_text()
         assert f"_SCION_VERSION: '{version}'" in text, f"{pipeline} builds another Scion release than {env} pins"

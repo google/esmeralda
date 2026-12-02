@@ -41,7 +41,7 @@ variable "network_tag" {
 }
 
 variable "hub_service_account_email" {
-  description = "Service account the hub VM runs as (layer-3 output factory_hub_vm_sa_email: tokenCreator on each factory agent SA, repository-scoped Artifact Registry reader, logging/monitoring/trace writer, no model or IAM admin role)."
+  description = "Service account the hub VM runs as (layer-3 output factory_hub_vm_sa_email: tokenCreator on each factory agent SA, repository-scoped Artifact Registry reader, logging/monitoring/trace writer, logging/monitoring viewer on the factory project for the hub UI, no model or IAM admin role)."
   type        = string
 }
 
@@ -94,6 +94,24 @@ variable "harness_local_image" {
   description = "Name the VM tags the harness under in its local registry (localhost/scion/<name>:latest), i.e. the image the hub's gemini-cli harness-config runs."
   type        = string
   default     = "scion-gemini-cli"
+}
+
+variable "shell_image" {
+  description = "Esmeralda image of Scion's built-in `shell` harness (the approvers' execution containers: Scion's scion-base plus the Esmeralda toolchain) in Artifact Registry, tag (resolved to its digest at plan time) or @sha256:<digest>. Built next to the harness by `esmeralda build scion`. Empty: the VM manages no shell image."
+  type        = string
+  default     = ""
+}
+
+variable "shell_local_image" {
+  description = "Name the VM tags the shell image under in its local registry (localhost/scion/<name>:latest and :<scion version>): the image the stock `shell` harness-config runs."
+  type        = string
+  default     = "scion-base"
+}
+
+variable "agent_telemetry" {
+  description = "Turns on the hub's telemetry defaults (settings.yaml `telemetry`): agents export logs, metrics and traces to Cloud Logging, Monitoring and Trace in the factory project with their own service account (layer 3 grants the writer roles), gemini-cli's native telemetry goes to the in-container collector, and the hub writes its own logs to Cloud Logging. The hub UI's Logs and Metrics tabs read them back (layer 3 grants the hub the viewer roles). Prompts are never exported."
+  type        = bool
+  default     = true
 }
 
 variable "proxy_image" {

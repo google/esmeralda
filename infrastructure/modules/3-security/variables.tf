@@ -218,6 +218,12 @@ variable "factory_run_service_agent" {
   default     = ""
 }
 
+variable "factory_agent_telemetry" {
+  description = "Agent factory telemetry (env.yaml integrations.scion.hub.vm.agent_telemetry): each factory agent account gets logging.logWriter, monitoring.metricWriter and cloudtrace.agent on the factory project (sciontool exports the agent's logs, metrics and traces as the agent), and the hub accounts get logging.viewer and monitoring.viewer there (the hub UI's Logs and Metrics tabs). Only when enable_agent_factory."
+  type        = bool
+  default     = true
+}
+
 variable "factory_runtime" {
   description = "Agent factory runtime (env.yaml integrations.scion.runtime): \"vm\" (single-node hub, the only wired path) or \"gke\" (not wired yet: fails the plan when enable_agent_factory is true)."
   type        = string
