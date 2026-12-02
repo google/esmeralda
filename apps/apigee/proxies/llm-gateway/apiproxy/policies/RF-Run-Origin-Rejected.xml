@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+  Copyright 2026 Google LLC
+  Licensed under the Apache License, Version 2.0.
+-->
+<RaiseFault name="RF-Run-Origin-Rejected" continueOnError="false" enabled="true">
+  <DisplayName>RF-Run-Origin-Rejected</DisplayName>
+  <!-- run_origin_mode = enforce: a factory call whose declared payer, cost centre or run headers
+       don't match the catalog is refused (and logged with billing.status = rejected). -->
+  <FaultResponse>
+    <Set>
+      <StatusCode>403</StatusCode>
+      <Payload contentType="application/json">{"error":"run_origin_rejected","reason":"{llmgw.run_origin.reason}"}</Payload>
+    </Set>
+  </FaultResponse>
+  <IgnoreUnresolvedVariables>true</IgnoreUnresolvedVariables>
+</RaiseFault>

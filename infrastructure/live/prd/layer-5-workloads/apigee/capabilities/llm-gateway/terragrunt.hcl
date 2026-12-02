@@ -132,4 +132,23 @@ inputs = {
     dependency.projects.outputs.ai_coe_agents_project_id,
   ]
   allowed_locations = distinct([local.env.region, "global"])
+
+  # Agent factory run origin (env.yaml attribution.run_origin): JS-Validate-Run-Origin checks the
+  # factory callers' X-Esmeralda-* run headers. The payer of each factory service account is its
+  # catalog principal_teams row (refs to the layer-3 accounts), never a header; owner_team is the
+  # agent's owner (catalog factory_agents), recorded as the usage record's workload.team.
+  run_origin_mode = local.factory_enabled ? try(local.env.attribution.run_origin, "off") : "off"
+  caller_teams = local.factory_enabled ? {
+    for principal, rows in {
+      for row in try(local.env.catalog_attribution.principal_teams, []) :
+      lookup(merge(
+        { for name, email in try(dependency.security.outputs.factory_agent_emails, {}) : "layer-3-security:factory_${replace(name, "-", "_")}_sa_email" => email },
+        { for key, email in try(dependency.security.outputs.factory_identity_emails, {}) : "layer-3-security:factory_${replace(replace(key, "/", "_"), "-", "_")}_sa_email" => email },
+        ), row.principal, "") => {
+        team         = row.team
+        cost_centers = row.cost_centers
+        owner_team   = try(local.env.catalog_factory_agents[row.caller].owner_team, "")
+      }...
+    } : principal => rows[0] if principal != ""
+  } : {}
 }

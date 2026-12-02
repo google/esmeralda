@@ -133,6 +133,59 @@ def test_contract_rejects(record, usage_validator):
     assert not usage_validator.is_valid(record)
 
 
+# ---- agent factory run origin (billing, run) ---------------------------------------------------
+
+BILLING = {
+    "team": "esmeralda-contributors",
+    "cost_center": "cc-esmeralda-contributors",
+    "cost_center_defaulted": False,
+    "status": "catalog_checked",
+    "source": "principal",
+}
+RUN = {
+    "origin": "trigger:github",
+    "initiated_by": "camila.rocha@example.com",
+    "root_run": "0b6f3c1e-2d4a-4c1b-9f6e-7a8b9c0d1e2f",
+    "run": "launch-7f3a",
+    "parent_run": "0b6f3c1e-2d4a-4c1b-9f6e-7a8b9c0d1e2f",
+    "agent": "esmeralda-builder",
+    "issue": "google/esmeralda#150",
+    "scion_project": "5c1d2e3f-4a5b-6c7d-8e9f-0a1b2c3d4e5f",
+}
+
+
+def test_factory_run_fields_are_additive(usage_validator):
+    record = mutate("gateway.request.json", lambda r: r.update(billing=dict(BILLING), run=dict(RUN)))
+    assert usage_validator.is_valid(record)
+    flagged = mutate(
+        "gateway.request.json",
+        lambda r: r.update(billing={"team": "esmeralda-contributors", "status": "rejected_would_be",
+                                    "reason": "payer_missing"}),
+    )
+    assert usage_validator.is_valid(flagged)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        pytest.param(lambda r: r["billing"].pop("team"), id="billing-without-team"),
+        pytest.param(lambda r: r["billing"].pop("status"), id="billing-without-status"),
+        pytest.param(lambda r: r["billing"].update(status="paid"), id="unknown-billing-status"),
+        pytest.param(lambda r: r["billing"].update(reason="Payer Missing"), id="bad-reason"),
+        pytest.param(lambda r: r["billing"].update(extra="x"), id="unknown-billing-field"),
+        pytest.param(lambda r: r["run"].update(origin="phone"), id="unknown-origin"),
+        pytest.param(lambda r: r["run"].update(root_run="has space"), id="bad-run-id"),
+        pytest.param(lambda r: r["run"].update(extra="x"), id="unknown-run-field"),
+    ],
+)
+def test_factory_run_fields_reject(change, usage_validator):
+    def apply(record):
+        record.update(billing=dict(BILLING), run=dict(RUN))
+        change(record)
+
+    assert not usage_validator.is_valid(mutate("gateway.request.json", apply))
+
+
 # ---- every record the library produces ------------------------------------------------------
 
 

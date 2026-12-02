@@ -144,3 +144,35 @@ variable "grant_vertex_access" {
   type        = bool
   default     = true
 }
+
+variable "caller_teams" {
+  description = "Agent factory callers whose run origin headers are checked (JS-Validate-Run-Origin): verified principal (service account email) => the team that pays for it (its catalog principal_teams row), that team's cost centres (the first is the default) and the team that owns the agent. Callers not listed are exempt."
+  type = map(object({
+    team         = string
+    cost_centers = list(string)
+    owner_team   = optional(string, "")
+  }))
+  default = {}
+
+  validation {
+    condition = alltrue([
+      for principal, t in var.caller_teams :
+      can(regex("^[^,=/|\\s]+$", principal)) &&
+      can(regex("^[a-z0-9][a-z0-9-]*$", t.team)) &&
+      alltrue([for cc in t.cost_centers : can(regex("^[a-z0-9][a-z0-9-]*$", cc))]) &&
+      (t.owner_team == "" || can(regex("^[a-z0-9][a-z0-9-]*$", t.owner_team)))
+    ])
+    error_message = "caller_teams keys must not contain commas, '=', '/', '|' or spaces; teams and cost centres must be lowercase names (letters, digits and dashes)."
+  }
+}
+
+variable "run_origin_mode" {
+  description = "What the gateway does with an agent factory call whose declared payer, cost centre or run headers don't match the catalog: off (no check), flag (allow, mark billing.status = rejected_would_be in the usage record) or enforce (403)."
+  type        = string
+  default     = "off"
+
+  validation {
+    condition     = contains(["off", "flag", "enforce"], var.run_origin_mode)
+    error_message = "run_origin_mode must be one of: off, flag, enforce."
+  }
+}

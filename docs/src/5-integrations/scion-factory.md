@@ -67,7 +67,7 @@ flowchart LR
 Every factory agent is **declared by the team that maintains it** in the catalog, next to that team's other entries, and implemented under [`apps/factory/agents/`](../../../apps/factory/agents/esmeralda-lead/agents.md). "Factory" is only the name of the integration, not a team. Two teams matter for every run:
 
 * **Owner team:** maintains the agent (prompts, playbook, quota). It comes from the agent's catalog declaration.
-* **Paying team:** the team that runs the factory pays for the whole run tree. Each team that uses the factory has **its own Scion project** (the billing boundary), declared in its `team.yaml` (`factory: { scion_project: <slug>, short: <team code> }`), and Layer 3 ([`factory_identities.tf`](../../../infrastructure/modules/3-security/factory_identities.tf)) creates **one GCP service account per (paying team × agent)**: `fa-<team code>-<agent code>-<env>`. Its `principal_teams` row maps it to the paying team (and its default cost centre), and the `llm-gateway` records the agent name as the workload. `esmeralda factory sync` publishes, on each team project, the agent → service account mapping (`FACTORY_SA_<AGENT>`) and `ESMERALDA_BILLED_TEAM` / `ESMERALDA_BILLED_COST_CENTER`, so the lead started in a team's project dispatches every child with that team's accounts and nobody picks service accounts by hand. Each agent lists which teams may pay for it (`allowed_payers`, default: every internal team); only those get an account for it. Rejecting runs without a declared payer at the gateway is planned and **not enforced yet**.
+* **Paying team:** the team that runs the factory pays for the whole run tree. Each team that uses the factory has **its own Scion project** (the billing boundary), declared in its `team.yaml` (`factory: { scion_project: <slug>, short: <team code> }`), and Layer 3 ([`factory_identities.tf`](../../../infrastructure/modules/3-security/factory_identities.tf)) creates **one GCP service account per (paying team × agent)**: `fa-<team code>-<agent code>-<env>`. Its `principal_teams` row maps it to the paying team (and its default cost centre), and the `llm-gateway` records the agent name as the workload. `esmeralda factory sync` publishes, on each team project, the agent → service account mapping (`FACTORY_SA_<AGENT>`) and `ESMERALDA_BILLED_TEAM` / `ESMERALDA_BILLED_COST_CENTER`, so the lead started in a team's project dispatches every child with that team's accounts and nobody picks service accounts by hand. Each agent lists which teams may pay for it (`allowed_payers`, default: every internal team); only those get an account for it. The gateways check each run's declared payer and run tree against this ([Run origin and chargeback](#run-origin-and-chargeback)); rejecting runs without a valid payer is a switch (`enforce`), off until the rollout ends.
 
 Reports join both: the payer from the service account (`principal_teams`) and the owner from the agent name (`factory_agent_owners`, a table the `iap-egress` unit loads next to `principal_teams` in the governance dataset: `agent`, `owner_team`, `owner_cost_center`). The view `vw_factory_hourly_cost` does that join per hour: calls, tokens and estimated cost by paying team, agent, owner team and model, with an optional hourly budget alert per paying team ([2.3 FinOps](../3-agentops-and-lifecycle/03-centralized-monitoring-and-dashboards.md#5-vw_factory_hourly_cost-agent-factory-hourly-cost)).
 
@@ -106,6 +106,51 @@ runtime:
 The codes keep every id within GCP's 30-character limit (team code up to 6 characters, agent code up to 8; the resolver checks the full id per environment). The four agents of the first release also keep their earlier per-agent accounts (`legacy_service_account_id`: `sa-factory-{lead,builder,reviewer,dev-tester}-<env>`, billed to the owner team) until the hub cutover; `moved` blocks carried their Terraform addresses over, so live environments never recreated them.
 
 All agents share the [`esmeralda-rules`](../../../apps/factory/agents/_shared/skills/esmeralda-rules/SKILL.md) skill, which enforces public-repository hygiene, `uv run --frozen`, and verification gates.
+
+### Run origin and chargeback
+
+A run tree (a lead and every child it starts) is billed to the team that started it, and every usage record says which run it belongs to. The proxies in the agent container add the **run origin headers** to each upstream call, and the gateways check, record and strip them:
+
+| Header | Usage record field | Root run value | Child run value |
+| :--- | :--- | :--- | :--- |
+| `X-Esmeralda-Billed-Team` | `billing.team` | project env `ESMERALDA_BILLED_TEAM` (`factory sync`) | inherited |
+| `X-Esmeralda-Cost-Center` | `billing.cost_center` | `ESMERALDA_COST_CENTER`, else `ESMERALDA_BILLED_COST_CENTER` (`factory sync`); absent: the team default | inherited |
+| `X-Esmeralda-Scion-Project` | `run.scion_project` | `SCION_PROJECT_ID` (the hub project id) | own (same project) |
+| `X-Esmeralda-Origin` | `run.origin` | `trigger[:<ESMERALDA_TRIGGER_SOURCE>]` when `SCION_TRIGGER_ID` is set; `schedule` with `ESMERALDA_ORIGIN=schedule`; `api` when `SCION_CREATOR` is a service account; `cli` with `ESMERALDA_ORIGIN=cli`; else `ui` | inherited |
+| `X-Esmeralda-Initiated-By` | `run.initiated_by` | `SCION_CREATOR` (else `trigger:<id>` / `schedule:<ESMERALDA_SCHEDULE>`) | inherited |
+| `X-Esmeralda-Root-Run` | `run.root_run` | `SCION_AGENT_ID` | inherited |
+| `X-Esmeralda-Run` | `run.run` | `SCION_LAUNCH_ID` (else `SCION_AGENT_ID`) | own |
+| `X-Esmeralda-Parent-Run` | `run.parent_run` | — | the parent's `SCION_AGENT_ID` |
+| `X-Esmeralda-Agent` | `run.agent` | template env `ESMERALDA_AGENT` | own |
+| `X-Esmeralda-Issue` | `run.issue` | `ESMERALDA_ISSUE` (optional) | inherited |
+
+A child inherits through one env var: the parent prints it with `python3 mcp_oidc_proxy.py --print-child-context` and starts the child with `scion start ... --env ESMERALDA_ROOT_CONTEXT=<value>` (base64url JSON of the inherited fields plus `parent_run`). Values that don't match the [usage contract](../3-agentops-and-lifecycle/05-usage-telemetry-contract.md) are dropped by the proxy, never sent. The MCP proxy (`integrations/scion/mcp/mcp_oidc_proxy.py`) sends these headers today; the model-call proxy of the harness image follows in a separate change, and until then its calls carry no run headers (the gateway flags them as `payer_missing`).
+
+**The payer can't be forged.** Everything in the container (env vars, proxies) is under the agent's control, so the gateways never take the payer from a header: `billing.team` is always the paying team of the **verified service account** (its catalog `principal_teams` row; each `fa-<team>-<agent>-<env>` account belongs to exactly one paying team). The declared values are checked against it, by the Apigee `llm-gateway` (`JS-Validate-Run-Origin`, [details](../2-workloads-and-catalog/04-apigee-partner-gateway.md#agent-factory-run-origin-headers)) for model calls and by Envoy (`usage.lua`) for MCP calls:
+
+* `X-Esmeralda-Billed-Team` must equal that team; `X-Esmeralda-Cost-Center` must be one of its cost centres;
+* `X-Esmeralda-Run` or `X-Esmeralda-Root-Run` must be present, and every run header well formed (`X-Esmeralda-Agent` must also match the calling agent at the `llm-gateway`);
+* callers that are not factory service accounts are exempt.
+
+One switch per environment, `attribution.run_origin` in `env.yaml` (dev: `flag`, prd: `off`), sets what a failed check does in both gateways:
+
+| Mode | Failed check | Usage record |
+| :--- | :--- | :--- |
+| `off` | nothing is checked | no `billing` / `run` (`caller.team` is still recorded) |
+| `flag` | the call goes through | `billing.status = rejected_would_be`, `billing.reason` (e.g. `payer_mismatch`) |
+| `enforce` | `403 {"error":"run_origin_rejected","reason":...}` | `billing.status = rejected` |
+
+A call that passes is recorded with `billing.status = catalog_checked`, its `run.*` fields and `caller.team`; at the `llm-gateway` also `workload.team` (the agent's owner team) and `gen_ai.conversation.id` (the run id), so calls group by run. Both gateways strip the run headers before forwarding (Envoy keeps `X-Esmeralda-Cost-Center`, which the MCP servers' caller guard checks). `usage_events` exposes the fields as `billing_team`, `billing_cost_center`, `billing_status`, `billing_reason`, `run_origin`, `run_initiated_by`, `run_root`, `run_id`, `run_parent`, `run_agent`, `run_issue` and `run_scion_project`.
+
+**Daily reconciliation.** The run tree itself is declared, so `esmeralda factory reconcile` compares a day's records with the hub's own record of the same runs: the agents of each team project (deleted ones included), their creator, labels and immutable `ancestry` (`ancestry[0]` is the root user, `ancestry[1]` the root agent, the last entry the parent):
+
+```bash
+uv run --frozen esmeralda factory reconcile --env dev                    # yesterday, live hub + BigQuery
+uv run --frozen esmeralda factory reconcile --env dev --day 2026-12-01 --json
+uv run --frozen esmeralda factory reconcile --env dev --hub-file agents.json --usage-file runs.json
+```
+
+It reports `root_unknown`, `root_not_a_root`, `parent_unknown`, `parent_outside_tree`, `project_mismatch`, `payer_mismatch` (against the catalog team of the root agent's project), `initiator_mismatch` (against the root agent's creator), `origin_trigger_unlabelled` and `origin_api_not_a_service`, and exits `3` when it finds any. It is read only. It reaches the hub the same way as `factory status` (`--auth`) and reads `usage_events` with your Application Default Credentials; `--hub-file` / `--usage-file` take exports instead (for a scheduled run that can't open the IAP-protected hub yet). Run it daily, before the hub purges deleted agents, and move `run_origin` to `enforce` after a clean week.
 
 ### Turning the integration on (`integrations` in `env.yaml`)
 
@@ -149,7 +194,7 @@ With it on, layer 1 creates the factory project (`<prefix>-factory-<suffix>`), l
 | [`infrastructure/modules/5-workloads/factories/scion-hub-vm/`](../../../infrastructure/modules/5-workloads/factories/scion-hub-vm/README.md) | Terraform module for the single-node hub (`runtime = "vm"`): Shielded VM with no external IP and a separate data disk, checksum-verified pinned Scion release, IAP proxy auth, digest-pinned harness image, and the Cloud Run IAP proxy. Live unit `layer-5-workloads/factories/scion-hub`. |
 | [`apps/factory/agents/`](../../../apps/factory/agents/esmeralda-lead/agents.md) | One directory per factory agent (`scion-agent.yaml`, `system-prompt.md`, `agents.md`), each declared by its owner team in `catalog/teams/<team>/factory/<agent>.yaml`, plus the shared [`esmeralda-rules`](../../../apps/factory/agents/_shared/skills/esmeralda-rules/SKILL.md) skill in `_shared/skills/`. |
 | [`packages/esmeralda/src/esmeralda/ops/factory.py`](../../../packages/esmeralda/src/esmeralda/ops/factory.py) | `esmeralda factory status \| sync \| start`: reads the catalog's `factory_agents` and `factory_projects` and the hub's Terraform outputs, reports drift per team Scion project, and syncs it idempotently (env vars, billed team, agent → service account mapping, service account registration, Assign mode, the `esmeralda-rules` skill, one template per agent). Never starts agents, except `start` (one run). Hub REST client in [`ops/scion_hub.py`](../../../packages/esmeralda/src/esmeralda/ops/scion_hub.py). |
-| [`integrations/scion/mcp/`](../../../integrations/scion/mcp/README.md) | Zero-dependency Python localhost proxy (`mcp_oidc_proxy.py` on `127.0.0.1:8788`) bridging Gemini CLI Streamable HTTP MCP calls to Esmeralda's Envoy gateway adapter (`token = "none"`) with per-service OIDC ID tokens, `X-Esmeralda-Billed-Team`, and `X-Esmeralda-Cost-Center` headers—zero Apigee dependency for internal MCPs. |
+| [`integrations/scion/mcp/`](../../../integrations/scion/mcp/README.md) | Zero-dependency Python localhost proxy (`mcp_oidc_proxy.py` on `127.0.0.1:8788`) bridging Gemini CLI Streamable HTTP MCP calls to Esmeralda's Envoy gateway adapter (`token = "none"`) with per-service OIDC ID tokens and the [run origin headers](#run-origin-and-chargeback) (`X-Esmeralda-Billed-Team`, `X-Esmeralda-Cost-Center`, `X-Esmeralda-Run`, ...)—zero Apigee dependency for internal MCPs. |
 | [`integrations/scion/triggers/`](../../../integrations/scion/triggers/README.md) | Least-privilege GitHub App setup guide, declarative event triggers (`issue-labeled-builder.yaml`, `pr-opened-reviewer.yaml`), recurring schedule (`weekly-docs-auditor.yaml`), and offline schema/safety validator (`validate_triggers.py`). |
 | [`integrations/scion/approved-commands/`](../../../integrations/scion/approved-commands/README.md) | Scion `hub.command_requests` workflow and declarative command contract (`policy.yaml`) so `esmeralda-dev-tester` proposes `dev` `build`/`apply`/`verify` commands for interactive human approval (never holding `dev` or `prd` credentials). |
 | [`infrastructure/modules/5-workloads/factories/scion-gke/`](../../../infrastructure/modules/5-workloads/factories/scion-gke/README.md) | Terraform module provisioning a private GKE Autopilot cluster on Esmeralda's Shared VPC with per-role Workload Identity bindings and reference `gvisor` + Envoy sidecar + Dataplane V2 `NetworkPolicy` manifests. |
@@ -248,6 +293,8 @@ uv run --frozen pytest integrations/scion/mcp/test_mcp_oidc_proxy.py
 uv run --frozen pytest integrations/scion/triggers/validate_triggers.py
 uv run --frozen pytest tests/security/test_factory_identities.py
 uv run --frozen --package esmeralda --extra dev pytest packages/esmeralda/tests/test_factory.py
+uv run --frozen --package esmeralda --extra dev pytest packages/esmeralda/tests/test_factory_reconcile.py
+uv run --frozen --package esmeralda --extra dev pytest tests/apigee/test_run_origin.py tests/gateway/test_run_origin.py
 ```
 
 ---

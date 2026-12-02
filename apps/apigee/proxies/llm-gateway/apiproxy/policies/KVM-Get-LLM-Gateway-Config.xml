@@ -53,4 +53,14 @@
       <Parameter>quota_timeunit</Parameter>
     </Key>
   </Get>
+  <Get assignTo="llmgw.caller_teams">
+    <Key>
+      <Parameter>caller_teams</Parameter>
+    </Key>
+  </Get>
+  <Get assignTo="llmgw.run_origin_mode">
+    <Key>
+      <Parameter>run_origin_mode</Parameter>
+    </Key>
+  </Get>
 </KeyValueMapOperations>

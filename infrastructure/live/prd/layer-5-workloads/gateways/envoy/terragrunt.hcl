@@ -32,6 +32,10 @@ locals {
   image_name   = "envoy-gateway"
   image_digest = lookup(lookup(local.env_vars.locals, "image_digests", {}), local.image_name, "")
   image_ref    = local.image_digest != "" ? "${local.image_name}@${local.image_digest}" : "${local.image_name}:${local.env_vars.locals.container_tag}"
+
+  # Agent factory integration (env.yaml integrations.enabled contains "scion"): its service accounts'
+  # MCP calls carry run origin headers, checked in attribution.run_origin mode (usage.lua).
+  factory_enabled = contains(try(local.env_vars.locals.integrations.enabled, []), "scion")
 }
 
 terraform {
@@ -68,9 +72,11 @@ dependency "networking" {
 dependency "security" {
   config_path = "../../../layer-3-security"
   mock_outputs = {
-    envoy_sa_email       = "sa-esmeralda-envoy-mock@mock.iam.gserviceaccount.com"
-    test_vm_sa_email     = "sa-test-vm-mock@mock.iam.gserviceaccount.com"
-    mcp_invoker_sa_email = "sa-mcp-invoker-mock@mock.iam.gserviceaccount.com"
+    envoy_sa_email          = "sa-esmeralda-envoy-mock@mock.iam.gserviceaccount.com"
+    test_vm_sa_email        = "sa-test-vm-mock@mock.iam.gserviceaccount.com"
+    mcp_invoker_sa_email    = "sa-mcp-invoker-mock@mock.iam.gserviceaccount.com"
+    factory_agent_emails    = {}
+    factory_identity_emails = {}
   }
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
   mock_outputs_merge_strategy_with_state  = "shallow"
@@ -221,4 +227,22 @@ inputs = {
       }
     ][0]
   }
+
+  # Agent factory run origin (env.yaml attribution.run_origin): usage.lua checks the factory service
+  # accounts' X-Esmeralda-* run headers. The payer is each account's catalog principal_teams row
+  # (refs to the layer-3 accounts), never a header. Same rows as the llm-gateway unit.
+  run_origin_mode = local.factory_enabled ? try(local.env_vars.locals.attribution.run_origin, "off") : "off"
+  caller_teams = local.factory_enabled ? {
+    for principal, rows in {
+      for row in try(local.env_vars.locals.catalog_attribution.principal_teams, []) :
+      lower(lookup(merge(
+        { for name, email in try(dependency.security.outputs.factory_agent_emails, {}) : "layer-3-security:factory_${replace(name, "-", "_")}_sa_email" => email },
+        { for key, email in try(dependency.security.outputs.factory_identity_emails, {}) : "layer-3-security:factory_${replace(replace(key, "/", "_"), "-", "_")}_sa_email" => email },
+        ), row.principal, "")) => {
+        team         = row.team
+        cost_centers = row.cost_centers
+        owner_team   = try(local.env_vars.locals.catalog_factory_agents[row.caller].owner_team, "")
+      }...
+    } : principal => rows[0] if principal != ""
+  } : {}
 }

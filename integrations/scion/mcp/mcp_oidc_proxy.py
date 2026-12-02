@@ -22,7 +22,9 @@ while this proxy handles:
 * Internal CA verification via ``ESMERALDA_CA_CERT_PATH``
 * Per-target-audience Google OIDC ID tokens (``format=full``, ``aud = https://<service>.<domain>``)
   fetched from the GCE/Scion metadata server and cached with JWT ``exp``-aware pre-expiry refresh
-* Attribution header injection (``X-Esmeralda-Billed-Team``, ``X-Esmeralda-Cost-Center``)
+* Run origin header injection for agent factory chargeback (``X-Esmeralda-Billed-Team``,
+  ``X-Esmeralda-Cost-Center``, ``X-Esmeralda-Run``, ``X-Esmeralda-Root-Run``, ``X-Esmeralda-Origin``
+  ...), computed once at start from the Scion and ``ESMERALDA_*`` environment (see :class:`RunContext`)
 * Unbuffered SSE and Streamable HTTP chunked response passthrough
 
 Standard library only — zero third-party dependencies.
@@ -91,6 +93,168 @@ class TokenFetchError(RuntimeError):
     """Raised when an OIDC ID token cannot be fetched from the metadata server."""
 
 
+# ---- run origin (agent factory chargeback) -----------------------------------------------------
+#
+# Every upstream request carries the run's origin, so the gateway can record who pays for it and
+# which run tree it belongs to. The gateway never trusts the payer header: it checks it against the
+# team of the verified service account (catalog principal_teams) and strips all of these headers
+# before the request reaches the MCP server (X-Esmeralda-Cost-Center excepted: the caller guard
+# reads it). See docs/src/5-integrations/scion-factory.md, "Run origin and chargeback".
+
+ROOT_CONTEXT_ENV = "ESMERALDA_ROOT_CONTEXT"
+
+# RunContext field -> upstream header.
+RUN_HEADERS: tuple[tuple[str, str], ...] = (
+    ("billed_team", "X-Esmeralda-Billed-Team"),
+    ("cost_center", "X-Esmeralda-Cost-Center"),
+    ("scion_project", "X-Esmeralda-Scion-Project"),
+    ("origin", "X-Esmeralda-Origin"),
+    ("initiated_by", "X-Esmeralda-Initiated-By"),
+    ("root_run", "X-Esmeralda-Root-Run"),
+    ("run", "X-Esmeralda-Run"),
+    ("parent_run", "X-Esmeralda-Parent-Run"),
+    ("agent", "X-Esmeralda-Agent"),
+    ("issue", "X-Esmeralda-Issue"),
+)
+
+# Fields a child run inherits from its root through ESMERALDA_ROOT_CONTEXT (plus parent_run).
+INHERITED_FIELDS: tuple[str, ...] = ("billed_team", "cost_center", "origin", "initiated_by", "root_run", "issue")
+
+_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,127}$")
+_RUN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+_ORIGIN_RE = re.compile(r"^(ui|cli|api|schedule|trigger(:[a-z0-9][a-z0-9_.-]{0,62})?)$")
+_ISSUE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,127}$")
+# Printable ASCII only: the value travels in an HTTP header.
+_INITIATOR_RE = re.compile(r"^[\x21-\x7e][\x20-\x7e]{0,255}$")
+
+_RUN_FIELD_PATTERNS: dict[str, re.Pattern[str]] = {
+    "billed_team": _NAME_RE,
+    "cost_center": _NAME_RE,
+    "scion_project": _RUN_ID_RE,
+    "origin": _ORIGIN_RE,
+    "initiated_by": _INITIATOR_RE,
+    "root_run": _RUN_ID_RE,
+    "run": _RUN_ID_RE,
+    "parent_run": _RUN_ID_RE,
+    "agent": _NAME_RE,
+    "issue": _ISSUE_RE,
+}
+
+
+def _valid(field: str, value: object) -> str | None:
+    """Return ``value`` stripped when it matches the field's contract pattern, else ``None``."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return value if value and _RUN_FIELD_PATTERNS[field].fullmatch(value) else None
+
+
+def decode_root_context(raw: str) -> dict[str, str]:
+    """Decode ``ESMERALDA_ROOT_CONTEXT`` (base64url JSON object); invalid fields are dropped.
+
+    Never raises: a malformed context means "no inherited values", so the run reports itself as a root.
+    """
+    raw = (raw or "").strip()
+    if not raw:
+        return {}
+    try:
+        decoded = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        logger.warning("Ignoring malformed %s", ROOT_CONTEXT_ENV)
+        return {}
+    if not isinstance(decoded, dict):
+        return {}
+    out: dict[str, str] = {}
+    for field in (*INHERITED_FIELDS, "parent_run"):
+        value = _valid(field, decoded.get(field))
+        if value is not None:
+            out[field] = value
+    return out
+
+
+def derive_origin(env: Mapping[str, str]) -> str:
+    """What started the root run: trigger[:<source>], schedule, api, cli or ui (design: section 3)."""
+    explicit = env.get("ESMERALDA_ORIGIN", "").strip().lower()
+    if env.get("SCION_TRIGGER_ID", "").strip():
+        source = env.get("ESMERALDA_TRIGGER_SOURCE", "").strip().lower()
+        origin = f"trigger:{source}" if source else "trigger"
+        return origin if _ORIGIN_RE.fullmatch(origin) else "trigger"
+    if explicit == "schedule":
+        return "schedule"
+    if env.get("SCION_CREATOR", "").strip().lower().endswith(".gserviceaccount.com"):
+        return "api"
+    if explicit == "cli":
+        return "cli"
+    return "ui"
+
+
+@dataclass(frozen=True)
+class RunContext:
+    """The run origin a Scion agent's proxy sends with every upstream request.
+
+    Root runs compute it from the Scion broker's environment (``SCION_AGENT_ID``, ``SCION_LAUNCH_ID``,
+    ``SCION_PROJECT_ID``, ``SCION_CREATOR``, ``SCION_TRIGGER_ID``) and the project / template
+    environment (``ESMERALDA_BILLED_TEAM``, ``ESMERALDA_COST_CENTER`` or ``ESMERALDA_BILLED_COST_CENTER``,
+    ``ESMERALDA_AGENT``, ``ESMERALDA_ISSUE``, ``ESMERALDA_ORIGIN``, ``ESMERALDA_TRIGGER_SOURCE``).
+    Child runs take the root's payer, origin, initiator, root run and issue from
+    ``ESMERALDA_ROOT_CONTEXT`` (see :meth:`child_context`), plus their parent's agent id.
+    Values that don't match the usage contract are dropped, never sent.
+    """
+
+    billed_team: str | None = None
+    cost_center: str | None = None
+    scion_project: str | None = None
+    origin: str | None = None
+    initiated_by: str | None = None
+    root_run: str | None = None
+    run: str | None = None
+    parent_run: str | None = None
+    agent: str | None = None
+    issue: str | None = None
+    # This agent's own Scion id: the parent_run its children report. Not sent as a header.
+    agent_id: str | None = None
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str] | None = None) -> RunContext:
+        env = os.environ if environ is None else environ
+        agent_id = _valid("run", env.get("SCION_AGENT_ID", ""))
+        inherited = decode_root_context(env.get(ROOT_CONTEXT_ENV, ""))
+        is_run = agent_id is not None or bool(inherited)
+
+        creator = env.get("SCION_CREATOR", "").strip()
+        trigger_id = env.get("SCION_TRIGGER_ID", "").strip()
+        schedule = env.get("ESMERALDA_SCHEDULE", "").strip()
+        initiator = creator or (f"trigger:{trigger_id}" if trigger_id else "") or (f"schedule:{schedule}" if schedule else "")
+
+        values: dict[str, str | None] = {
+            "billed_team": env.get("ESMERALDA_BILLED_TEAM", ""),
+            "cost_center": env.get("ESMERALDA_COST_CENTER", "").strip() or env.get("ESMERALDA_BILLED_COST_CENTER", ""),
+            "scion_project": env.get("SCION_PROJECT_ID", ""),
+            "origin": derive_origin(env) if is_run else None,
+            "initiated_by": initiator if is_run else None,
+            "root_run": agent_id,
+            "run": _valid("run", env.get("SCION_LAUNCH_ID", "")) or agent_id,
+            "parent_run": None,
+            "agent": env.get("ESMERALDA_AGENT", ""),
+            "issue": env.get("ESMERALDA_ISSUE", ""),
+        }
+        values.update(inherited)
+        clean = {field: _valid(field, value) for field, value in values.items()}
+        return cls(**clean, agent_id=agent_id)
+
+    def headers(self) -> dict[str, str]:
+        """The upstream headers for this run (only fields that are set)."""
+        return {header: value for field, header in RUN_HEADERS if (value := getattr(self, field))}
+
+    def child_context(self) -> str:
+        """``ESMERALDA_ROOT_CONTEXT`` for a child this agent starts (``scion start --env``)."""
+        payload = {field: getattr(self, field) for field in INHERITED_FIELDS if getattr(self, field)}
+        if self.agent_id:
+            payload["parent_run"] = self.agent_id
+        raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
 @dataclass(frozen=True)
 class ProxyConfig:
     """Runtime configuration for :class:`MCPOidcProxyServer`."""
@@ -108,6 +272,7 @@ class ProxyConfig:
     billed_team: str | None = None
     cost_center: str | None = None
     allowed_services: frozenset[str] | None = None
+    run_context: RunContext | None = None
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> ProxyConfig:
@@ -142,7 +307,9 @@ class ProxyConfig:
         upstream_timeout = float(timeout_raw) if timeout_raw else DEFAULT_UPSTREAM_TIMEOUT_SECONDS
 
         billed_team = env.get("ESMERALDA_BILLED_TEAM", "").strip() or None
-        cost_center = env.get("ESMERALDA_COST_CENTER", "").strip() or None
+        cost_center = (
+            env.get("ESMERALDA_COST_CENTER", "").strip() or env.get("ESMERALDA_BILLED_COST_CENTER", "").strip() or None
+        )
 
         allowed_raw = env.get("ESMERALDA_MCP_ALLOWED_SERVICES", "").strip()
         allowed_services: frozenset[str] | None = None
@@ -170,6 +337,7 @@ class ProxyConfig:
             billed_team=billed_team,
             cost_center=cost_center,
             allowed_services=allowed_services,
+            run_context=RunContext.from_env(env),
         )
 
     def audience_for(self, service: str) -> str:
@@ -491,7 +659,8 @@ class _MCPOidcProxyHandler(http.server.BaseHTTPRequestHandler):
         }
         out: dict[str, str] = {}
         for name, value in incoming:
-            if name.lower() in skip:
+            # X-Esmeralda-* is the proxy's to set: the agent can't add or override run origin headers.
+            if name.lower() in skip or name.lower().startswith("x-esmeralda-"):
                 continue
             out[name] = value
 
@@ -501,6 +670,8 @@ class _MCPOidcProxyHandler(http.server.BaseHTTPRequestHandler):
             out["X-Esmeralda-Billed-Team"] = self.server.config.billed_team
         if self.server.config.cost_center:
             out["X-Esmeralda-Cost-Center"] = self.server.config.cost_center
+        if self.server.config.run_context is not None:
+            out.update(self.server.config.run_context.headers())
         if body is not None:
             out["Content-Length"] = str(len(body))
         return out
@@ -607,6 +778,10 @@ def main() -> int:
         level=os.environ.get("ESMERALDA_MCP_PROXY_LOG_LEVEL", "INFO").upper(),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    if "--print-child-context" in sys.argv[1:]:
+        # For the lead: scion start ... --env ESMERALDA_ROOT_CONTEXT=$(python3 mcp_oidc_proxy.py --print-child-context)
+        print(RunContext.from_env().child_context())
+        return 0
     try:
         config = ProxyConfig.from_env()
         server = MCPOidcProxyServer(config)

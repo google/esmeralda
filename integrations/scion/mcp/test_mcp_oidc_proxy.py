@@ -232,6 +232,7 @@ def _start_proxy_with_fake_upstream(
     cost_center: str | None = "cc-platform",
     allowed_services: frozenset[str] | None = None,
     token_fetcher: Any = None,
+    run_context: proxy.RunContext | None = None,
 ) -> tuple[proxy.MCPOidcProxyServer, list[str]]:
     requested_hosts: list[str] = []
 
@@ -252,6 +253,7 @@ def _start_proxy_with_fake_upstream(
         billed_team=billed_team,
         cost_center=cost_center,
         allowed_services=allowed_services,
+        run_context=run_context,
     )
     fetcher = token_fetcher or (lambda aud: _make_jwt({"aud": aud, "exp": time.time() + 3600}))
     server = proxy.MCPOidcProxyServer(
@@ -552,3 +554,193 @@ def test_proxy_returns_502_when_metadata_fails() -> None:
     finally:
         proxy_srv.shutdown()
         proxy_srv.server_close()
+
+
+# ---------------------------------------------------------------------------
+# Run origin (agent factory chargeback)
+# ---------------------------------------------------------------------------
+
+AGENT_ID = "0b6f3c1e-2d4a-4c1b-9f6e-7a8b9c0d1e2f"
+LAUNCH_ID = "launch-7f3a"
+PROJECT_ID = "5c1d2e3f-4a5b-6c7d-8e9f-0a1b2c3d4e5f"
+
+ROOT_ENV = {
+    "SCION_AGENT_ID": AGENT_ID,
+    "SCION_AGENT_SLUG": "lead-150",
+    "SCION_LAUNCH_ID": LAUNCH_ID,
+    "SCION_PROJECT_ID": PROJECT_ID,
+    "SCION_CREATOR": "camila.rocha@example.com",
+    "ESMERALDA_BILLED_TEAM": "esmeralda-contributors",
+    "ESMERALDA_BILLED_COST_CENTER": "cc-esmeralda-contributors",
+    "ESMERALDA_AGENT": "esmeralda-lead",
+    "ESMERALDA_ISSUE": "150",
+}
+
+
+def test_run_context_of_a_root_run() -> None:
+    ctx = proxy.RunContext.from_env(ROOT_ENV)
+    assert ctx.headers() == {
+        "X-Esmeralda-Billed-Team": "esmeralda-contributors",
+        "X-Esmeralda-Cost-Center": "cc-esmeralda-contributors",
+        "X-Esmeralda-Scion-Project": PROJECT_ID,
+        "X-Esmeralda-Origin": "ui",
+        "X-Esmeralda-Initiated-By": "camila.rocha@example.com",
+        "X-Esmeralda-Root-Run": AGENT_ID,
+        "X-Esmeralda-Run": LAUNCH_ID,
+        "X-Esmeralda-Agent": "esmeralda-lead",
+        "X-Esmeralda-Issue": "150",
+    }
+    assert ctx.parent_run is None
+    assert ctx.agent_id == AGENT_ID
+
+
+def test_run_falls_back_to_the_agent_id_without_a_launch_id() -> None:
+    env = {k: v for k, v in ROOT_ENV.items() if k != "SCION_LAUNCH_ID"}
+    assert proxy.RunContext.from_env(env).run == AGENT_ID
+
+
+def test_child_inherits_the_root_context_and_names_its_parent() -> None:
+    root = proxy.RunContext.from_env(ROOT_ENV)
+    child_env = {
+        "SCION_AGENT_ID": "child-agent-1",
+        "SCION_LAUNCH_ID": "child-launch-1",
+        "SCION_PROJECT_ID": PROJECT_ID,
+        # Scion sets the parent agent's name as the child's creator: the root's initiator wins.
+        "SCION_CREATOR": "lead-150",
+        "ESMERALDA_BILLED_TEAM": "esmeralda-contributors",
+        "ESMERALDA_AGENT": "esmeralda-builder",
+        proxy.ROOT_CONTEXT_ENV: root.child_context(),
+    }
+    child = proxy.RunContext.from_env(child_env)
+    assert child.root_run == AGENT_ID
+    assert child.parent_run == AGENT_ID
+    assert child.run == "child-launch-1"
+    assert child.initiated_by == "camila.rocha@example.com"
+    assert child.origin == "ui"
+    assert child.issue == "150"
+    assert child.agent == "esmeralda-builder"
+    assert child.cost_center == "cc-esmeralda-contributors"
+    # A grandchild keeps the root and gets the child as its parent.
+    grandchild = proxy.RunContext.from_env({"SCION_AGENT_ID": "gc", proxy.ROOT_CONTEXT_ENV: child.child_context()})
+    assert (grandchild.root_run, grandchild.parent_run) == (AGENT_ID, "child-agent-1")
+
+
+@pytest.mark.parametrize(
+    ("extra", "origin"),
+    [
+        ({}, "ui"),
+        ({"ESMERALDA_ORIGIN": "cli"}, "cli"),
+        ({"ESMERALDA_ORIGIN": "schedule"}, "schedule"),
+        ({"SCION_CREATOR": "sa-backend@example-project.iam.gserviceaccount.com"}, "api"),
+        ({"SCION_TRIGGER_ID": "trg-1"}, "trigger"),
+        ({"SCION_TRIGGER_ID": "trg-1", "ESMERALDA_TRIGGER_SOURCE": "github"}, "trigger:github"),
+        ({"SCION_TRIGGER_ID": "trg-1", "ESMERALDA_TRIGGER_SOURCE": "Bad Source!"}, "trigger"),
+        # A trigger wins over a declared origin.
+        ({"SCION_TRIGGER_ID": "trg-1", "ESMERALDA_ORIGIN": "cli"}, "trigger"),
+    ],
+)
+def test_origin_of_a_root_run(extra: dict[str, str], origin: str) -> None:
+    assert proxy.RunContext.from_env({**ROOT_ENV, **extra}).origin == origin
+
+
+def test_initiator_falls_back_to_the_trigger_or_schedule() -> None:
+    env = {k: v for k, v in ROOT_ENV.items() if k != "SCION_CREATOR"}
+    assert proxy.RunContext.from_env({**env, "SCION_TRIGGER_ID": "trg-1"}).initiated_by == "trigger:trg-1"
+    assert proxy.RunContext.from_env({**env, "ESMERALDA_SCHEDULE": "weekly"}).initiated_by == "schedule:weekly"
+
+
+def test_outside_a_scion_run_only_the_payer_is_sent() -> None:
+    ctx = proxy.RunContext.from_env({"ESMERALDA_BILLED_TEAM": "platform", "ESMERALDA_COST_CENTER": "cc-platform"})
+    assert ctx.headers() == {"X-Esmeralda-Billed-Team": "platform", "X-Esmeralda-Cost-Center": "cc-platform"}
+
+
+def test_invalid_values_are_dropped_never_sent() -> None:
+    env = {
+        **ROOT_ENV,
+        "ESMERALDA_BILLED_TEAM": "Not A Team",
+        "ESMERALDA_AGENT": "esmeralda lead",
+        "ESMERALDA_ISSUE": "-150",
+        "SCION_CREATOR": "evil\r\nX-Injected: 1",
+        "SCION_LAUNCH_ID": "x" * 200,
+    }
+    headers = proxy.RunContext.from_env(env).headers()
+    for dropped in ("X-Esmeralda-Billed-Team", "X-Esmeralda-Agent", "X-Esmeralda-Issue", "X-Esmeralda-Initiated-By"):
+        assert dropped not in headers
+    assert headers["X-Esmeralda-Run"] == AGENT_ID  # too long: falls back to the agent id
+    assert all("\n" not in value and "\r" not in value for value in headers.values())
+
+
+@pytest.mark.parametrize("raw", ["not-base64!!", base64.urlsafe_b64encode(b"[1,2]").decode(), "e30"])
+def test_malformed_or_empty_root_context_makes_a_root_run(raw: str) -> None:
+    ctx = proxy.RunContext.from_env({**ROOT_ENV, proxy.ROOT_CONTEXT_ENV: raw})
+    assert (ctx.root_run, ctx.parent_run) == (AGENT_ID, None)
+
+
+def test_root_context_drops_invalid_inherited_fields() -> None:
+    payload = {"billed_team": "BAD TEAM", "root_run": "root-1", "origin": "phone", "parent_run": "p-1", "extra": "x"}
+    raw = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+    assert proxy.decode_root_context(raw) == {"root_run": "root-1", "parent_run": "p-1"}
+
+
+def test_proxy_config_reads_the_run_context() -> None:
+    cfg = proxy.ProxyConfig.from_env(ROOT_ENV)
+    assert cfg.cost_center == "cc-esmeralda-contributors"  # ESMERALDA_BILLED_COST_CENTER (factory sync)
+    assert cfg.run_context is not None and cfg.run_context.root_run == AGENT_ID
+
+
+def test_proxy_sends_run_headers_and_drops_agent_supplied_ones() -> None:
+    received: list[dict[str, str]] = []
+
+    class FakeEnvoyHandler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            pass
+
+        def do_POST(self) -> None:  # noqa: N802
+            self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            received.append({k.lower(): v for k, v in self.headers.items()})
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeEnvoyHandler)
+    threading.Thread(target=upstream.serve_forever, daemon=True).start()
+    proxy_srv, _ = _start_proxy_with_fake_upstream(
+        upstream.server_port,
+        billed_team="esmeralda-contributors",
+        cost_center="cc-esmeralda-contributors",
+        run_context=proxy.RunContext.from_env(ROOT_ENV),
+    )
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", proxy_srv.server_port, timeout=5)
+        conn.request(
+            "POST",
+            "/orders/mcp",
+            body=b"{}",
+            headers={"X-Esmeralda-Billed-Team": "someone-else", "X-Esmeralda-Parent-Run": "forged"},
+        )
+        assert conn.getresponse().status == 200
+        conn.close()
+        headers = received[0]
+        assert headers["x-esmeralda-billed-team"] == "esmeralda-contributors"
+        assert headers["x-esmeralda-root-run"] == AGENT_ID
+        assert headers["x-esmeralda-run"] == LAUNCH_ID
+        assert headers["x-esmeralda-origin"] == "ui"
+        assert headers["x-esmeralda-agent"] == "esmeralda-lead"
+        assert "x-esmeralda-parent-run" not in headers
+    finally:
+        proxy_srv.shutdown()
+        proxy_srv.server_close()
+        upstream.shutdown()
+        upstream.server_close()
+
+
+def test_print_child_context(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    for key, value in ROOT_ENV.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(proxy.sys, "argv", ["mcp_oidc_proxy.py", "--print-child-context"])
+    assert proxy.main() == 0
+    inherited = proxy.decode_root_context(capsys.readouterr().out.strip())
+    assert inherited["root_run"] == AGENT_ID and inherited["parent_run"] == AGENT_ID

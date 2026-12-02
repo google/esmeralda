@@ -31,6 +31,9 @@
         <Name>JS-Authorize-LLM-Call</Name>
       </Step>
       <Step>
+        <Name>JS-Validate-Run-Origin</Name>
+      </Step>
+      <Step>
         <Name>JS-Usage-Context</Name>
       </Step>
       <Step>
@@ -44,6 +47,10 @@
       <Step>
         <Name>RF-Target-Not-Allowed</Name>
         <Condition>llmgw.denied.reason = "target_not_allowed"</Condition>
+      </Step>
+      <Step>
+        <Name>RF-Run-Origin-Rejected</Name>
+        <Condition>llmgw.denied.reason = "run_origin_rejected"</Condition>
       </Step>
       <Step>
         <Name>LTQ-enforce</Name>

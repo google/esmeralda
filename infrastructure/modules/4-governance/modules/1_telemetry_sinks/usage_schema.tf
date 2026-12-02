@@ -103,6 +103,30 @@ locals {
             { name = "support_category", type = "STRING", mode = "NULLABLE", description = "Sample registered dimension" },
           ]
         },
+        {
+          name = "billing", type = "RECORD", mode = "NULLABLE",
+          fields = [
+            { name = "team", type = "STRING", mode = "NULLABLE", description = "Paying team: the verified caller's catalog team" },
+            { name = "cost_center", type = "STRING", mode = "NULLABLE" },
+            { name = "cost_center_defaulted", type = "BOOLEAN", mode = "NULLABLE" },
+            { name = "status", type = "STRING", mode = "NULLABLE", description = "catalog_checked | rejected_would_be | rejected | reconciled | ..." },
+            { name = "source", type = "STRING", mode = "NULLABLE" },
+            { name = "reason", type = "STRING", mode = "NULLABLE" },
+          ]
+        },
+        {
+          name = "run", type = "RECORD", mode = "NULLABLE",
+          fields = [
+            { name = "origin", type = "STRING", mode = "NULLABLE" },
+            { name = "initiated_by", type = "STRING", mode = "NULLABLE" },
+            { name = "root_run", type = "STRING", mode = "NULLABLE" },
+            { name = "run", type = "STRING", mode = "NULLABLE" },
+            { name = "parent_run", type = "STRING", mode = "NULLABLE" },
+            { name = "agent", type = "STRING", mode = "NULLABLE" },
+            { name = "issue", type = "STRING", mode = "NULLABLE" },
+            { name = "scion_project", type = "STRING", mode = "NULLABLE" },
+          ]
+        },
         { name = "latency_ms", type = "FLOAT", mode = "NULLABLE" },
       ]
     },
