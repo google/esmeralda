@@ -1,0 +1,71 @@
+# .cloudbuild/scion-broker.yaml
+# Env-neutral Cloud Build pipeline for the in-cluster Scion Kubernetes runtime broker image.
+#
+# Builds apps/harnesses/scion-broker/Dockerfile from the pinned Scion release archive (verified
+# against both the release SHA256SUMS and _SCION_SHA256) and pushes _IMAGE:_SHA_TAG, _IMAGE:_TAG,
+# and _IMAGE:<_SCION_VERSION>. Layer 5 factories/scion-gke resolves the tag to an immutable
+# `@sha256:` digest at plan time.
+#
+# Submitted by `uv run --frozen esmeralda build scion-broker` (or `esmeralda build scion`), or:
+#   gcloud builds submit apps/harnesses/scion-broker --config=.cloudbuild/scion-broker.yaml \
+#     --project=<cicd-project-id> \
+#     --substitutions=_REPOSITORY_URL=<region>-docker.pkg.dev/<cicd-project-id>/<repo>,_TAG=dev-latest,_SHA_TAG=dev-<gitsha>
+
+steps:
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'build'
+    env: ['DOCKER_BUILDKIT=1']
+    args:
+      - 'build'
+      - '--build-arg'
+      - 'SCION_VERSION=${_SCION_VERSION}'
+      - '--build-arg'
+      - 'SCION_SHA256=${_SCION_SHA256}'
+      - '--label'
+      - 'org.opencontainers.image.revision=${_COMMIT_SHA}'
+      - '--label'
+      - 'org.opencontainers.image.version=${_SCION_VERSION}'
+      - '--label'
+      - 'dev.esmeralda.scion-version=${_SCION_VERSION}'
+      - '-t'
+      - '${_REPOSITORY_URL}/${_IMAGE}:${_SHA_TAG}'
+      - '-t'
+      - '${_REPOSITORY_URL}/${_IMAGE}:${_TAG}'
+      - '-t'
+      - '${_REPOSITORY_URL}/${_IMAGE}:${_SCION_VERSION}'
+      - '.'
+
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'push'
+    args: ['push', '--all-tags', '${_REPOSITORY_URL}/${_IMAGE}']
+
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'record-digest'
+    entrypoint: 'bash'
+    args:
+      - '-euo'
+      - 'pipefail'
+      - '-c'
+      - |
+        DIGEST="$$(docker inspect --format='{{index .RepoDigests 0}}' "${_REPOSITORY_URL}/${_IMAGE}:${_SHA_TAG}")"
+        echo "IMAGE_DIGEST=$${DIGEST}"
+
+images:
+  - '${_REPOSITORY_URL}/${_IMAGE}:${_SHA_TAG}'
+  - '${_REPOSITORY_URL}/${_IMAGE}:${_TAG}'
+  - '${_REPOSITORY_URL}/${_IMAGE}:${_SCION_VERSION}'
+
+substitutions:
+  _IMAGE: 'scion-broker'
+  _REPOSITORY_URL: ''
+  _TAG: 'dev-latest'
+  _SHA_TAG: 'sha-${SHORT_SHA}'
+  _COMMIT_SHA: '${COMMIT_SHA}'
+  # Pinned Scion release (keep in step with integrations.scion.hub.vm.scion_version / scion_sha256).
+  _SCION_VERSION: 'v0.4.0-preview.5'
+  _SCION_SHA256: '156b3fe2c4c60f7d8d9e0489c80e6ada441029d31e6566157611f7c04e0984a6'
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  dynamic_substitutions: true
+timeout: 1200s

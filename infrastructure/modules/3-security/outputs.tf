@@ -60,6 +60,11 @@ output "factory_identity_emails" {
   value       = { for key, sa in google_service_account.factory_identity : key => sa.email }
 }
 
+output "factory_gke_identity_principals" {
+  description = "Map of \"<team>/<agent>\" to its deterministic GKE Agent Identity SPIFFE principal (principal://...; empty unless enable_agent_factory and enable_factory_gke are both true). Wired into llm-gateway and iap-egress for SPIFFE FinOps chargeback parity."
+  value       = local.factory_gke_identity_principals
+}
+
 output "factory_hub_sa_email" {
   description = "Email of the agent factory hub's service account (integrations.scion.hub.service_account_id), or empty when there is none."
   value       = try(google_service_account.factory_hub[0].email, "")

@@ -87,13 +87,14 @@ AGENTS = (
     Image("support-assistant", "apps/agents/support-assistant", "support-assistant", "esmeralda"),
 )
 # Agent factory (env.yaml integrations.scion, Terraform-managed hub): the Gemini CLI harness (the pinned
-# Scion release's image chain + the Esmeralda llm-gateway layer), the hub's Cloud Run IAP proxy, and the
-# daily run-reconciliation Cloud Run job image. Not part of `images` (nor of the running-image check /
-# release promotion): built only for the factory.
+# Scion release's image chain + the Esmeralda llm-gateway layer), the hub's Cloud Run IAP proxy, the
+# daily run-reconciliation Cloud Run job image, and the in-cluster GKE runtime broker. Not part of
+# `images` (nor of the running-image check / release promotion): built only for the factory.
 FACTORY = (
     Image("scion-gemini-cli", "apps/harnesses/scion-gemini-cli", config=".cloudbuild/scion-gemini-cli.yaml"),
     Image("scion-hub-iap-proxy", "", config=".cloudbuild/scion-hub-iap-proxy.yaml"),
     Image("factory-reconcile", "apps/jobs/factory-reconcile", "esmeralda", "esmeralda"),
+    Image("scion-broker", "apps/harnesses/scion-broker", config=".cloudbuild/scion-broker.yaml"),
 )
 GROUPS = {"services": SERVICES, "agents": AGENTS, "images": SERVICES + AGENTS, "scion": FACTORY}
 TARGETS = ("agents", "services", "images", "scion", "package")

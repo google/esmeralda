@@ -160,9 +160,9 @@ variable "deletion_protection" {
 # ------------------------------------------------------------------------------
 
 variable "system_pool" {
-  description = "Node pool hosting scion-system workloads (in-cluster Scion runtime broker and cluster system components). Uses total_min/max_node_count so regional clusters stay bounded."
+  description = "Node pool hosting scion-system workloads (in-cluster Scion runtime broker and cluster system components). Uses total_min/max_node_count so clusters stay bounded (lean e2-standard-2 default for dev; scale up for prd)."
   type = object({
-    machine_type = optional(string, "e2-standard-4")
+    machine_type = optional(string, "e2-standard-2")
     min_nodes    = optional(number, 1)
     max_nodes    = optional(number, 2)
     disk_size_gb = optional(number, 50)
@@ -332,9 +332,21 @@ variable "image_registry_repository" {
 }
 
 variable "hub_endpoint" {
-  description = "URL of the Scion Hub the in-cluster broker dials outbound over WebSocket (Stage 1: scion-hub-iac Cloud Run IAP URL or internal VPC URL)."
+  description = "URL of the Scion Hub the in-cluster broker dials outbound over WebSocket (Stage 1: scion-hub-iac Cloud Run IAP URL)."
   type        = string
   default     = ""
+}
+
+variable "hub_proxy_service_name" {
+  description = "Optional Cloud Run IAP proxy service name fronting the Scion Hub VM (from factories/scion-hub output proxy_service_name). When non-empty, grants roles/iap.httpsResourceAccessor to the broker GSA (sa-scion-gke-brk-<env>) on that Cloud Run IAP resource."
+  type        = string
+  default     = ""
+}
+
+variable "manage_hub_iap_programmatic_client" {
+  description = "When true (default) and hub_proxy_service_name, broker_transport_mode=\"iap\", and broker_transport_audience are set, manages google_iap_settings access_settings.oauth_settings.programmatic_clients on the Hub Cloud Run IAP resource so the broker can traverse IAP with a custom OAuth 2.0 Client ID. Set false if configured out-of-band via `gcloud iap settings set`."
+  type        = bool
+  default     = true
 }
 
 variable "broker_transport_mode" {

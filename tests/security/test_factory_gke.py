@@ -254,6 +254,8 @@ def test_scion_gke_manifest_templates_cover_quotas_spiffe_gsa_and_broker():
         "active_profile: gke",
         "type: kubernetes",
         "type: Recreate",
+        "runAsNonRoot: true",
+        "runAsUser: 1000",
         '"--enable-runtime-broker"',
         '"--runtime-broker-port=9800"',
         '"--host=0.0.0.0"',
@@ -264,3 +266,105 @@ def test_scion_gke_manifest_templates_cover_quotas_spiffe_gsa_and_broker():
         "path: /healthz",
     ):
         assert required in t5, f"broker deployment template missing {required!r}"
+
+
+# ── Broker image + Cloud Build pipeline ───────────────────────────────────────
+
+
+def test_scion_broker_dockerfile_and_cloudbuild_pin_release_and_run_non_root():
+    dockerfile = (REPO_ROOT / "apps/harnesses/scion-broker/Dockerfile").read_text()
+    pipeline = (REPO_ROOT / ".cloudbuild/scion-broker.yaml").read_text()
+    dev_env = _strip_comments((LIVE / "dev/env.yaml").read_text())
+
+    version = re.search(r'scion_version\s*=\s*"([^"]+)"', dev_env).group(1)
+    sha256 = re.search(r'scion_sha256\s*=\s*"([0-9a-f]{64})"', dev_env).group(1)
+
+    assert f"ARG SCION_VERSION={version}" in dockerfile
+    assert f"ARG SCION_SHA256={sha256}" in dockerfile
+    assert "SHA256SUMS" in dockerfile and "sha256sum -c -" in dockerfile
+    assert "USER 1000:1000" in dockerfile
+    assert 'ENTRYPOINT ["/usr/local/bin/scion"]' in dockerfile
+    for secret_key in ("GH_TOKEN", "GITHUB_TOKEN", "GOOGLE_APPLICATION_CREDENTIALS", "PASSWORD", "SECRET"):
+        assert not re.search(rf"^(ENV|ARG)\b.*{secret_key}", dockerfile, re.M), secret_key
+
+    assert f"_SCION_VERSION: '{version}'" in pipeline
+    assert f"_SCION_SHA256: '{sha256}'" in pipeline
+    assert "_IMAGE: 'scion-broker'" in pipeline
+    assert "IMAGE_DIGEST=" in pipeline
+
+
+# ── Layer 3, llm-gateway, iap-egress, env.yaml, and live scion-gke wiring ────
+
+
+def test_layer3_exports_gke_spiffe_principals_and_grants_only_write_telemetry():
+    sec_dir = REPO_ROOT / "infrastructure/modules/3-security"
+    variables = _variables(sec_dir)
+    assert "enable_factory_gke" in variables
+    assert re.search(r"\bdefault\s*=\s*false\b", variables["enable_factory_gke"])
+    identities_tf = _strip_comments((sec_dir / "factory_identities.tf").read_text())
+    assert 'module "factory_trust_domain"' in identities_tf
+    assert 'source = "../_shared/agent_identity_trust_domain"' in identities_tf
+    assert "factory_gke_identity_principals" in identities_tf
+    assert '"gke_identity/${k}" => principal' in identities_tf
+    outputs_tf = (sec_dir / "outputs.tf").read_text()
+    assert 'output "factory_gke_identity_principals"' in outputs_tf
+
+
+def test_scion_gke_iap_access_and_programmatic_client_wiring():
+    iam_tf = _strip_comments((MOD_SCION_GKE / "iam.tf").read_text())
+    assert 'resource "google_iap_web_cloud_run_service_iam_member" "broker_hub_iap_access"' in iam_tf
+    assert 'role                   = "roles/iap.httpsResourceAccessor"' in iam_tf
+    assert 'resource "google_iap_settings" "broker_hub_iap_programmatic_client"' in iam_tf
+    assert "iap_web/cloud_run-${var.region}/services/${var.hub_proxy_service_name}" in iam_tf
+    assert "programmatic_clients = [var.broker_transport_audience]" in iam_tf
+
+
+def test_live_scion_gke_units_and_env_yaml_wiring_have_dev_prd_parity():
+    dev_unit = (LIVE / "dev/layer-5-workloads/factories/scion-gke/terragrunt.hcl").read_text()
+    prd_unit = (LIVE / "prd/layer-5-workloads/factories/scion-gke/terragrunt.hcl").read_text()
+    assert dev_unit.splitlines()[1:] == prd_unit.splitlines()[1:]
+    assert 'get_env("ESMERALDA_FACTORY_BROKER_IAP_CLIENT_ID", "")' in dev_unit
+    assert "exclude {" in dev_unit and "!local.enabled" in dev_unit
+
+    for env in ("dev", "prd"):
+        l3 = _strip_comments((LIVE / env / "layer-3-security/terragrunt.hcl").read_text())
+        assert "enable_factory_gke" in l3 and "integrations.scion.gke.enabled" in l3
+
+        gw = _strip_comments((LIVE / env / "layer-5-workloads/apigee/capabilities/llm-gateway/terragrunt.hcl").read_text())
+        assert "factory_gke_identity_principals" in gw
+        assert "factory_gke_enabled" in gw
+
+        iap = _strip_comments((LIVE / env / "layer-5-workloads/iap-egress/terragrunt.hcl").read_text())
+        assert "factory_gke_identity_principals" in iap
+        assert 'principal_type = "agent_identity"' in iap
+
+    # llm-gateway module derives STS issuers from principal:// callers in allowed_callers as well.
+    gw_mod = _strip_comments(
+        (REPO_ROOT / "infrastructure/modules/5-workloads/apigee/capabilities/llm-gateway/main.tf").read_text()
+    )
+    assert "spiffe_callers" in gw_mod and 'startswith(principal, "principal://")' in gw_mod
+
+    # env.yaml gke schema parity + dev zonal e2-standard-2 vs prd off/regional.
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "_repo_guards", REPO_ROOT / "tests/guards/test_repo_guards.py"
+    )
+    assert spec and spec.loader
+    repo_guards = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(repo_guards)
+    dev = repo_guards.load_env_locals(LIVE / "dev/env.yaml")["integrations"]["scion"]["gke"]
+    prd = repo_guards.load_env_locals(LIVE / "prd/env.yaml")["integrations"]["scion"]["gke"]
+    assert set(dev) == set(prd)
+    assert set(dev["system_pool"]) == set(prd["system_pool"])
+    assert set(dev["agent_pool"]) == set(prd["agent_pool"])
+    assert set(dev["quotas"]) == set(prd["quotas"])
+    assert dev["enabled"] is True
+    assert dev["cluster_location"] == "us-central1-c"
+    assert dev["system_pool"]["machine_type"] == "e2-standard-2"
+    assert dev["agent_pool"]["machine_type"] == "e2-standard-4"
+    assert dev["agent_pool"]["min_nodes"] == 0 and dev["agent_pool"]["max_nodes"] == 2
+    assert prd["enabled"] is False
+    assert prd["cluster_location"] == "us-central1"
+    assert prd["deletion_protection"] is True
+

@@ -478,12 +478,20 @@ def test_build_scion_submits_the_factory_pipelines_and_stays_out_of_images(check
         "--substitutions=_IMAGE=factory-reconcile,_REPOSITORY_URL=us-central1-docker.pkg.dev/demo-cicd/containers,"
         "_TAG=t1,_SHA_TAG=dev-abc1234",
     ]
+    assert commands["scion-broker"] == [
+        "gcloud builds submit apps/harnesses/scion-broker --config=.cloudbuild/scion-broker.yaml "
+        "--project=demo-cicd --service-account=projects/demo-cicd/serviceAccounts/builder@demo-cicd.iam.gserviceaccount.com "
+        "--gcs-source-staging-dir=gs://demo-cicd-build-source/source "
+        "--substitutions=_IMAGE=scion-broker,_REPOSITORY_URL=us-central1-docker.pkg.dev/demo-cicd/containers,"
+        "_TAG=t1,_SHA_TAG=dev-abc1234"
+    ]
     repo_root = Path(__file__).resolve().parents[3]
     for img in build.FACTORY:
         assert (repo_root / img.config).is_file()
         assert img.name not in build.image_names()
     assert [i.name for i in build.select("scion-hub-iap-proxy")[0]] == ["scion-hub-iap-proxy"]
     assert [i.name for i in build.select("factory-reconcile")[0]] == ["factory-reconcile"]
+    assert [i.name for i in build.select("scion-broker")[0]] == ["scion-broker"]
 
 
 def test_build_fails_early_without_layer0_outputs(checkout):

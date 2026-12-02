@@ -120,6 +120,39 @@ resource "google_service_account_iam_member" "broker_workload_identity_user" {
   depends_on = [google_container_cluster.scion]
 }
 
+# Stage 1 Hub VM behind Cloud Run IAP: grant the in-cluster broker GSA programmatic IAP access
+# so it can present OIDC transport tokens (SCION_TRANSPORT_MODE=iap) on outbound WebSocket dials.
+resource "google_iap_web_cloud_run_service_iam_member" "broker_hub_iap_access" {
+  count = var.hub_proxy_service_name != "" ? 1 : 0
+
+  project                = var.project_id
+  location               = var.region
+  cloud_run_service_name = var.hub_proxy_service_name
+  role                   = "roles/iap.httpsResourceAccessor"
+  member                 = "serviceAccount:${google_service_account.broker.email}"
+}
+
+# Allow the custom OAuth 2.0 Client ID (created once in GCP Console, supplied via
+# ESMERALDA_FACTORY_BROKER_IAP_CLIENT_ID) for programmatic service-account OIDC authentication
+# against the Hub's Cloud Run IAP proxy without storing any OAuth client secret in state.
+resource "google_iap_settings" "broker_hub_iap_programmatic_client" {
+  provider = google-beta
+  count = (
+    var.manage_hub_iap_programmatic_client &&
+    var.hub_proxy_service_name != "" &&
+    var.broker_transport_mode == "iap" &&
+    var.broker_transport_audience != ""
+  ) ? 1 : 0
+
+  name = "projects/${module.trust_domain.project_number}/iap_web/cloud_run-${var.region}/services/${var.hub_proxy_service_name}"
+
+  access_settings {
+    oauth_settings {
+      programmatic_clients = [var.broker_transport_audience]
+    }
+  }
+}
+
 # ------------------------------------------------------------------------------
 # Per-(team x agent) Workload Identity bindings (I2 GSA fallback or dual mode)
 # ------------------------------------------------------------------------------
