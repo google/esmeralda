@@ -17,7 +17,9 @@
 #   1. In spiffe/both mode: stamps GKE Agent Identity annotations (`iam.gke.io/identity`,
 #      `iam.gke.io/spiffe-identity-type: agent-identity`) and sets `ESMERALDA_ID_TOKEN_MODE=agent-identity`.
 #   2. When internal_ca_cert_pem is provided: injects the read-only `esmeralda-internal-ca`
-#      ConfigMap volume at `/etc/esmeralda` and sets `ESMERALDA_CA_CERT=/etc/esmeralda/internal-ca.pem`.
+#      ConfigMap volume at `/etc/esmeralda`, sets `ESMERALDA_CA_CERT=/etc/esmeralda/internal-ca.pem`,
+#      and sets `SSL_CERT_DIR=/etc/ssl/certs:/etc/esmeralda` so Go binaries (`sciontool`) trust both
+#      system public roots and Esmeralda's internal Root CA (`scion-hub.<internal_domain>:8443`).
 
 locals {
   enable_admission_policy = local.enable_spiffe_identity || local.has_internal_ca
@@ -92,6 +94,10 @@ locals {
                   Object.spec.containers.env{
                     name: "ESMERALDA_CA_CERT",
                     value: "/etc/esmeralda/internal-ca.pem"
+                  },
+                  Object.spec.containers.env{
+                    name: "SSL_CERT_DIR",
+                    value: "/etc/ssl/certs:/etc/esmeralda"
                   }
                 ]
               })

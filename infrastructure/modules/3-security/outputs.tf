@@ -69,3 +69,8 @@ output "factory_hub_sa_email" {
   description = "Email of the agent factory hub's service account (integrations.scion.hub.service_account_id), or empty when there is none."
   value       = try(google_service_account.factory_hub[0].email, "")
 }
+
+output "factory_hub_tls_secret_id" {
+  description = "Secret Manager secret ID (gateway project) holding the Leaf+CA PEM and private key for scion-hub.<internal_domain>:8443 when both agent factory hub and GKE broker are enabled; empty otherwise. Never exposes key material in outputs."
+  value       = try(google_secret_manager_secret.factory_hub_tls[0].id, "")
+}

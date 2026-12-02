@@ -136,6 +136,8 @@ def test_layer2_factory_gke_networking_has_no_swp_and_gates_every_resource():
     assert 'role       = "roles/compute.networkUser"' in resources[("google_compute_subnetwork_iam_member", "factory_gke_robot_network_user")]
     assert 'role       = "roles/compute.networkUser"' in resources[("google_compute_subnetwork_iam_member", "factory_gke_cloudservices_network_user")]
     assert 'role    = "roles/container.hostServiceAgentUser"' in resources[("google_project_iam_member", "factory_gke_host_service_agent_user")]
+    pods_to_hub = resources[("google_compute_firewall", "factory_gke_pods_to_hub")]
+    assert 'ports    = ["8443"]' in pods_to_hub and '"8080"' not in pods_to_hub
 
     main_tf = _strip_comments((MOD_NETWORKING / "main.tf").read_text())
     assert 'dynamic "secondary_ip_range"' in main_tf
@@ -217,6 +219,7 @@ def test_scion_gke_k8s_module_manages_quotas_spiffe_ca_and_broker_declaratively(
         'resource "kubernetes_limit_range_v1" "agents"',
         'resource "kubernetes_priority_class_v1" "agents"',
         'resource "kubernetes_config_map_v1" "internal_ca"',
+        'resource "kubernetes_config_map_v1" "internal_ca_system"',
         'resource "kubernetes_service_account_v1" "agents"',
         "automount_service_account_token = false",
         '"esmeralda.dev/scion-agents" = "true"',
@@ -236,6 +239,8 @@ def test_scion_gke_k8s_module_manages_quotas_spiffe_ca_and_broker_declaratively(
         "ESMERALDA_ID_TOKEN_MODE",
         "esmeralda-internal-ca",
         "ESMERALDA_CA_CERT",
+        "SSL_CERT_DIR",
+        "/etc/ssl/certs:/etc/esmeralda",
         'failurePolicy      = "Fail"',
     ):
         assert required in admission_tf, f"scion-gke-k8s/admission.tf missing {required!r}"
@@ -257,6 +262,9 @@ def test_scion_gke_k8s_module_manages_quotas_spiffe_ca_and_broker_declaratively(
         '"runtime-broker"',
         "SCION_IMAGE_REGISTRY",
         "SCION_SERVER_RUNTIMEBROKER_HUBENDPOINT",
+        "SSL_CERT_DIR",
+        "/etc/ssl/certs:/etc/esmeralda",
+        "esmeralda-internal-ca",
         "SCION_TRANSPORT_MODE",
         "SCION_TRANSPORT_AUDIENCE",
         "kubernetes_service_account_mappings",
@@ -323,6 +331,8 @@ def test_live_scion_gke_units_and_env_yaml_wiring_have_dev_prd_parity():
         assert dev_unit.splitlines()[1:] == prd_unit.splitlines()[1:], unit_name
         assert 'get_env("ESMERALDA_FACTORY_BROKER_IAP_CLIENT_ID", "")' in dev_unit, unit_name
         assert "exclude {" in dev_unit and "!local.enabled" in dev_unit, unit_name
+    k8s_unit = (LIVE / "dev/layer-5-workloads/factories/scion-gke-k8s/terragrunt.hcl").read_text()
+    assert "internal_hub_url" in k8s_unit
 
     for env in ("dev", "prd"):
         l3 = _strip_comments((LIVE / env / "layer-3-security/terragrunt.hcl").read_text())
@@ -358,11 +368,13 @@ def test_live_scion_gke_units_and_env_yaml_wiring_have_dev_prd_parity():
     assert set(dev["agent_pool"]) == set(prd["agent_pool"])
     assert set(dev["quotas"]) == set(prd["quotas"])
     assert dev["enabled"] is True
+    assert dev["broker_transport_mode"] == ""
     assert dev["cluster_location"] == "us-central1-c"
     assert dev["system_pool"]["machine_type"] == "e2-standard-2"
     assert dev["agent_pool"]["machine_type"] == "e2-standard-4"
     assert dev["agent_pool"]["min_nodes"] == 0 and dev["agent_pool"]["max_nodes"] == 2
     assert prd["enabled"] is False
+    assert prd["broker_transport_mode"] == ""
     assert prd["cluster_location"] == "us-central1"
     assert prd["deletion_protection"] is True
 

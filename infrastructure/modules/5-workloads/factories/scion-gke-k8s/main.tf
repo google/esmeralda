@@ -130,6 +130,20 @@ resource "kubernetes_config_map_v1" "internal_ca" {
   }
 }
 
+resource "kubernetes_config_map_v1" "internal_ca_system" {
+  count = local.has_internal_ca ? 1 : 0
+
+  metadata {
+    name      = "esmeralda-internal-ca"
+    namespace = kubernetes_namespace_v1.system.metadata[0].name
+    labels    = local.common_labels
+  }
+
+  data = {
+    "internal-ca.pem" = var.internal_ca_cert_pem
+  }
+}
+
 # ------------------------------------------------------------------------------
 # Per-(paying team x agent) Kubernetes ServiceAccounts in scion-agents
 # ------------------------------------------------------------------------------

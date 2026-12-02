@@ -53,6 +53,7 @@ dependency "projects" {
   mock_outputs = {
     factory_project_id   = "esm-factory-mock"
     cx_agents_project_id = "esm-cx-agents-mock"
+    net_host_project_id  = "esm-net-host-mock"
   }
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
   mock_outputs_merge_strategy_with_state  = "shallow"
@@ -62,6 +63,8 @@ dependency "networking" {
   config_path = "../../../layer-2-networking"
   mock_outputs = {
     factory_subnet_id = "projects/mock/regions/us-central1/subnetworks/mock"
+    dns_zone_name     = "esmeralda-private-dns-mock"
+    entrypoint_domain = "esmeralda.internal"
   }
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
   mock_outputs_merge_strategy_with_state  = "shallow"
@@ -70,8 +73,9 @@ dependency "networking" {
 dependency "security" {
   config_path = "../../../layer-3-security"
   mock_outputs = {
-    factory_hub_sa_email = "hub-mock@mock.iam.gserviceaccount.com"
-    internal_ca_cert_pem = ""
+    factory_hub_sa_email      = "hub-mock@mock.iam.gserviceaccount.com"
+    internal_ca_cert_pem      = ""
+    factory_hub_tls_secret_id = ""
   }
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
   mock_outputs_merge_strategy_with_state  = "shallow"
@@ -113,4 +117,10 @@ inputs = {
   # server.auth.transport (mode: iap) when the programmatic IAP OAuth Client ID is provided.
   trusted_proxies         = try(local.scion.subnet_cidr, "") != "" ? [local.scion.subnet_cidr] : []
   transport_oidc_audience = local.broker_iap_client_id
+
+  # Internal VPC TLS (:8443) for in-cluster GKE brokers and agents (gated by Layer 3 when GKE is enabled).
+  internal_tls_secret_id = try(dependency.security.outputs.factory_hub_tls_secret_id, "")
+  internal_tls_hostname  = try(dependency.security.outputs.factory_hub_tls_secret_id, "") != "" ? "scion-hub.${dependency.networking.outputs.entrypoint_domain}" : ""
+  dns_zone_project_id    = dependency.projects.outputs.net_host_project_id
+  dns_zone_name          = dependency.networking.outputs.dns_zone_name
 }

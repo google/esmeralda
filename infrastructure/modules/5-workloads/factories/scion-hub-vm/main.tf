@@ -36,6 +36,14 @@ locals {
   iap_audience = "/projects/${data.google_project.factory.number}/locations/${var.region}/services/${local.proxy_service}"
   admin_emails = [for m in var.iap_members : trimprefix(m, "user:") if startswith(m, "user:")]
 
+  internal_tls_enabled = var.internal_tls_secret_id != "" && var.internal_tls_hostname != ""
+  # When local nginx terminates TLS on :8443 -> 127.0.0.1:8080, Scion's ConfidentialArrival
+  # requires loopback addresses to be listed explicitly whenever server.trusted_proxies is non-empty.
+  effective_trusted_proxies = distinct(concat(
+    var.trusted_proxies,
+    local.internal_tls_enabled ? ["127.0.0.1/32", "::1/128"] : [],
+  ))
+
   labels = {
     environment        = var.environment
     "scion-deployment" = var.hub_name
@@ -51,6 +59,19 @@ resource "google_compute_address" "hub" {
   address_type = "INTERNAL"
   subnetwork   = var.subnet_id
   purpose      = "GCE_ENDPOINT"
+}
+
+# Explicit A record in the existing Layer-2 private DNS zone so in-cluster GKE brokers and agents
+# resolve scion-hub.<internal_domain> directly to the Hub VM's reserved internal IP (:8443 TLS),
+# taking RFC 4592 precedence over *.<internal_domain> without affecting entry point hosts.
+resource "google_dns_record_set" "hub_internal" {
+  count        = local.internal_tls_enabled && var.dns_zone_project_id != "" && var.dns_zone_name != "" ? 1 : 0
+  project      = var.dns_zone_project_id
+  managed_zone = var.dns_zone_name
+  name         = "${trimsuffix(var.internal_tls_hostname, ".")}."
+  type         = "A"
+  ttl          = 300
+  rrdatas      = [google_compute_address.hub.address]
 }
 
 resource "google_compute_disk" "data" {
@@ -111,27 +132,29 @@ resource "google_compute_instance" "hub" {
     startup-script         = file("${path.module}/converge.sh")
 
     # Inputs of converge.sh (re-read every 10 minutes: changing them needs no VM replacement).
-    scion-version          = var.scion_version
-    scion-sha256           = var.scion_release_sha256
-    hub-name               = var.hub_name
-    admin-emails           = join(",", local.admin_emails)
-    iap-audience           = local.iap_audience
-    factory-project        = var.project_id
-    model-project          = var.model_project_id
-    model-location         = var.model_location
-    update-policy          = "disabled"
-    default-identity-mode  = var.default_identity_mode
-    default-harness-config = var.default_harness_config
-    harness-image          = var.harness_image == "" ? "" : local.image_by_digest["harness"]
-    harness-local-image    = var.harness_local_image
-    shell-image            = var.shell_image == "" ? "" : local.image_by_digest["shell"]
-    shell-local-image      = var.shell_local_image
-    agent-telemetry        = var.agent_telemetry ? "cloud" : "off"
-    internal-ca-pem        = var.internal_ca_cert_pem
-    public-url             = google_cloud_run_v2_service.proxy.uri
-    trusted-proxies        = join(",", var.trusted_proxies)
+    scion-version           = var.scion_version
+    scion-sha256            = var.scion_release_sha256
+    hub-name                = var.hub_name
+    admin-emails            = join(",", local.admin_emails)
+    iap-audience            = local.iap_audience
+    factory-project         = var.project_id
+    model-project           = var.model_project_id
+    model-location          = var.model_location
+    update-policy           = "disabled"
+    default-identity-mode   = var.default_identity_mode
+    default-harness-config  = var.default_harness_config
+    harness-image           = var.harness_image == "" ? "" : local.image_by_digest["harness"]
+    harness-local-image     = var.harness_local_image
+    shell-image             = var.shell_image == "" ? "" : local.image_by_digest["shell"]
+    shell-local-image       = var.shell_local_image
+    agent-telemetry         = var.agent_telemetry ? "cloud" : "off"
+    internal-ca-pem         = var.internal_ca_cert_pem
+    public-url              = google_cloud_run_v2_service.proxy.uri
+    trusted-proxies         = join(",", local.effective_trusted_proxies)
     transport-oidc-audience = var.transport_oidc_audience
-    transport-sa-email     = var.transport_oidc_audience != "" ? google_service_account.transport[0].email : ""
+    transport-sa-email      = var.transport_oidc_audience != "" ? google_service_account.transport[0].email : ""
+    internal-tls-secret     = local.internal_tls_enabled ? var.internal_tls_secret_id : ""
+    internal-tls-hostname   = local.internal_tls_enabled ? var.internal_tls_hostname : ""
   }
 
   lifecycle {

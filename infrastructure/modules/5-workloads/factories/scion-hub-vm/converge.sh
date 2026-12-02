@@ -63,6 +63,8 @@ PUBLIC_URL="$(md_opt public-url)"
 TRUSTED_PROXIES="$(md_opt trusted-proxies)"
 TRANSPORT_AUDIENCE="$(md_opt transport-oidc-audience)"
 TRANSPORT_SA="$(md_opt transport-sa-email)"
+INTERNAL_TLS_SECRET="$(md_opt internal-tls-secret)"
+INTERNAL_TLS_HOSTNAME="$(md_opt internal-tls-hostname)"
 MODEL_LOCATION="${MODEL_LOCATION:-global}"
 AGENT_TELEMETRY="${AGENT_TELEMETRY:-off}"
 
@@ -86,6 +88,8 @@ readonly AR_DIGEST_RE='^[a-z0-9-]+-docker\.pkg\.dev/[a-z0-9-]+/[a-z0-9-]+/[a-z0-
 [[ -z "$PUBLIC_URL" || "$PUBLIC_URL" =~ ^https://[A-Za-z0-9._:/-]+$ ]] || fail "public-url must be an https:// URL"
 [[ -z "$TRANSPORT_AUDIENCE" || "$TRANSPORT_AUDIENCE" =~ ^[A-Za-z0-9._-]+$ ]] || fail "transport-oidc-audience is invalid"
 [[ -z "$TRANSPORT_SA" || "$TRANSPORT_SA" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$ ]] || fail "transport-sa-email is invalid"
+[[ -z "$INTERNAL_TLS_SECRET" || "$INTERNAL_TLS_SECRET" =~ ^projects/[a-z][a-z0-9-]{4,28}[a-z0-9]/secrets/[A-Za-z0-9_-]+$ ]] || fail "internal-tls-secret is invalid"
+[[ -z "$INTERNAL_TLS_HOSTNAME" || "$INTERNAL_TLS_HOSTNAME" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] || fail "internal-tls-hostname is invalid"
 IFS=',' read -r -a PROXIES <<< "$TRUSTED_PROXIES"
 for proxy_cidr in "${PROXIES[@]}"; do
   [[ "$proxy_cidr" =~ ^[0-9a-fA-F:.]+(/[0-9]{1,3})?$ ]] || fail "trusted-proxies has an invalid entry"
@@ -230,8 +234,15 @@ public_url_yaml=""
 if [[ -n "${PUBLIC_URL:-}" ]]; then
   public_url_yaml="    public_url: \"${PUBLIC_URL}\""$'\n'
 fi
+agent_endpoint_yaml=""
+broker_yaml=""
 transport_yaml=""
-if [[ -n "${TRANSPORT_AUDIENCE:-}" && -n "${TRANSPORT_SA:-}" ]]; then
+if [[ -n "${INTERNAL_TLS_SECRET:-}" && -n "${INTERNAL_TLS_HOSTNAME:-}" ]]; then
+  agent_endpoint_yaml="    agent_endpoint: \"https://${INTERNAL_TLS_HOSTNAME}:8443\""$'\n'
+  broker_yaml="  broker:
+    container_hub_endpoint: \"http://host.docker.internal:8080\"
+"
+elif [[ -n "${TRANSPORT_AUDIENCE:-}" && -n "${TRANSPORT_SA:-}" ]]; then
   transport_yaml="    transport:
       mode: iap
       oidc_audience: \"${TRANSPORT_AUDIENCE}\"
@@ -271,8 +282,8 @@ ${telemetry_yaml}server:
 ${trusted_proxies_yaml:+  trusted_proxies:
 ${trusted_proxies_yaml}}  hub:
     hub_name: \"${HUB_NAME}\"
-${public_url_yaml}${admins_yaml:+    admin_emails:
-${admins_yaml}}  maintenance:
+${public_url_yaml}${agent_endpoint_yaml}${admins_yaml:+    admin_emails:
+${admins_yaml}}${broker_yaml}  maintenance:
     deployment_tier: \"binary\"
     release_channel: \"\"
     update_policy: \"${UPDATE_POLICY}\"
@@ -340,6 +351,137 @@ for _ in $(seq 1 60); do
 done
 [[ -n "$health" ]] || fail "the hub did not become healthy on :8080 (journalctl -u scion-hub.service)"
 log "hub healthy"
+
+# --- 8b. Internal VPC TLS terminator (:8443 -> 127.0.0.1:8080) for in-cluster GKE brokers/agents -
+# Certificate and private key are issued in Layer 3 (signed by Esmeralda's internal Root CA) and
+# fetched at runtime from Secret Manager so key material never sits in GCE instance metadata.
+converge_internal_tls() {
+  local nginx_reload=false tls_tmp sm_token nginx_conf crt_dest key_dest
+  crt_dest="/etc/nginx/ssl/scion-hub.crt"
+  key_dest="/etc/nginx/ssl/scion-hub.key"
+
+  if ! command -v nginx >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+    log "installing nginx-light for internal VPC TLS (:8443)"
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -q
+    apt-get install -y -q nginx-light python3
+  fi
+
+  tls_tmp="$(mktemp -d /tmp/scion-internal-tls.XXXXXX)"
+  chmod 0700 "$tls_tmp"
+
+  sm_token="$(curl -fsS -H 'Metadata-Flavor: Google' "${MD}/instance/service-accounts/default/token" \
+    | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')"
+  [[ -n "$sm_token" ]] || { rm -rf "$tls_tmp"; fail "no access token from metadata server for internal TLS secret"; }
+
+  curl -fsS --retry 3 \
+    -H "Authorization: Bearer ${sm_token}" \
+    "https://secretmanager.googleapis.com/v1/${INTERNAL_TLS_SECRET}/versions/latest:access" \
+    -o "$tls_tmp/secret.json" || { rm -rf "$tls_tmp"; fail "failed to fetch internal TLS secret ${INTERNAL_TLS_SECRET}"; }
+
+  python3 - "$tls_tmp/secret.json" "$tls_tmp/scion-hub.crt" "$tls_tmp/scion-hub.key" <<'PY'
+import base64, json, os, sys
+resp = json.load(open(sys.argv[1], "r", encoding="utf-8"))
+payload = json.loads(base64.b64decode(resp["payload"]["data"]).decode("utf-8"))
+cert_pem = payload["cert_pem"].strip() + "\n"
+key_pem = payload["key_pem"].strip() + "\n"
+with open(sys.argv[2], "w", encoding="utf-8") as f:
+    f.write(cert_pem)
+os.chmod(sys.argv[2], 0o644)
+fd = os.open(sys.argv[3], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w", encoding="utf-8") as f:
+    f.write(key_pem)
+PY
+
+  install -d -m 0700 -o root -g root /etc/nginx/ssl
+  if ! cmp -s "$tls_tmp/scion-hub.crt" "$crt_dest" 2>/dev/null; then
+    install -o root -g root -m 0644 "$tls_tmp/scion-hub.crt" "$crt_dest"
+    nginx_reload=true
+  fi
+  if ! cmp -s "$tls_tmp/scion-hub.key" "$key_dest" 2>/dev/null; then
+    install -o root -g root -m 0600 "$tls_tmp/scion-hub.key" "$key_dest"
+    nginx_reload=true
+  fi
+
+  nginx_conf="# Managed by Esmeralda (layer 5 factories/scion-hub). Do not edit by hand.
+map \$http_upgrade \$scion_connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 8443 ssl;
+    server_name ${INTERNAL_TLS_HOSTNAME};
+
+    ssl_certificate     ${crt_dest};
+    ssl_certificate_key ${key_dest};
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_session_timeout 10m;
+    ssl_session_cache   shared:SCION_TLS:10m;
+
+    client_max_body_size 0;
+
+    location / {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection \$scion_connection_upgrade;
+        proxy_set_header Host \$http_host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For \$remote_addr;
+        proxy_set_header X-Real-IP \$remote_addr;
+        # Defense-in-depth: strip any IAP assertion header on the internal VPC TLS listener.
+        proxy_set_header X-Goog-IAP-JWT-Assertion \"\";
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_buffering off;
+    }
+}
+"
+  local conf_avail="/etc/nginx/sites-available/scion-hub-internal-tls.conf"
+  local conf_enabled="/etc/nginx/sites-enabled/scion-hub-internal-tls.conf"
+  if [[ "$(cat "$conf_avail" 2>/dev/null || true)" != "${nginx_conf%$'\n'}" ]]; then
+    log "writing ${conf_avail}"
+    printf '%s' "$nginx_conf" > "$conf_avail"
+    nginx_reload=true
+  fi
+  if [[ -e /etc/nginx/sites-enabled/default ]]; then
+    rm -f /etc/nginx/sites-enabled/default
+    nginx_reload=true
+  fi
+  if [[ ! -L "$conf_enabled" ]]; then
+    ln -sfn "$conf_avail" "$conf_enabled"
+    nginx_reload=true
+  fi
+
+  nginx -t >/dev/null || { rm -rf "$tls_tmp"; fail "nginx config test failed for internal TLS"; }
+  systemctl enable nginx.service >/dev/null 2>&1
+  if ! systemctl is-active --quiet nginx.service; then
+    log "starting nginx.service"
+    systemctl start nginx.service
+  elif [[ "$nginx_reload" == "true" ]]; then
+    log "reloading nginx.service"
+    systemctl reload nginx.service
+  fi
+
+  local cacert_verify="$crt_dest"
+  if [[ -n "$CA_PEM" ]]; then
+    printf '%s\n' "$CA_PEM" > "$tls_tmp/internal-ca.pem"
+    cacert_verify="$tls_tmp/internal-ca.pem"
+  fi
+  if ! curl -fsS --max-time 5 --cacert "$cacert_verify" \
+    --resolve "${INTERNAL_TLS_HOSTNAME}:8443:127.0.0.1" \
+    "https://${INTERNAL_TLS_HOSTNAME}:8443/healthz" >/dev/null; then
+    rm -rf "$tls_tmp"
+    fail "internal TLS proxy on https://${INTERNAL_TLS_HOSTNAME}:8443/healthz failed health check"
+  fi
+  rm -rf "$tls_tmp"
+  log "internal TLS healthy on https://${INTERNAL_TLS_HOSTNAME}:8443"
+}
+
+if [[ -n "$INTERNAL_TLS_SECRET" && -n "$INTERNAL_TLS_HOSTNAME" ]]; then
+  converge_internal_tls
+fi
 
 # --- 9. Hub-scoped agent env vars (seeded once, never overwrites an admin's edit) -----------------
 # Agents reach models through the llm-gateway, which only allows its model projects, so

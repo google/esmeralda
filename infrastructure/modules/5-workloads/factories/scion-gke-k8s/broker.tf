@@ -73,6 +73,7 @@ locals {
     [{ name = "HOME", value = "/home/scion" }],
     var.agent_image_registry != "" ? [{ name = "SCION_IMAGE_REGISTRY", value = var.agent_image_registry }] : [],
     var.hub_endpoint != "" ? [{ name = "SCION_SERVER_RUNTIMEBROKER_HUBENDPOINT", value = var.hub_endpoint }] : [],
+    local.has_internal_ca ? [{ name = "SSL_CERT_DIR", value = "/etc/ssl/certs:/etc/esmeralda" }] : [],
     var.broker_cloud_logging ? [
       { name = "SCION_CLOUD_LOGGING", value = "true" },
       { name = "SCION_GCP_PROJECT_ID", value = var.project_id },
@@ -340,6 +341,15 @@ resource "kubernetes_deployment_v1" "broker" {
           }
 
           dynamic "volume_mount" {
+            for_each = local.has_internal_ca ? [1] : []
+            content {
+              name       = "esmeralda-internal-ca"
+              mount_path = "/etc/esmeralda"
+              read_only  = true
+            }
+          }
+
+          dynamic "volume_mount" {
             for_each = var.broker_credentials_secret_name != "" ? [1] : []
             content {
               name       = "hub-credentials"
@@ -365,6 +375,16 @@ resource "kubernetes_deployment_v1" "broker" {
         }
 
         dynamic "volume" {
+          for_each = local.has_internal_ca ? [1] : []
+          content {
+            name = "esmeralda-internal-ca"
+            config_map {
+              name = kubernetes_config_map_v1.internal_ca_system[0].metadata[0].name
+            }
+          }
+        }
+
+        dynamic "volume" {
           for_each = var.broker_credentials_secret_name != "" ? [1] : []
           content {
             name = "hub-credentials"
@@ -381,6 +401,7 @@ resource "kubernetes_deployment_v1" "broker" {
   depends_on = [
     kubernetes_role_binding_v1.broker,
     kubernetes_config_map_v1.broker_settings,
+    kubernetes_config_map_v1.internal_ca_system,
     kubernetes_persistent_volume_claim_v1.broker_state,
   ]
 }
