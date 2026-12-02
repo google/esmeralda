@@ -937,7 +937,8 @@ def _factory_reconcile(args: argparse.Namespace, root: Path, ctx: Any) -> int:
 
 
 def _factory(args: argparse.Namespace) -> int:
-    """``factory status | sync | start | reconcile``: exit 0 ok, 1 sync failures, 2 error, 3 drift."""
+    """``factory status | sync | start | reconcile | logs | look | conversations | inspect``: exit 0 ok,
+    1 sync failures (sync) or nothing to look at (look), 2 error, 3 drift / discrepancies (status, reconcile)."""
     from esmeralda.ops import factory
     from esmeralda.ops.repo import OpsError
     from esmeralda.ops.scion_hub import HubError
@@ -945,9 +946,12 @@ def _factory(args: argparse.Namespace) -> int:
     try:
         root = _resolve_root(getattr(args, "repo", None))
         ctx = factory.load_context(
-            root, args.env, state_repo=args.state_repo, hub_url=args.hub_url,
-            vertex_project=args.vertex_project, vertex_base_url=args.vertex_base_url,
+            root, args.env, state_repo=args.state_repo, hub_url=getattr(args, "hub_url", None),
+            vertex_project=getattr(args, "vertex_project", None),
+            vertex_base_url=getattr(args, "vertex_base_url", None),
         )
+        if args.factory_cmd in ("logs", "look", "conversations", "inspect"):
+            return _factory_debug(args, root, ctx)
         if args.factory_cmd == "start" and args.dry_run:
             data = factory.start(root, ctx, None, team=args.team, agent=args.agent, issue=args.issue,
                                  task=args.task, role=args.role, dry_run=True)
@@ -980,6 +984,36 @@ def _factory(args: argparse.Namespace) -> int:
         else:
             print(f"❌ {exc}", file=sys.stderr)
         return 2
+
+
+def _factory_debug(args: argparse.Namespace, root: Path, ctx: Any) -> int:
+    """``factory logs | look | conversations | inspect`` (errors are handled by ``_factory``)."""
+    from esmeralda.ops import factory, factory_debug
+
+    def emit(data: dict, text: str) -> None:
+        print(json.dumps(data, indent=2) if args.json else text)
+
+    if args.factory_cmd == "inspect":
+        if not args.json:
+            print(f"🔎 Copying {args.agent}'s session and workspace from the hub VM (read only, may take a "
+                  "minute or two)...", file=sys.stderr)
+        data = factory_debug.inspect(root, ctx, args.agent, team=args.team, out=args.out,
+                                     with_workspace=not args.no_workspace, last=args.last)
+        emit(data, factory_debug.format_inspect(data))
+        return 0
+    slugs = factory_debug.project_slugs(root, ctx.env, args.team)
+    with factory.connect(ctx, args.auth) as client:
+        if args.factory_cmd == "logs":
+            data = factory_debug.logs(client, slugs, args.agent, tail=args.tail)
+            emit(data, factory_debug.format_logs(data))
+            return 0
+        if args.factory_cmd == "look":
+            data = factory_debug.look(client, slugs, args.agent, lines=args.lines)
+            emit(data, factory_debug.format_look(data))
+            return 0 if data["output"] else 1
+        data = factory_debug.conversations(client, slugs, args.agent, limit=args.limit)
+        emit(data, factory_debug.format_conversations(data, full=args.full))
+        return 0
 
 
 def _positive_seconds(value: str) -> float:
@@ -1380,7 +1414,8 @@ def _parser() -> argparse.ArgumentParser:
 
     factory_p = sub.add_parser(
         "factory",
-        help="agent factory Scion hub: drift against the catalog (status), declarative sync, start one run",
+        help="agent factory Scion hub: drift against the catalog (status), declarative sync, start one run, and "
+        "read-only debugging (logs, look, conversations, inspect)",
     )
     # Literal copies of esmeralda.ops.factory defaults (not imported here: it pulls in httpx); a test pins them.
     factory_defaults = {"base_url": "http://127.0.0.1:8787", "skill_version": "1.1.0"}
@@ -1440,6 +1475,46 @@ def _parser() -> argparse.ArgumentParser:
         )
         f_p.add_argument("--skill-version", default=factory_defaults["skill_version"],
                          help=f"esmeralda-rules version to publish (default: {factory_defaults['skill_version']})")
+        _add_common_ops_flags(f_p, with_env=True)
+
+    # debugging (read-only): no Scion CLI needed
+    f_logs = factory_sub.add_parser("logs", help="an agent's agent.log through the hub (what `scion logs` reads)")
+    f_logs.add_argument("--tail", type=int, default=100, help="lines from the end (default: 100; 0: all)")
+    f_look = factory_sub.add_parser(
+        "look", help="an agent's current terminal (what `scion look` shows); needs a running agent (exit 1 if not)"
+    )
+    f_look.add_argument("--lines", type=int, default=0, help="also this many lines of scrollback")
+    f_conv = factory_sub.add_parser(
+        "conversations",
+        help="the project's conversations and messages, your hub notifications, and each agent's initial task "
+        "and creator (agents delegate through the task, not chat)",
+    )
+    f_conv.add_argument("--limit", type=int, default=20, help="messages per conversation (default: 20)")
+    f_conv.add_argument("--full", action="store_true", help="do not shorten tasks and messages")
+    f_inspect = factory_sub.add_parser(
+        "inspect",
+        help="post-mortem of a stopped agent over IAP SSH to the hub VM (read only: docker cp + docker logs): "
+        "gemini-cli session history and workspace git state, copied outside the repository, plus a summary",
+    )
+    f_inspect.add_argument(
+        "--out", help="directory for the copies (default: ~/.cache/esmeralda/factory-inspect/<agent>/<UTC time>)"
+    )
+    f_inspect.add_argument("--no-workspace", action="store_true",
+                           help="skip the workspace git state (faster: the copy streams the whole workspace)")
+    f_inspect.add_argument("--last", type=int, default=15, help="last N tool calls to show (default: 15)")
+    for f_p in (f_logs, f_look, f_conv, f_inspect):
+        f_p.add_argument("agent", nargs="?" if f_p is f_conv else None,
+                         help="agent slug, e.g. esmeralda-lead" + (" (default: every agent)" if f_p is f_conv else ""))
+        f_p.add_argument("--team", help="team name or Scion project slug (default: every team project in the catalog)")
+        if f_p is not f_inspect:
+            f_p.add_argument(
+                "--auth", choices=["auto", "iap", "tunnel", "token"], default="auto",
+                help="how to reach the hub, as for `factory status` (default: auto)",
+            )
+            f_p.add_argument("--hub-url", help="hub URL (default: factories/scion-hub output hub_url)")
+        f_p.add_argument(
+            "--state-repo", help="checkout holding the Terraform state (default: this one, else the main checkout)"
+        )
         _add_common_ops_flags(f_p, with_env=True)
 
     return parser

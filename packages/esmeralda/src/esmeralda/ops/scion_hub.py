@@ -426,6 +426,61 @@ class HubClient:
         data = self.request("GET", f"/api/v1/projects/{_q(project_id)}/injected-skills")
         return [e for e in data.get("entries") or [] if isinstance(e, dict)]
 
+    # -- agent debugging (reads; ``agent_exec`` only ever runs a read-only capture) -----------
+
+    def _agent_path(self, project_id: str, agent: str) -> str:
+        return f"/api/v1/projects/{_q(project_id)}/agents/{_q(agent)}"
+
+    def list_agents(self, project_id: str, *, max_pages: int = 20) -> list[dict[str, Any]]:
+        """Every agent of a project (``GET /api/v1/projects/{id}/agents``, following ``nextCursor``)."""
+        agents: list[dict[str, Any]] = []
+        cursor = ""
+        for _ in range(max_pages):
+            data = self.request("GET", f"/api/v1/projects/{_q(project_id)}/agents",
+                                params={"limit": 200, "cursor": cursor})
+            agents.extend(a for a in data.get("agents") or [] if isinstance(a, dict))
+            cursor = str(data.get("nextCursor") or "")
+            if not cursor:
+                break
+        return agents
+
+    def get_agent(self, project_id: str, agent: str) -> dict[str, Any]:
+        """One agent by slug or id (``GET /api/v1/projects/{id}/agents/{agent}``)."""
+        data = self.request("GET", self._agent_path(project_id, agent))
+        return data.get("agent") if isinstance(data.get("agent"), dict) else data
+
+    def agent_logs(self, project_id: str, agent: str, tail: int = 0) -> str:
+        """``agent.log`` relayed hub -> broker (``GET .../logs?tail=N``), as ``scion logs`` reads it."""
+        data = self.request("GET", self._agent_path(project_id, agent) + "/logs",
+                            params={"tail": tail if tail > 0 else None})
+        return str(data.get("logs") or "") if isinstance(data, dict) else str(data)
+
+    def agent_exec(self, project_id: str, agent: str, command: list[str], timeout: int = 10) -> dict[str, Any]:
+        """``POST .../exec``: used only for ``tmux capture-pane`` (what ``scion look`` runs)."""
+        return self.request("POST", self._agent_path(project_id, agent) + "/exec",
+                            body={"command": command, "timeout": timeout})
+
+    def agent_screen(self, project_id: str, agent: str) -> dict[str, Any]:
+        """The terminal screen saved at the agent's last suspend (``GET .../screen``; 404 if none)."""
+        return self.request("GET", self._agent_path(project_id, agent) + "/screen")
+
+    def list_conversations(self, project_id: str, *, agent_id: str = "", limit: int = 0) -> list[dict[str, Any]]:
+        """The caller's conversations plus the project's group conversations (``scion conversation list``)."""
+        data = self.request("GET", "/api/v1/conversations", params={
+            "include_project_groups": project_id, "agent_id": agent_id, "limit": limit or None})
+        return [c for c in data.get("conversations") or [] if isinstance(c, dict)]
+
+    def conversation_messages(self, conversation_id: str, limit: int = 0) -> list[dict[str, Any]]:
+        data = self.request("GET", f"/api/v1/conversations/{_q(conversation_id)}/messages",
+                            params={"limit": limit or None})
+        return [m for m in data.get("items") or [] if isinstance(m, dict)]
+
+    def list_messages(self, project_id: str, *, agent_id: str = "", limit: int = 0) -> list[dict[str, Any]]:
+        """The caller's inbox (hub notifications such as state changes) for a project (``GET /api/v1/messages``)."""
+        data = self.request("GET", "/api/v1/messages",
+                            params={"project": project_id, "agent": agent_id, "limit": limit or None})
+        return [m for m in data.get("items") or [] if isinstance(m, dict)]
+
     # -- writes -------------------------------------------------------------------------------
 
     def set_env(self, project_id: str, key: str, value: str) -> None:
