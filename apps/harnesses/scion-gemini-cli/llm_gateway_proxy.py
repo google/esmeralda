@@ -15,8 +15,13 @@ All runtime configuration is supplied via environment variables:
     Falls back to ``/etc/esmeralda/internal-ca.pem`` if present, else system CAs.
   - ESMERALDA_PROXY_HOST: Bind address (default: ``127.0.0.1``).
   - ESMERALDA_PROXY_PORT: Bind port (default: ``8787``).
+  - ESMERALDA_ID_TOKEN_MODE: How to acquire the upstream OIDC ID token:
+    ``metadata`` (default; GCE/Scion metadata server GSA ID token, with optional
+    ``ESMERALDA_IMPERSONATE_SA``) or ``agent-identity`` (GKE Agent Identity
+    unbound SPIFFE ID token from the GKE metadata server, verified fail-closed
+    for ``spiffe://`` subject and STS Workload Identity Pool issuer).
   - ESMERALDA_IMPERSONATE_SA: Optional service account email to impersonate via
-    IAM Credentials ``generateIdToken``.
+    IAM Credentials ``generateIdToken`` (``metadata`` mode only).
   - ESMERALDA_STATIC_ID_TOKEN: Optional static bearer token for local testing
     outside GCE/Scion metadata environments.
   - GOOGLE_CLOUD_PROJECT / GOOGLE_CLOUD_LOCATION: Optional defaults used when
@@ -61,7 +66,19 @@ DEFAULT_LOCATION = "global"
 DEFAULT_TOKEN_TTL_SECS = 45 * 60
 DEFAULT_REFRESH_MARGIN_SECS = 5 * 60
 
+ID_TOKEN_MODE_METADATA = "metadata"
+ID_TOKEN_MODE_AGENT_IDENTITY = "agent-identity"
+VALID_ID_TOKEN_MODES = frozenset({ID_TOKEN_MODE_METADATA, ID_TOKEN_MODE_AGENT_IDENTITY})
+
 METADATA_BASE_URL = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default"
+
+_AGENT_IDENTITY_SPIFFE_RE = re.compile(
+    r"^spiffe://(agents\.global\.(org|proj)-([0-9]+)\.system\.id\.goog)/.+$"
+)
+_AGENT_IDENTITY_ISSUER_RE = re.compile(
+    r"^https://sts\.googleapis\.com/v1/(organizations|projects)/([0-9]+)/locations/global/workloadIdentityPools/"
+    r"(agents\.global\.(org|proj)-([0-9]+)\.system\.id\.goog)$"
+)
 
 HOP_BY_HOP_REQUEST_HEADERS = frozenset(
     {
@@ -318,6 +335,8 @@ class ProxyConfig:
     ca_cert_path: str = ""
     listen_host: str = DEFAULT_PROXY_HOST
     listen_port: int = DEFAULT_PROXY_PORT
+    id_token_mode: str = ID_TOKEN_MODE_METADATA
+    metadata_base_url: str = ""
     impersonate_sa: str = ""
     static_id_token: str = ""
     default_project: str = ""
@@ -368,7 +387,22 @@ class ProxyConfig:
             ca_cert_path = DEFAULT_CA_CERT_PATH
         listen_host = source.get("ESMERALDA_PROXY_HOST", "").strip() or DEFAULT_PROXY_HOST
         listen_port = int(source.get("ESMERALDA_PROXY_PORT", "").strip() or str(DEFAULT_PROXY_PORT))
+        id_token_mode = source.get("ESMERALDA_ID_TOKEN_MODE", "").strip().lower() or ID_TOKEN_MODE_METADATA
+        if id_token_mode not in VALID_ID_TOKEN_MODES:
+            raise ValueError(
+                f"Invalid ESMERALDA_ID_TOKEN_MODE {id_token_mode!r}; expected one of {sorted(VALID_ID_TOKEN_MODES)}"
+            )
         impersonate_sa = source.get("ESMERALDA_IMPERSONATE_SA", "").strip()
+        if id_token_mode == ID_TOKEN_MODE_AGENT_IDENTITY and impersonate_sa:
+            raise ValueError(
+                "ESMERALDA_IMPERSONATE_SA cannot be used with ESMERALDA_ID_TOKEN_MODE=agent-identity "
+                "(Agent Identity tokens are non-impersonable)."
+            )
+        metadata_base_url = (
+            resolve_metadata_base_url(source)
+            if (source.get("GCE_METADATA_HOST", "").strip() or source.get("GCE_METADATA_ROOT", "").strip())
+            else ""
+        )
         static_id_token = source.get("ESMERALDA_STATIC_ID_TOKEN", "").strip()
         default_project = source.get("GOOGLE_CLOUD_PROJECT", "").strip()
         default_location = source.get("GOOGLE_CLOUD_LOCATION", "").strip() or DEFAULT_LOCATION
@@ -378,6 +412,8 @@ class ProxyConfig:
             ca_cert_path=ca_cert_path,
             listen_host=listen_host,
             listen_port=listen_port,
+            id_token_mode=id_token_mode,
+            metadata_base_url=metadata_base_url,
             impersonate_sa=impersonate_sa,
             static_id_token=static_id_token,
             default_project=default_project,
@@ -386,10 +422,23 @@ class ProxyConfig:
         )
 
 
-def extract_jwt_expiry(token: str) -> float | None:
-    """Return the numeric ``exp`` claim from a JWT, or ``None`` if unavailable."""
+def resolve_metadata_base_url(env: Mapping[str, str] | None = None) -> str:
+    """Resolve the GCE/GKE metadata service-account base URL from GCE_METADATA_HOST / GCE_METADATA_ROOT."""
+    source = os.environ if env is None else env
+    raw_host = source.get("GCE_METADATA_HOST", "").strip() or source.get("GCE_METADATA_ROOT", "").strip()
+    if not raw_host:
+        return METADATA_BASE_URL
+    if "://" in raw_host:
+        base = raw_host.rstrip("/")
+    else:
+        base = f"http://{raw_host.rstrip('/')}"
+    return f"{base}/computeMetadata/v1/instance/service-accounts/default"
+
+
+def decode_jwt_payload(token: str) -> dict[str, object] | None:
+    """Decode an unverified JWT payload object, or return ``None`` if malformed."""
     parts = token.split(".")
-    if len(parts) != 3:
+    if len(parts) != 3 or not all(parts):
         return None
     payload_b64 = parts[1]
     padding = "=" * (-len(payload_b64) % 4)
@@ -397,20 +446,81 @@ def extract_jwt_expiry(token: str) -> float | None:
         payload = json.loads(base64.urlsafe_b64decode(payload_b64 + padding).decode("utf-8"))
     except Exception:
         return None
+    return payload if isinstance(payload, dict) else None
+
+
+def extract_jwt_expiry(token: str) -> float | None:
+    """Return the numeric ``exp`` claim from a JWT, or ``None`` if unavailable."""
+    payload = decode_jwt_payload(token)
+    if payload is None:
+        return None
     exp = payload.get("exp")
-    if isinstance(exp, (int, float)):
+    if isinstance(exp, (int, float)) and not isinstance(exp, bool):
         return float(exp)
     return None
 
 
-def fetch_metadata_id_token(audience: str, impersonate_sa: str = "") -> str:
+def validate_agent_identity_token(token: str) -> None:
+    """Fail-closed sanity check that a fetched ID token is an unbound SPIFFE Agent Identity JWT.
+
+    Signature and audience verification happen upstream in Apigee ``VJ-Verify-Caller-Token``;
+    this check catches misconfigured Pods (for example, missing ``MutatingAdmissionPolicy``
+    annotations causing GKE metadata to return a plain GSA token, or an unexpected
+    certificate-bound token that TLS-terminating gateways would reject with 401).
+    """
+    payload = decode_jwt_payload(token)
+    if payload is None:
+        raise RuntimeError("Agent Identity ID token is not a valid JWT.")
+
+    sub = payload.get("sub")
+    sub_match = _AGENT_IDENTITY_SPIFFE_RE.fullmatch(sub) if isinstance(sub, str) else None
+    if sub_match is None:
+        raise RuntimeError(
+            f"Expected SPIFFE Agent Identity ID token (sub=spiffe://agents.global.<org|proj>-<id>.system.id.goog/...), "
+            f"got sub={sub!r} (iss={payload.get('iss')!r}); check MutatingAdmissionPolicy and iam.gke.io/identity annotations."
+        )
+
+    iss = payload.get("iss")
+    iss_match = _AGENT_IDENTITY_ISSUER_RE.fullmatch(iss) if isinstance(iss, str) else None
+    if iss_match is None:
+        raise RuntimeError(
+            f"Expected Agent Identity STS issuer (https://sts.googleapis.com/v1/.../workloadIdentityPools/...), "
+            f"got iss={iss!r}."
+        )
+
+    sub_td, sub_scope, sub_num = sub_match.group(1), sub_match.group(2), sub_match.group(3)
+    iss_scope_word, iss_num, iss_td = iss_match.group(1), iss_match.group(2), iss_match.group(3)
+    expected_scope_word = "organizations" if sub_scope == "org" else "projects"
+    if iss_td != sub_td or iss_scope_word != expected_scope_word or iss_num != sub_num:
+        raise RuntimeError(
+            f"Agent Identity JWT issuer/subject trust-domain mismatch: iss={iss!r}, sub={sub!r}."
+        )
+
+    cnf = payload.get("cnf")
+    if isinstance(cnf, dict) and cnf.get("x5t#S256"):
+        raise RuntimeError(
+            "Agent Identity ID token is certificate-bound (cnf.x5t#S256); "
+            "unbound ID tokens are required behind TLS-terminating gateways."
+        )
+
+
+_DIRECT_METADATA_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def fetch_metadata_id_token(
+    audience: str,
+    impersonate_sa: str = "",
+    *,
+    metadata_base_url: str | None = None,
+) -> str:
     """Fetch a Google OIDC ID token from the GCE/Scion metadata server."""
+    base_url = (metadata_base_url or METADATA_BASE_URL).rstrip("/")
     if impersonate_sa:
         token_req = urllib.request.Request(
-            f"{METADATA_BASE_URL}/token",
+            f"{base_url}/token",
             headers={"Metadata-Flavor": "Google"},
         )
-        with urllib.request.urlopen(token_req, timeout=10) as resp:
+        with _DIRECT_METADATA_OPENER.open(token_req, timeout=10) as resp:
             access_token = json.loads(resp.read().decode("utf-8"))["access_token"]
         iam_url = (
             f"https://iamcredentials.googleapis.com/v1/projects/-/"
@@ -431,11 +541,40 @@ def fetch_metadata_id_token(audience: str, impersonate_sa: str = "") -> str:
 
     query = urllib.parse.urlencode({"audience": audience, "format": "full"})
     req = urllib.request.Request(
-        f"{METADATA_BASE_URL}/identity?{query}",
+        f"{base_url}/identity?{query}",
         headers={"Metadata-Flavor": "Google"},
     )
-    with urllib.request.urlopen(req, timeout=10) as resp:
+    with _DIRECT_METADATA_OPENER.open(req, timeout=10) as resp:
         return resp.read().decode("utf-8").strip()
+
+
+def fetch_agent_identity_id_token(
+    audience: str,
+    impersonate_sa: str = "",
+    *,
+    metadata_base_url: str | None = None,
+) -> str:
+    """Fetch an unbound GKE Agent Identity (SPIFFE) OIDC ID token from the GKE metadata server.
+
+    Issues a plain ``GET`` (never a ``POST`` with a ``certificate_chain`` body), matching
+    ``google-auth`` ``fetch_id_token_credentials(audience, bind_id_token=False)`` so GKE returns
+    an unbound JWT suitable for calls traversing TLS-terminating gateways (entry point + Apigee).
+    """
+    if impersonate_sa:
+        raise ValueError("impersonate_sa is not supported in agent-identity mode.")
+
+    base_url = (metadata_base_url or resolve_metadata_base_url()).rstrip("/")
+    query = urllib.parse.urlencode({"audience": audience, "format": "full"})
+    req = urllib.request.Request(
+        f"{base_url}/identity?{query}",
+        headers={"Metadata-Flavor": "Google"},
+        method="GET",
+    )
+    with _DIRECT_METADATA_OPENER.open(req, timeout=10) as resp:
+        token = resp.read().decode("utf-8").strip()
+
+    validate_agent_identity_token(token)
+    return token
 
 
 class TokenProvider:
@@ -448,7 +587,18 @@ class TokenProvider:
         clock: Callable[[], float] | None = None,
     ) -> None:
         self._config = config
-        self._fetcher = fetcher or fetch_metadata_id_token
+        if fetcher is not None:
+            self._fetcher = fetcher
+        elif config.id_token_mode == ID_TOKEN_MODE_AGENT_IDENTITY:
+            base = config.metadata_base_url or None
+            self._fetcher = lambda aud, imp: fetch_agent_identity_id_token(aud, imp, metadata_base_url=base)
+        else:
+            base = config.metadata_base_url or None
+            self._fetcher = (
+                (lambda aud, imp: fetch_metadata_id_token(aud, imp, metadata_base_url=base))
+                if base
+                else fetch_metadata_id_token
+            )
         self._clock = clock or time.time
         self._lock = threading.Lock()
         self._cached_token = ""
@@ -740,7 +890,7 @@ def main() -> None:
     run = config.run_context
     sys.stderr.write(
         f"[llm-gw-proxy] Listening on http://{config.listen_host}:{config.listen_port} "
-        f"-> {config.gateway_url} (aud={config.effective_audience}, CA={ca_display}, "
+        f"-> {config.gateway_url} (aud={config.effective_audience}, mode={config.id_token_mode}, CA={ca_display}, "
         f"run={run.run or '-'}, root_run={run.root_run or '-'}, trace_id={run.trace_id or '-'})\n"
     )
     sys.stderr.flush()

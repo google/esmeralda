@@ -157,12 +157,12 @@ variable "caller_teams" {
   validation {
     condition = alltrue([
       for principal, t in var.caller_teams :
-      can(regex("^[^,=/|\\s]+$", principal)) &&
+      can(regex("^[^,=\\s]+$", principal)) &&
       can(regex("^[a-z0-9][a-z0-9-]*$", t.team)) &&
       alltrue([for cc in t.cost_centers : can(regex("^[a-z0-9][a-z0-9-]*$", cc))]) &&
       (t.owner_team == "" || can(regex("^[a-z0-9][a-z0-9-]*$", t.owner_team)))
     ])
-    error_message = "caller_teams keys must not contain commas, '=', '/', '|' or spaces; teams and cost centres must be lowercase names (letters, digits and dashes)."
+    error_message = "caller_teams keys must not contain commas, '=' or spaces; teams and cost centres must be lowercase names (letters, digits and dashes)."
   }
 }
 

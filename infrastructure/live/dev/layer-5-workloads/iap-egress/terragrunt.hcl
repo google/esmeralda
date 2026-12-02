@@ -120,6 +120,10 @@ locals {
   # Verified attribution (env.yaml attribution.principal_teams): load the catalog principal_teams
   # rows and count gateway decisions for principals without one.
   attribution_enabled = try(local.env_vars.locals.attribution.principal_teams, false)
+  factory_gke_enabled = (
+    contains(try(local.env_vars.locals.integrations.enabled, []), "scion") &&
+    try(local.env_vars.locals.integrations.scion.gke.enabled, false)
+  )
 
   # Agents that call other agents (catalog callers of a2a/adk targets) call with their own Agent
   # Identity: each gets roles/aiplatform.user on the callee agent's project (agent_caller_grants).
@@ -198,9 +202,18 @@ inputs = {
   # identity_refs) replace the `source = catalog` rows of the layer-4 principal_teams table, and the
   # governance project counts gateway decisions for principals without a row (expected: 0). Off until
   # layer 4 publishes the table (try: older layer-4 state has no such output).
-  environment           = local.env_vars.locals.environment
-  attribution_enabled   = local.attribution_enabled && try(dependency.governance.outputs.principal_teams_table_id, "") != ""
-  principal_teams_rows  = try(local.env_vars.locals.catalog_attribution.principal_teams, [])
+  environment         = local.env_vars.locals.environment
+  attribution_enabled = local.attribution_enabled && try(dependency.governance.outputs.principal_teams_table_id, "") != ""
+  principal_teams_rows = concat(
+    try(local.env_vars.locals.catalog_attribution.principal_teams, []),
+    local.factory_gke_enabled ? [
+      for key, principal in try(dependency.security.outputs.factory_gke_identity_principals, {}) : {
+        principal      = principal
+        principal_type = "agent_identity"
+        team           = local.env_vars.locals.catalog_factory_identities[key].team
+      } if contains(keys(try(local.env_vars.locals.catalog_factory_identities, {})), key)
+    ] : [],
+  )
   # Agent factory: agent -> owner team, loaded next to principal_teams so reports join the usage
   # records' workload (agent name) to the team that maintains the agent.
   factory_agent_owners = [

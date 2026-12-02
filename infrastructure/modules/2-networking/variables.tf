@@ -184,3 +184,59 @@ variable "factory_runtime" {
     error_message = "factory_runtime must be \"vm\" or \"gke\"."
   }
 }
+
+variable "enable_factory_gke" {
+  description = "Enable Phase 3A GKE Shared VPC networking on the factory subnet (secondary Pods/Services ranges, GKE service-agent IAM bindings, and control-plane/node firewall rules; no SWP or Agent Gateway). Off by default."
+  type        = bool
+  default     = false
+}
+
+variable "factory_gke_service_agent" {
+  description = "Optional GKE service agent email of the factory project (layer-1 output factory_gke_service_agent). When empty and enable_factory_gke is true, derived from the factory project number."
+  type        = string
+  default     = ""
+}
+
+variable "factory_gke_pods_cidr" {
+  description = "Secondary IPv4 CIDR range on sb-esmeralda-factory for GKE Pods (lean /22 default for dev; expandable e.g. /20 for prd). Must not overlap any VPC subnet, peering, or PSC range."
+  type        = string
+  default     = "10.140.0.0/22"
+
+  validation {
+    condition     = can(cidrhost(var.factory_gke_pods_cidr, 0))
+    error_message = "factory_gke_pods_cidr must be a valid IPv4 CIDR block."
+  }
+}
+
+variable "factory_gke_services_cidr" {
+  description = "Secondary IPv4 CIDR range on sb-esmeralda-factory for GKE Services (lean /26 default for dev; expandable e.g. /24 for prd). Must not overlap any VPC subnet, peering, or PSC range."
+  type        = string
+  default     = "10.140.4.0/26"
+
+  validation {
+    condition     = can(cidrhost(var.factory_gke_services_cidr, 0))
+    error_message = "factory_gke_services_cidr must be a valid IPv4 CIDR block."
+  }
+}
+
+variable "factory_gke_master_cidr" {
+  description = "/28 IPv4 CIDR block for the private GKE control plane peering range; used by host-project firewall rules permitting control-plane traffic to GKE nodes."
+  type        = string
+  default     = "172.16.14.0/28"
+
+  validation {
+    condition     = can(cidrhost(var.factory_gke_master_cidr, 0)) && endswith(var.factory_gke_master_cidr, "/28")
+    error_message = "factory_gke_master_cidr must be a valid /28 IPv4 CIDR block."
+  }
+}
+
+variable "factory_gke_node_tag" {
+  description = "Network tag applied to factory GKE nodes so Shared VPC firewall rules scope strictly to the factory cluster."
+  type        = string
+  default     = "factory-gke-node"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{0,61}[a-z0-9]$", var.factory_gke_node_tag))
+    error_message = "factory_gke_node_tag must be a valid GCE network tag (lowercase alphanumeric and hyphens)."
+  }
+}

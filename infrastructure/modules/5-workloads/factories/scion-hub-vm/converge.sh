@@ -59,6 +59,10 @@ SHELL_IMAGE="$(md_opt shell-image)"
 SHELL_LOCAL="$(md_opt shell-local-image)"
 AGENT_TELEMETRY="$(md_opt agent-telemetry)"
 CA_PEM="$(md_opt internal-ca-pem)"
+PUBLIC_URL="$(md_opt public-url)"
+TRUSTED_PROXIES="$(md_opt trusted-proxies)"
+TRANSPORT_AUDIENCE="$(md_opt transport-oidc-audience)"
+TRANSPORT_SA="$(md_opt transport-sa-email)"
 MODEL_LOCATION="${MODEL_LOCATION:-global}"
 AGENT_TELEMETRY="${AGENT_TELEMETRY:-off}"
 
@@ -79,6 +83,13 @@ readonly AR_DIGEST_RE='^[a-z0-9-]+-docker\.pkg\.dev/[a-z0-9-]+/[a-z0-9-]+/[a-z0-
 [[ -z "$SHELL_IMAGE" || "$SHELL_IMAGE" =~ $AR_DIGEST_RE ]] || fail "shell-image must be an Artifact Registry digest reference"
 [[ -z "$SHELL_LOCAL" || "$SHELL_LOCAL" =~ ^[a-z0-9-]+$ ]] || fail "shell-local-image is invalid"
 [[ "$AGENT_TELEMETRY" =~ ^(cloud|off)$ ]] || fail "agent-telemetry must be cloud or off"
+[[ -z "$PUBLIC_URL" || "$PUBLIC_URL" =~ ^https://[A-Za-z0-9._:/-]+$ ]] || fail "public-url must be an https:// URL"
+[[ -z "$TRANSPORT_AUDIENCE" || "$TRANSPORT_AUDIENCE" =~ ^[A-Za-z0-9._-]+$ ]] || fail "transport-oidc-audience is invalid"
+[[ -z "$TRANSPORT_SA" || "$TRANSPORT_SA" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$ ]] || fail "transport-sa-email is invalid"
+IFS=',' read -r -a PROXIES <<< "$TRUSTED_PROXIES"
+for proxy_cidr in "${PROXIES[@]}"; do
+  [[ "$proxy_cidr" =~ ^[0-9a-fA-F:.]+(/[0-9]{1,3})?$ ]] || fail "trusted-proxies has an invalid entry"
+done
 IFS=',' read -r -a ADMINS <<< "$ADMIN_EMAILS"
 for admin in "${ADMINS[@]}"; do
   [[ "$admin" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$ ]] || fail "admin-emails has an invalid entry"
@@ -208,6 +219,25 @@ admins_yaml=""
 for admin in "${ADMINS[@]}"; do
   admins_yaml+="      - \"${admin}\""$'\n'
 done
+trusted_proxies_yaml=""
+if [[ -n "${TRUSTED_PROXIES:-}" ]]; then
+  IFS=',' read -r -a _proxies <<< "${TRUSTED_PROXIES}"
+  for _p in "${_proxies[@]}"; do
+    [[ -n "$_p" ]] && trusted_proxies_yaml+="    - \"${_p}\""$'\n'
+  done
+fi
+public_url_yaml=""
+if [[ -n "${PUBLIC_URL:-}" ]]; then
+  public_url_yaml="    public_url: \"${PUBLIC_URL}\""$'\n'
+fi
+transport_yaml=""
+if [[ -n "${TRANSPORT_AUDIENCE:-}" && -n "${TRANSPORT_SA:-}" ]]; then
+  transport_yaml="    transport:
+      mode: iap
+      oidc_audience: \"${TRANSPORT_AUDIENCE}\"
+      platform_auth_sa: \"${TRANSPORT_SA}\"
+"
+fi
 # Telemetry defaults for every agent of the hub (projects keep "Use hub default"): sciontool in each
 # container exports to Cloud Logging, Monitoring and Trace in the factory project with the agent's
 # own service account (layer 3 grants the writer roles), and the gemini-cli provisioner points the
@@ -238,9 +268,10 @@ image_registry: \"localhost/scion\"
 # account (assign mode; the hub holds roles/iam.serviceAccountTokenCreator on each).
 default_gcp_identity_mode: ${IDENTITY_MODE}
 ${telemetry_yaml}server:
-  hub:
+${trusted_proxies_yaml:+  trusted_proxies:
+${trusted_proxies_yaml}}  hub:
     hub_name: \"${HUB_NAME}\"
-${admins_yaml:+    admin_emails:
+${public_url_yaml}${admins_yaml:+    admin_emails:
 ${admins_yaml}}  maintenance:
     deployment_tier: \"binary\"
     release_channel: \"\"
@@ -256,7 +287,7 @@ ${admins_yaml}}  maintenance:
       provider: iap
       iap:
         audience: \"${IAP_AUDIENCE}\"
-"
+${transport_yaml}"
 settings_file="$SCION_HOME/.scion/settings.yaml"
 if changed settings "$settings" || [[ ! -s "$settings_file" ]]; then
   log "writing settings.yaml"

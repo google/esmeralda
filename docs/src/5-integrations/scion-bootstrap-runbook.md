@@ -411,7 +411,7 @@ The files land in `~/.cache/esmeralda/factory-inspect/<agent>/<UTC time>/` (mode
 
 | Gap today | Planned |
 | :--- | :--- |
-| `runtime = "gke"` is not wired | [`scion-gke`](../../../infrastructure/modules/5-workloads/factories/scion-gke/README.md) is the longer-term path and fails the plan until it is wired |
+| `runtime = "gke"` standalone Hub mode is not wired yet | Phase 3A wires `integrations.scion.gke.enabled = true` (`layer-5-workloads/factories/scion-gke` + `layer-5-workloads/factories/scion-gke-k8s`) for an in-cluster GKE runtime broker coexisting with the Hub VM (`runtime = "vm"`); full Hub-on-GKE cutover is Stage 2 |
 | The harness-config record on the hub still names the local tag; the VM re-tags the Artifact Registry digest (plus the CA layer) under it | Point the hub's `gemini-cli` harness-config straight at the digest once `esmeralda factory sync` owns harness-configs |
 | Hub server settings, experiments, project creation and harness config are clicked in the UI, and a hub restart resets the harness config (team projects themselves are synced by `esmeralda factory sync`) | Extend `esmeralda factory sync` to own them declaratively and re-apply after restarts |
 | `esmeralda factory` reaches the hub through an IAP SSH tunnel with a Scion token, which cannot register GCP service accounts | Allow an IAP programmatic OAuth client on the hub proxy (Terraform) so `--auth iap` acts as the signed-in admin with no Scion token |

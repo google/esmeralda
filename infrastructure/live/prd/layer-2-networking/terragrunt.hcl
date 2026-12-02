@@ -13,6 +13,7 @@ dependency "projects" {
   mock_outputs = {
     factory_project_id        = "esm-factory-mock"
     factory_run_service_agent = "service-000000000000@serverless-robot-prod.iam.gserviceaccount.com"
+    factory_gke_service_agent = "service-000000000000@container-engine-robot.iam.gserviceaccount.com"
   }
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
   mock_outputs_merge_strategy_with_state  = "shallow"
@@ -60,4 +61,11 @@ inputs = {
   factory_run_service_agent = try(dependency.projects.outputs.factory_run_service_agent, "")
   factory_subnet_cidr       = try(local.env_vars.locals.integrations.scion.subnet_cidr, "10.14.0.0/24")
   factory_hub_tag           = try(local.env_vars.locals.integrations.scion.hub.network_tag, "factory-hub")
+
+  # Optional Phase 3A GKE Shared VPC networking on the factory subnet (no SWP/Agent Gateway).
+  enable_factory_gke        = try(local.env_vars.locals.integrations.scion.gke.enabled, false)
+  factory_gke_service_agent = try(dependency.projects.outputs.factory_gke_service_agent, "")
+  factory_gke_pods_cidr     = try(local.env_vars.locals.integrations.scion.gke.pods_cidr, "10.140.0.0/22")
+  factory_gke_services_cidr = try(local.env_vars.locals.integrations.scion.gke.services_cidr, "10.140.4.0/26")
+  factory_gke_master_cidr   = try(local.env_vars.locals.integrations.scion.gke.master_cidr, "172.16.14.0/28")
 }

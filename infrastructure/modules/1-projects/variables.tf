@@ -78,6 +78,12 @@ variable "factory_runtime" {
   }
 }
 
+variable "enable_factory_gke" {
+  description = "Enable the GKE Standard + Fleet APIs (container, gkehub, sts) and bootstrap the GKE service agent on the agent factory project. Off by default (zero extra APIs or resources when false). Requires enable_agent_factory = true."
+  type        = bool
+  default     = false
+}
+
 # Cost Allocation Labels
 variable "environment" {
   description = "The environment classification label (e.g., dev, qa, prod)"

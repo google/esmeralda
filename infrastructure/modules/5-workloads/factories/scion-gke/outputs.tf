@@ -13,22 +13,22 @@
 # limitations under the License.
 
 output "cluster_id" {
-  description = "Fully qualified resource ID of the GKE Autopilot cluster."
+  description = "Fully qualified resource ID of the GKE Standard cluster."
   value       = google_container_cluster.scion.id
 }
 
 output "cluster_name" {
-  description = "Name of the GKE Autopilot cluster."
+  description = "Name of the GKE Standard cluster."
   value       = google_container_cluster.scion.name
 }
 
 output "cluster_location" {
-  description = "Region of the GKE Autopilot cluster."
+  description = "Region or zone of the GKE Standard cluster."
   value       = google_container_cluster.scion.location
 }
 
 output "cluster_endpoint" {
-  description = "Control-plane endpoint IP of the GKE Autopilot cluster."
+  description = "Control-plane endpoint IP of the GKE Standard cluster."
   value       = google_container_cluster.scion.endpoint
 }
 
@@ -39,21 +39,56 @@ output "cluster_ca_certificate" {
 }
 
 output "workload_identity_pool" {
-  description = "Workload Identity pool for the cluster (<project_id>.svc.id.goog)."
+  description = "Workload Identity Federation pool for the cluster (<project_id>.svc.id.goog)."
   value       = "${var.project_id}.svc.id.goog"
 }
 
+output "agent_identity_trust_domain" {
+  description = "SPIFFE Agent Identity trust domain for the factory project (agents.global.org-<ORG>.system.id.goog or proj-<NUM>)."
+  value       = module.trust_domain.trust_domain
+}
+
+output "system_namespace" {
+  description = "Kubernetes namespace hosting the in-cluster Scion runtime broker."
+  value       = var.system_namespace
+}
+
 output "runtime_namespace" {
-  description = "Kubernetes namespace bound to the Scion factory role ServiceAccounts."
+  description = "Kubernetes namespace hosting Scion coding agent Pods and per-(team x agent) KSAs."
   value       = var.runtime_namespace
 }
 
-output "role_service_accounts" {
-  description = "Map of factory role name (builder, reviewer, lead, dev-tester) to its resolved GCP Service Account email. Pass these emails into llm-gateway allowed_callers and Agent Registry caller grants."
-  value       = local.role_gsa_emails
+output "node_service_account_email" {
+  description = "Least-privilege GCP Service Account email attached to GKE nodes."
+  value       = google_service_account.nodes.email
 }
 
-output "workload_identity_members" {
-  description = "Map of factory role name to the bound Workload Identity member string (serviceAccount:<project>.svc.id.goog[<namespace>/<ksa>])."
-  value       = local.role_workload_identity_members
+output "broker_service_account_email" {
+  description = "Workload Identity GCP Service Account email bound to KSA scion-broker in system_namespace."
+  value       = google_service_account.broker.email
+}
+
+output "identity_mode" {
+  description = "Active Pod identity mode (spiffe, gsa, or both)."
+  value       = var.identity_mode
+}
+
+output "factory_identity_spiffe_ids" {
+  description = "Map of <team>/<agent> to its deterministic GKE Agent Identity SPIFFE ID (spiffe://...)."
+  value       = { for k, id in local.identities : k => id.spiffe_id }
+}
+
+output "factory_identity_principals" {
+  description = "Map of <team>/<agent> to its IAM principal:// form (for llm-gateway agent_principals, caller_teams, and principal_teams)."
+  value       = { for k, id in local.identities : k => id.principal }
+}
+
+output "factory_identity_ksas" {
+  description = "Map of <team>/<agent> to its Kubernetes ServiceAccount name in runtime_namespace."
+  value       = { for k, id in local.identities : k => id.ksa_name }
+}
+
+output "gsa_to_ksa_mappings" {
+  description = "Map of lowercase GSA email -> KSA name for Scion's kubernetes_service_account_mappings setting."
+  value       = local.gsa_to_ksa_mappings
 }

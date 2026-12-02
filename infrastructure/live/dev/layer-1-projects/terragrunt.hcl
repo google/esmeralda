@@ -29,5 +29,6 @@ inputs = {
   # Optional agent factory project (env.yaml integrations.enabled contains "scion").
   enable_agent_factory = contains(try(local.env_vars.locals.integrations.enabled, []), "scion")
   factory_runtime      = try(local.env_vars.locals.integrations.scion.runtime, "vm")
+  enable_factory_gke   = try(local.env_vars.locals.integrations.scion.gke.enabled, false)
 }
 

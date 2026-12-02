@@ -164,6 +164,28 @@ variable "iap_members" {
   }
 }
 
+variable "trusted_proxies" {
+  description = "Optional CIDR blocks or IP addresses written to server.trusted_proxies in settings.yaml so the hub trusts X-Forwarded-Proto: https from the Cloud Run IAP proxy's Direct VPC egress (required for remote runtime brokers registering over IAP)."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for cidr in var.trusted_proxies : can(regex("^[0-9a-fA-F:.]+(/[0-9]{1,3})?$", cidr))])
+    error_message = "trusted_proxies entries must be IP addresses or CIDR ranges."
+  }
+}
+
+variable "transport_oidc_audience" {
+  description = "Optional custom OAuth 2.0 Client ID configured on the IAP proxy for programmatic access (from ESMERALDA_FACTORY_BROKER_IAP_CLIENT_ID in the user-local env file, never hardcoded in the repo). When set, provisions a dedicated zero-privilege transport SA (platform_auth_sa) and configures server.auth.transport (mode: iap) so remote GKE agents can call back to the hub through IAP."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.transport_oidc_audience == "" || can(regex("^[A-Za-z0-9._-]+$", var.transport_oidc_audience))
+    error_message = "transport_oidc_audience must be empty or a valid OAuth 2.0 Client ID."
+  }
+}
+
 variable "deletion_protection" {
   description = "Protects the hub VM against `terraform destroy` (the data disk is a separate resource)."
   type        = bool

@@ -20,9 +20,26 @@
 # roles/iam.serviceAccountTokenCreator on each of them so it can mint short-lived tokens for its
 # sandboxes without keys.
 
+module "factory_trust_domain" {
+  count  = var.enable_agent_factory && var.enable_factory_gke ? 1 : 0
+  source = "../_shared/agent_identity_trust_domain"
+
+  project_id = local.factory_project_id
+  org_id     = var.org_id
+}
+
 locals {
-  factory_identities = var.enable_agent_factory ? var.factory_identities : {}
-  factory_project_id = var.factory_project_id != "" ? var.factory_project_id : var.governance_project_id
+  factory_identities           = var.enable_agent_factory ? var.factory_identities : {}
+  factory_project_id           = var.factory_project_id != "" ? var.factory_project_id : var.governance_project_id
+  factory_gke_cluster_location = var.factory_gke_cluster_location != "" ? var.factory_gke_cluster_location : var.region
+
+  # Deterministic GKE Agent Identity principals (SPIFFE I1) per (paying team x agent) KSA:
+  # principal://<trust_domain>/resources/container/projects/<num>/locations/<loc>/clusters/<name>/ns/<ns>/sa/<account_id>.
+  # Computed before the cluster exists so llm-gateway and iap-egress can wire callers & principal_teams without a cycle.
+  factory_gke_identity_principals = var.enable_agent_factory && var.enable_factory_gke ? {
+    for k, id in local.factory_identities :
+    k => "principal://${module.factory_trust_domain[0].trust_domain}/resources/container/projects/${module.factory_trust_domain[0].project_number}/locations/${local.factory_gke_cluster_location}/clusters/${var.factory_gke_cluster_name}/ns/${var.factory_gke_runtime_namespace}/sa/${id.account_id}"
+  } : {}
 
   # Write-only roles, on the factory project only (no read, no other project).
   factory_agent_telemetry_roles = [
@@ -31,9 +48,11 @@ locals {
     "roles/cloudtrace.agent",
   ]
   # Static keys (known at plan time); emails may be unknown until the accounts exist.
-  factory_agent_telemetry_members = {
-    for k, _ in local.factory_identities : "identity/${k}" => "serviceAccount:${google_service_account.factory_identity[k].email}"
-  }
+  # Includes both GSA emails (VM / I2 fallback) and GKE SPIFFE principals (I1, when enable_factory_gke).
+  factory_agent_telemetry_members = merge(
+    { for k, _ in local.factory_identities : "identity/${k}" => "serviceAccount:${google_service_account.factory_identity[k].email}" },
+    { for k, principal in local.factory_gke_identity_principals : "gke_identity/${k}" => principal },
+  )
   factory_agent_telemetry_bindings = {
     for pair in setproduct(keys(local.factory_agent_telemetry_members), local.factory_agent_telemetry_roles) : "${pair[0]}/${pair[1]}" => {
       member = local.factory_agent_telemetry_members[pair[0]]

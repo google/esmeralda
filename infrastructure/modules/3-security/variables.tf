@@ -194,3 +194,27 @@ variable "factory_runtime" {
     error_message = "factory_runtime must be \"vm\" or \"gke\"."
   }
 }
+
+variable "enable_factory_gke" {
+  description = "When true alongside enable_agent_factory, derive deterministic GKE SPIFFE Agent Identity principals (principal://...) for each factory identity and grant them the same write-only telemetry roles on the factory project. Off by default."
+  type        = bool
+  default     = false
+}
+
+variable "factory_gke_cluster_name" {
+  description = "Name of the factory GKE Standard cluster (used to compute deterministic SPIFFE Agent Identity principals)."
+  type        = string
+  default     = "gke-scion-factory"
+}
+
+variable "factory_gke_cluster_location" {
+  description = "Region or zone of the factory GKE Standard cluster (used to compute deterministic SPIFFE Agent Identity principals). Defaults to var.region when empty."
+  type        = string
+  default     = ""
+}
+
+variable "factory_gke_runtime_namespace" {
+  description = "Kubernetes namespace hosting Scion coding agent Pods and per-(team x agent) KSAs."
+  type        = string
+  default     = "scion-agents"
+}

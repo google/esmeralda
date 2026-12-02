@@ -35,15 +35,20 @@ locals {
   #   principal://agents.global.org-<n>.system.id.goog/...  -> iss https://sts.googleapis.com/v1/organizations/<n>/locations/global/workloadIdentityPools/agents.global.org-<n>.system.id.goog
   #   principal://agents.global.proj-<n>.system.id.goog/... -> iss https://sts.googleapis.com/v1/projects/<n>/locations/global/workloadIdentityPools/agents.global.proj-<n>.system.id.goog
   # (JWKS: <iss>/openid/jwks, from the issuer's /.well-known/openid-configuration).
-  agent_trust_domains = {
-    for name, principal in var.agent_principals :
-    name => regex("^principal://(agents\\.global\\.(org|proj)-([0-9]+)\\.system\\.id\\.goog)/", principal)
-  }
+  # Covers both Agent Runtime agent_principals and GKE Agent Identity principals in allowed_callers.
+  callers = distinct(concat(values(var.agent_principals), var.allowed_callers))
+  spiffe_callers = [
+    for principal in local.callers :
+    principal if startswith(principal, "principal://")
+  ]
+  agent_trust_domains = [
+    for principal in local.spiffe_callers :
+    regex("^principal://(agents\\.global\\.(org|proj)-([0-9]+)\\.system\\.id\\.goog)/", principal)
+  ]
   agent_issuers = distinct([
-    for name, td in local.agent_trust_domains :
+    for td in local.agent_trust_domains :
     "https://sts.googleapis.com/v1/${td[1] == "org" ? "organizations" : "projects"}/${td[2]}/locations/global/workloadIdentityPools/${td[0]}"
   ])
-  callers = distinct(concat(values(var.agent_principals), var.allowed_callers))
   caller_workload_pairs = concat(
     [for name, principal in var.agent_principals : "${principal}=${name}"],
     [for principal, name in var.caller_workloads : "${principal}=${name}"],

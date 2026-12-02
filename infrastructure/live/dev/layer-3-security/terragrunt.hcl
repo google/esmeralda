@@ -96,5 +96,11 @@ inputs = {
   # Hub telemetry (hub.vm.agent_telemetry, default on): agent accounts write logs, metrics and traces to
   # the factory project; the hub account reads logs and metrics back for the hub UI.
   factory_agent_telemetry = try(local.factory_hub.vm.agent_telemetry, true)
+
+  # Optional Phase 3A GKE SPIFFE Agent Identity principals (deterministic principal://... per KSA).
+  enable_factory_gke            = try(local.env_vars.locals.integrations.scion.gke.enabled, false)
+  factory_gke_cluster_name      = try(local.env_vars.locals.integrations.scion.gke.cluster_name, "gke-scion-factory")
+  factory_gke_cluster_location  = try(local.env_vars.locals.integrations.scion.gke.cluster_location, local.env_vars.locals.region)
+  factory_gke_runtime_namespace = try(local.env_vars.locals.integrations.scion.gke.runtime_namespace, "scion-agents")
 }
 
