@@ -320,7 +320,54 @@ gcloud compute ssh scion-hub-<hub-name> --zone=<zone> --project=<factory-project
 
 ---
 
-## 7. Teardown
+## 7. Debugging agents
+
+When a run stops early or produces nothing, start from the Hub UI, then use the `esmeralda factory` debugging commands. They are read-only, reuse the `--auth` of `factory status` (section 5.4), and need no Scion CLI.
+
+### 7.1 What the Hub UI shows
+
+| Tab | Shows | Note |
+| :--- | :--- | :--- |
+| **Status** | Phase (running, stopped), activity (working, waiting for input, limits exceeded), exit code, model-call and turn counters | The counters come from the agent's hooks. A gemini-cli run can count several model calls per request, and turns stay at `0` until the agent ends its first turn |
+| **Logs** | Cloud Logging entries for the agent | Empty unless the hub can query Cloud Logging and the agents export telemetry. `esmeralda factory logs` reads the agent's `agent.log` instead, which is always there |
+| **Messages** | Hub notifications: state changes, input needed, limits exceeded | These are notifications, not a conversation |
+| **Chat** | Conversations (direct and project groups) | Often empty, see below |
+| **Terminal** (look, attach) | The agent's live tmux session | Only while the agent runs |
+
+**Why the chat can be empty.** A lead delegates by starting each child with `scion start <name> ... "<task>"`. The task becomes the child's initial prompt (`appliedConfig.task`), not a chat message, so a run can dispatch several agents without a single chat message. The task given to the lead at creation does not open a direct conversation either. To see who started whom and with what brief, use `esmeralda factory conversations`, which prints each agent's creator, lineage and initial task.
+
+**Look and attach need a running agent.** A stopped container has no tmux session. For a stopped agent, read its `agent.log` (`factory logs`) or run the post-mortem (`factory inspect`).
+
+### 7.2 The commands
+
+```bash
+uv run --frozen esmeralda factory logs <agent> --env <env> [--tail 200]
+uv run --frozen esmeralda factory look <agent> --env <env> [--lines 100]
+uv run --frozen esmeralda factory conversations [<agent>] --env <env> [--team <team>] [--full]
+uv run --frozen esmeralda factory inspect <agent> --env <env> [--team <team>] [--no-workspace]
+```
+
+| Command | What it shows | Works on a stopped agent |
+| :--- | :--- | :--- |
+| `logs` | The agent's `agent.log` through the hub (hub → broker), the same file `scion logs` reads: provisioning, the model and tool events from the hooks, status changes and the exit reason | Yes |
+| `look` | The agent's current terminal (`scion look`); for a suspended agent, the screen the hub saved | No: prints why and exits `1` |
+| `conversations` | Every agent of the team project with its phase, template, creator, lineage and initial task, the project's conversations and their messages, and your hub notifications | Yes |
+| `inspect` | A post-mortem over IAP SSH to the hub VM (below) | Yes, it is meant for stopped agents |
+
+Reading conversations and notifications with a Scion access token needs its `inbox:read` scope. Without it, `conversations` still prints the agents and their tasks, with a warning.
+
+`inspect` is strictly read-only. It reaches the hub VM with `gcloud compute ssh --tunnel-through-iap` (VM, zone and project come from the Terraform outputs), lists the agent's container, and uses only `docker cp` and `docker logs`: it never starts a container and never runs anything inside one. It copies:
+
+* the gemini-cli session history (`~/.gemini/tmp/*/chats/session-*.jsonl`), `task.md`, `session-metrics.json` and the container log. The Scion token and harness secrets are never copied;
+* unless `--no-workspace`, the git state of `/workspace`: `git status`, `log`, `stash`, the uncommitted diff (new files included) and the diff of commits ahead of `origin`. Git runs on a throwaway copy on the VM, with heavy caches (`.venv`, `.terraform`, ...) left out and the copy's git config replaced, so nothing in the agent's repository can run. The copy streams the whole workspace and can take a minute or two.
+
+The files land in `~/.cache/esmeralda/factory-inspect/<agent>/<UTC time>/` (mode `0700`; `--out` elsewhere, never inside the repository), next to a `summary.json`. The printed summary has the model responses and tokens, the tool calls by tool, the last actions, any tool call waiting for a shell confirmation or never finished, the exit reason, and the changed files and commits.
+
+*(Verified live in `dev` on two stopped agents: `logs`, `conversations` and `inspect` return their data, and `look` prints the not-running message.)*
+
+---
+
+## 8. Teardown
 
 *(Not verified: we have not torn down the factory yet.)*
 
@@ -333,7 +380,7 @@ gcloud compute ssh scion-hub-<hub-name> --zone=<zone> --project=<factory-project
 
 ---
 
-## 8. Known gaps and what will be automated
+## 9. Known gaps and what will be automated
 
 | Gap today | Planned |
 | :--- | :--- |
