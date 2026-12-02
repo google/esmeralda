@@ -23,3 +23,8 @@ output "dataset_id" {
   value       = google_bigquery_dataset.telemetry_logs.dataset_id
   description = "ID of the central BigQuery telemetry dataset"
 }
+
+output "dataset_location" {
+  value       = google_bigquery_dataset.telemetry_logs.location
+  description = "Location of the central BigQuery telemetry dataset (and of the usage dataset): where jobs on them run"
+}

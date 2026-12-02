@@ -111,11 +111,15 @@ variable "alert_on_unattributed_usage" {
   description = "Alert when a guarded workload's esmeralda.usage record lacks a verified caller, or a gateway lets through a principal without a principal_teams row (expected count: 0, design principle 'fail closed')."
 }
 
-# env.yaml's monitoring_config. Only error_rate_threshold_pct is wired so far (the ingress gateway 5xx
-# alert); the other attributes there are dropped on type conversion until something uses them.
+# env.yaml's monitoring_config. Wired so far: error_rate_threshold_pct (the ingress gateway 5xx alert)
+# and the agent factory hourly budget (factory_hourly_budget_usd: default per billed team,
+# factory_hourly_budget_team_usd: per-team overrides; estimated USD per hour, 0 = none, all 0 = off).
+# The other attributes there are dropped on type conversion until something uses them.
 variable "monitoring_config" {
   type = object({
-    error_rate_threshold_pct = optional(number, 2.0)
+    error_rate_threshold_pct       = optional(number, 2.0)
+    factory_hourly_budget_usd      = optional(number, 0)
+    factory_hourly_budget_team_usd = optional(map(number), {})
   })
   default     = {}
   nullable    = false
@@ -125,6 +129,13 @@ variable "monitoring_config" {
     condition     = var.monitoring_config.error_rate_threshold_pct > 0 && var.monitoring_config.error_rate_threshold_pct <= 100
     error_message = "monitoring_config.error_rate_threshold_pct is a percentage: above 0, at most 100."
   }
+}
+
+variable "factory_project_id" {
+  type        = string
+  default     = ""
+  nullable    = false
+  description = "Agent factory project (layer 1 factory_project_id; empty when the factory is off): vw_factory_hourly_cost also counts callers that are service accounts of this project"
 }
 
 variable "ingress_gateway_service_name" {

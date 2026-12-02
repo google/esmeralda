@@ -11,7 +11,7 @@ locals {
 resource "google_bigquery_dataset" "telemetry_logs" {
   dataset_id    = "esmeralda_telemetry_logs_${var.environment}"
   friendly_name = "Esmeralda Telemetry & Analytics (${var.environment})"
-  description   = "Central governance dataset for ${var.environment}. START HERE for curated FinOps/Security views (vw_monthly_agent_chargeback, vw_partner_apigee_chargeback, vw_request_level_telemetry, vw_security_audit_trail). Also receives raw Cloud Logging spoke sinks and ADK Agent Analytics event tables/views."
+  description   = "Central governance dataset for ${var.environment}. START HERE for curated FinOps/Security views (vw_monthly_agent_chargeback, vw_factory_hourly_cost, vw_partner_apigee_chargeback, vw_request_level_telemetry, vw_security_audit_trail). Also receives raw Cloud Logging spoke sinks and ADK Agent Analytics event tables/views."
   project       = var.governance_project_id
   location      = "US"
 

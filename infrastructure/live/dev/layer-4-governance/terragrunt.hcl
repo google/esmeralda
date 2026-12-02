@@ -43,6 +43,8 @@ inputs = {
   monitoring_config            = local.env_vars.locals.monitoring_config
   governance_config            = try(local.env.governance, {})
   model_armor_config           = try(local.env.governance.model_armor, {})
+  # Agent factory project (empty when the factory is off): vw_factory_hourly_cost counts its service accounts.
+  factory_project_id = try(dependency.projects.outputs.factory_project_id, "")
 
   # Usage attribution floor: the team that owns each workload project (catalog teams.yaml keys).
   # Workload usage records logged from these projects are billed to that team until callers are verified.

@@ -32,3 +32,18 @@ output "principal_teams_view_id" {
   value       = google_bigquery_table.vw_principal_teams.table_id
   description = "BigQuery view of the effective principal -> team mapping (table + Terraform-declared rows)"
 }
+
+output "factory_hourly_cost_view_id" {
+  value       = google_bigquery_table.vw_factory_hourly_cost.table_id
+  description = "BigQuery view of the agent factory's token usage and estimated cost per hour, billed team, agent, owner team and model"
+}
+
+output "factory_hourly_budget_enabled" {
+  value       = local.factory_budget_enabled
+  description = "Whether an hourly factory budget is set (scheduled query + factory_hourly_spend table created)"
+}
+
+output "factory_budget_marker" {
+  value       = local.factory_budget_marker
+  description = "Text the hourly spend scheduled query puts in its error message when a billed team is over budget (the alert matches it)"
+}
