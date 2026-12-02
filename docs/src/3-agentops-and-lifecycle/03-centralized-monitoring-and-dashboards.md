@@ -351,18 +351,22 @@ All tiles are PromQL over the usage metrics:
 
 **What it is:** a Cloud Monitoring *alert policy* evaluates a metric condition and notifies one or more *notification channels* when it is breached.
 
-**In Esmeralda:** two channels are created: an email channel (address set in the Layer 4 live config) and a Pub/Sub channel on topic `esmeralda-monitoring-alerts-<env>`, available for automated remediation.
+**In Esmeralda:** `monitoring_config` in `infrastructure/live/<env>/env.yaml` drives the alerts below (every key has a default, so a missing key keeps today's behavior):
+* **Notification channels**: an email channel (address from the operator's `ESMERALDA_ALERT_EMAIL`, never from the repo), a Pub/Sub channel on topic `esmeralda-monitoring-alerts-<env>` (for automated remediation), and the existing channels listed in `notification_channels` (full resource names, e.g. a Slack or PagerDuty channel: "extra" in the table). Layer 4 doesn't create the extra channels.
+* **Thresholds**: `token_anomaly_threshold_5m` (default 500,000 tokens), `p95_latency_threshold_ms` (default 10,000 ms; whole milliseconds) and `error_rate_threshold_pct` (default 2.0% 5xx, Envoy gateway alert only).
+* **Toggles**: `enable_tco_volume_alerts` (token rate-of-change alert) and `enable_reasoning_engine_alerts` (Reasoning Engine quota alert), both on by default.
+* **Factory hourly budget**: `factory_hourly_budget_usd` and `factory_hourly_budget_team_usd` ([above](#5-vw_factory_hourly_cost-agent-factory-hourly-cost)).
 
 | Alert Policy (`[Esmeralda <env>] ...`) | Condition | Channels |
 | :--- | :--- | :--- |
-| **Runaway Agent Loop - Token Budget Exceeded** | P99 of `usage/input_tokens` (per model call or gateway request) > `runaway_loop_token_threshold` (50,000 in dev) for 60s | Email + Pub/Sub |
-| **Reasoning Engine High Query Rate / 429 Quota** | Reasoning Engine `request_count` rate > 80 for 3 min | Email + Pub/Sub |
-| **High P95 Latency (>10s)** | Cloud Run `request_latencies` P95 > 10,000 ms for 5 min | Email |
-| **Token Rate-of-Change Anomaly (>300% Spike)** | PromQL: input + output tokens over 5 min (all producers) > 500,000 | Email + Pub/Sub |
-| **Unattributed Usage - Records Without a Verified Caller** | Any `usage/unattributed_guarded_records` in 5 min (expected: 0): guarded workloads only (not Agent Runtime). On by default (`alert_on_unattributed_usage`) | Email + Pub/Sub |
-| **Gateway Attribution - Principal Without a Team** | Any `attribution/gateway_unattributed_decisions` in 5 min (expected: 0): an Agent Gateway decision let through a principal that has no `principal_teams` row. Created by the Layer 5 `iap-egress` unit, follows `alert_on_unattributed_usage` | Email + Pub/Sub |
-| **Agent Factory Hourly Spend Over Budget** | Log match: the hourly factory spend scheduled query failed with `ESMERALDA_FACTORY_BUDGET_EXCEEDED` (a billed team spent more than its hourly budget in the hour that just ended; at most one notification per hour). Only with a factory hourly budget (`monitoring_config`, [above](#5-vw_factory_hourly_cost-agent-factory-hourly-cost)) | Email + Pub/Sub |
-| **SecOps - Privilege Escalation & IAM Modification Alert** | Any `security/iam_privilege_changes` event | Email + Pub/Sub |
+| **Runaway Agent Loop - Token Budget Exceeded** | P99 of `usage/input_tokens` (per model call or gateway request) > `runaway_loop_token_threshold` (50,000 in dev) for 60s | Email + Pub/Sub + extra |
+| **Reasoning Engine High Query Rate / 429 Quota** | Reasoning Engine `request_count` rate > 80 for 3 min. Only with `enable_reasoning_engine_alerts` | Email + Pub/Sub + extra |
+| **High P95 Latency (>10s)** | Cloud Run `request_latencies` P95 > `p95_latency_threshold_ms` for 5 min (the title follows the threshold, e.g. `>5s` in prd) | Email + extra |
+| **Token Rate-of-Change Anomaly (>300% Spike)** | PromQL: input + output tokens over 5 min (all producers) > `token_anomaly_threshold_5m` (2,000,000 in prd). Only with `enable_tco_volume_alerts` | Email + Pub/Sub + extra |
+| **Unattributed Usage - Records Without a Verified Caller** | Any `usage/unattributed_guarded_records` in 5 min (expected: 0): guarded workloads only (not Agent Runtime). On by default (`alert_on_unattributed_usage`) | Email + Pub/Sub + extra |
+| **Gateway Attribution - Principal Without a Team** | Any `attribution/gateway_unattributed_decisions` in 5 min (expected: 0): an Agent Gateway decision let through a principal that has no `principal_teams` row. Created by the Layer 5 `iap-egress` unit, follows `alert_on_unattributed_usage` | Email + Pub/Sub + extra |
+| **Agent Factory Hourly Spend Over Budget** | Log match: the hourly factory spend scheduled query failed with `ESMERALDA_FACTORY_BUDGET_EXCEEDED` (a billed team spent more than its hourly budget in the hour that just ended; at most one notification per hour). Only with a factory hourly budget (`monitoring_config`, [above](#5-vw_factory_hourly_cost-agent-factory-hourly-cost)) | Email + Pub/Sub + extra |
+| **SecOps - Privilege Escalation & IAM Modification Alert** | Any `security/iam_privilege_changes` event | Email + Pub/Sub + extra |
 
 > [!IMPORTANT]
 > Unattributed usage is checked where the caller can be verified. A guarded workload (an MCP server on Cloud Run with the catalog caller guard, or a workload on GKE or another cloud) records `caller.verified = true` for every allowed caller, so any record without it counts. Agents on Agent Runtime never receive the caller's credential: their records always say `caller.verified = false`, so they are excluded from that count. Their hops are checked at the Agent Gateway instead, through the gateway decision count. See [5.3 §5](../5-multi-cloud/03-unified-observability-and-chargeback.md#5-verified-attribution-on-internal-hops-end-to-end).
@@ -370,7 +374,7 @@ All tiles are PromQL over the usage metrics:
 > [!NOTE]
 > Secret access and Reasoning Engine deployments are tracked as metrics and in `vw_security_audit_trail`, but have no alert policy. The Pub/Sub topic has no subscriber in the IaC yet.
 >
-> When the optional Envoy adapter is enabled (`envoy` in `gateways.enabled`), Layer 4 also creates a 5xx-ratio alert and a token-fetch-failure alert for `envoy-gateway-<env>`, and excludes it from the P95 latency alert. The default `direct` backend has no proxy of its own, so it adds no alert.
+> When the optional Envoy adapter is enabled (`envoy` in `gateways.enabled`), Layer 4 also creates a 5xx-ratio alert (threshold `error_rate_threshold_pct`) and a token-fetch-failure alert for `envoy-gateway-<env>`, and excludes it from the P95 latency alert. The default `direct` backend has no proxy of its own, so it adds no alert.
 
 ### Service Level Objectives (SLOs)
 
@@ -380,11 +384,14 @@ All tiles are PromQL over the usage metrics:
 
 | Service | SLO | Metric |
 | :--- | :--- | :--- |
+| `esmeralda-entrypoint-<env>` (the entry point's regional internal Application Load Balancer, forwarding rule `ilb-esmeralda-rule-<env>`) | `availability`: 99.9% of requests not answered with a 5xx (`entrypoint_availability_goal`) | `loadbalancing.googleapis.com/https/internal/request_count` (`response_code_class = 500` is bad) |
 | `esmeralda-mcp-<name>-<env>`, one per MCP server in `slo_mcp_services` (Cloud Run service `<name>-<env>`) | `availability`: 99.5% non-5xx requests; `latency`: 95% under 5,000 ms | `run.googleapis.com/request_count`, `run.googleapis.com/request_latencies` |
 | `esmeralda-agents-<env>` (all Agent Engine agents) | `availability`: 99.5% non-5xx queries; `latency`: 95% under 10,000 ms (end to end, streamed queries included) | `aiplatform.googleapis.com/reasoning_engine/request_count`, `.../request_latencies` |
 
 > [!NOTE]
 > The former platform SLOs pointed at `support-assistant` as a Cloud Run service, but it runs on Agent Engine, so they never had data. The agent SLOs now use the Agent Engine platform metrics, which every Reasoning Engine emits whatever its framework.
+>
+> The entry point SLO measures what every caller of `*.<domain>` sees, whatever the backend (direct, an adapter or Apigee), so its goal is stricter than a single MCP server's or agent's. Like every goal here, it is a starting point, not a measured baseline yet. It has no data when nothing calls the entry point: a health signal for quiet periods (certificate, DNS, load balancer) is a separate follow-up.
 
 ### Cloud Data Loss Prevention (DLP) PII Template
 

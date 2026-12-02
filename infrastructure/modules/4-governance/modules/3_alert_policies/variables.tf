@@ -32,10 +32,18 @@ variable "gateway_service_name" {
   default     = ""
 }
 
-variable "gateway_error_rate_threshold_pct" {
-  type        = number
-  description = "Alert when more than this percentage of the ingress gateway's requests return 5xx over 5 minutes"
-  default     = 2.0
+variable "monitoring_config" {
+  type = object({
+    notification_channels          = optional(list(string), [])
+    token_anomaly_threshold_5m     = optional(number, 500000)
+    p95_latency_threshold_ms       = optional(number, 10000)
+    error_rate_threshold_pct       = optional(number, 2.0)
+    enable_tco_volume_alerts       = optional(bool, true)
+    enable_reasoning_engine_alerts = optional(bool, true)
+  })
+  description = "Per-environment monitoring settings (env.yaml monitoring_config)"
+  default     = {}
+  nullable    = false
 }
 
 variable "slo_mcp_services" {
@@ -46,14 +54,15 @@ variable "slo_mcp_services" {
 
 variable "slo_config" {
   type = object({
-    mcp_availability_goal   = optional(number, 0.995)
-    mcp_latency_goal        = optional(number, 0.95)
-    mcp_latency_ms          = optional(number, 5000)
-    agent_availability_goal = optional(number, 0.995)
-    agent_latency_goal      = optional(number, 0.95)
-    agent_latency_ms        = optional(number, 10000)
+    mcp_availability_goal        = optional(number, 0.995)
+    mcp_latency_goal             = optional(number, 0.95)
+    mcp_latency_ms               = optional(number, 5000)
+    agent_availability_goal      = optional(number, 0.995)
+    agent_latency_goal           = optional(number, 0.95)
+    agent_latency_ms             = optional(number, 10000)
+    entrypoint_availability_goal = optional(number, 0.999)
   })
-  description = "SLO goals (fractions) and latency thresholds (ms) for the MCP Cloud Run services and the Agent Engine agents"
+  description = "SLO goals (fractions) and latency thresholds (ms) for the entry point load balancer, MCP Cloud Run services and the Agent Engine agents"
   default     = {}
   nullable    = false
 }
