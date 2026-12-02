@@ -26,6 +26,11 @@ locals {
     ? "${local.instance_name}-proxy"
     : "scion-hub-${substr(var.hub_name, 0, 9)}-${substr(sha256(var.hub_name), 0, 4)}-proxy"
   )
+  transport_sa_id = (
+    length("${local.instance_name}-xport") <= 30
+    ? "${local.instance_name}-xport"
+    : "scion-hub-${substr(var.hub_name, 0, 9)}-${substr(sha256(var.hub_name), 0, 4)}-xport"
+  )
   # What the hub checks IAP assertions against; the hub also derives its public https base URL
   # (the Cloud Run deterministic URL) from it, so the VM never needs the proxy's URL.
   iap_audience = "/projects/${data.google_project.factory.number}/locations/${var.region}/services/${local.proxy_service}"
@@ -123,6 +128,10 @@ resource "google_compute_instance" "hub" {
     shell-local-image      = var.shell_local_image
     agent-telemetry        = var.agent_telemetry ? "cloud" : "off"
     internal-ca-pem        = var.internal_ca_cert_pem
+    public-url             = google_cloud_run_v2_service.proxy.uri
+    trusted-proxies        = join(",", var.trusted_proxies)
+    transport-oidc-audience = var.transport_oidc_audience
+    transport-sa-email     = var.transport_oidc_audience != "" ? google_service_account.transport[0].email : ""
   }
 
   lifecycle {

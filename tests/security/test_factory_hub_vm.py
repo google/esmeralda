@@ -161,17 +161,23 @@ def test_prd_keeps_the_factory_off():
 
 
 def test_module_creates_no_network_resources_and_no_iam_on_layer3_identities():
-    resources = {rtype for rtype, _ in _resources(_module_code())}
-    assert resources == {
+    resources = _resources(_module_code())
+    assert {rtype for rtype, _ in resources} == {
         "google_compute_address",
         "google_compute_disk",
         "google_compute_instance",
         "google_service_account",
+        "google_service_account_iam_member",
         "google_project_service_identity",
         "google_cloud_run_v2_service",
         "google_cloud_run_v2_service_iam_member",
         "google_iap_web_cloud_run_service_iam_member",
-    }, resources
+    }, set(resources)
+    # The only SA IAM binding targets the module's own zero-privilege transport SA, never a layer-3 SA.
+    sa_bindings = {name: body for (rtype, name), body in resources.items() if rtype == "google_service_account_iam_member"}
+    assert set(sa_bindings) == {"hub_mint_transport_tokens"}
+    assert "google_service_account.transport[0].name" in sa_bindings["hub_mint_transport_tokens"]
+    assert '"roles/iam.serviceAccountOpenIdTokenCreator"' in sa_bindings["hub_mint_transport_tokens"]
 
 
 def test_vm_is_private_and_shielded():
@@ -297,6 +303,29 @@ def test_converge_script_renders_valid_settings_yaml(tmp_path: pathlib.Path):
             },
             "filter": {"events": {"exclude": ["agent.user.prompt"]}},
         }
+
+    # Verify trusted_proxies, public_url, and server.auth.transport render validly when set.
+    snippet.write_text(
+        "set -euo pipefail\n"
+        "ADMINS=(alice@example.com)\nDEFAULT_HARNESS=gemini-cli\nIDENTITY_MODE=block\n"
+        "HUB_NAME=factory\nUPDATE_POLICY=disabled\nINSTALL_ROOT=/opt/scion\nSCION_HOME=/home/scion\n"
+        "IAP_AUDIENCE=/projects/1/locations/r/services/s\nFACTORY_PROJECT=example-factory-project\n"
+        "AGENT_TELEMETRY=off\nPUBLIC_URL=https://hub.example.run.app\nTRUSTED_PROXIES=10.14.0.0/24\n"
+        "TRANSPORT_AUDIENCE=123456-abc.apps.googleusercontent.com\n"
+        "TRANSPORT_SA=scion-hub-factory-xport@example-factory-project.iam.gserviceaccount.com\n"
+        + script[start:end]
+        + '\nprintf "%s" "$settings"\n'
+    )
+    rendered_remote = yaml.safe_load(
+        subprocess.run(["bash", str(snippet)], check=True, capture_output=True, text=True).stdout
+    )
+    assert rendered_remote["server"]["trusted_proxies"] == ["10.14.0.0/24"]
+    assert rendered_remote["server"]["hub"]["public_url"] == "https://hub.example.run.app"
+    assert rendered_remote["server"]["auth"]["transport"] == {
+        "mode": "iap",
+        "oidc_audience": "123456-abc.apps.googleusercontent.com",
+        "platform_auth_sa": "scion-hub-factory-xport@example-factory-project.iam.gserviceaccount.com",
+    }
 
 
 @pytest.mark.skipif(not shutil.which("bash"), reason="bash not available")

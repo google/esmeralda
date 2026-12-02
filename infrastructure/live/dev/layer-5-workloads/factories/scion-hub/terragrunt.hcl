@@ -28,6 +28,10 @@ locals {
 
   # Who may open the hub through IAP (users also become hub admins): user-local env file, never the repo.
   members = compact([for m in split(",", get_env("ESMERALDA_FACTORY_HUB_MEMBERS", "")) : trimspace(m)])
+
+  # Optional custom OAuth 2.0 Client ID for programmatic Cloud Run IAP transport auth (used when
+  # remote GKE runtime brokers / agents connect back to this Hub through IAP).
+  broker_iap_client_id = trimspace(get_env("ESMERALDA_FACTORY_BROKER_IAP_CLIENT_ID", ""))
 }
 
 terraform {
@@ -104,4 +108,9 @@ inputs = {
   model_project_id = dependency.projects.outputs.cx_agents_project_id
 
   iap_members = local.members
+
+  # Trust X-Forwarded-Proto from the Cloud Run IAP proxy's Direct VPC egress subnet, and configure
+  # server.auth.transport (mode: iap) when the programmatic IAP OAuth Client ID is provided.
+  trusted_proxies         = try(local.scion.subnet_cidr, "") != "" ? [local.scion.subnet_cidr] : []
+  transport_oidc_audience = local.broker_iap_client_id
 }

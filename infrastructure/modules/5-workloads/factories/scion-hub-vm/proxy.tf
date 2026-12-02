@@ -81,3 +81,30 @@ resource "google_iap_web_cloud_run_service_iam_member" "access" {
   role                   = "roles/iap.httpsResourceAccessor"
   member                 = each.value
 }
+
+# Dedicated zero-privilege transport SA (server.auth.transport.platform_auth_sa): Scion isolates
+# this account so it is never provisioned as a Hub user; the Hub VM impersonates it solely to mint
+# OIDC ID tokens for remote agents (e.g. GKE Pods) calling back to the Hub through IAP.
+resource "google_service_account" "transport" {
+  count        = var.transport_oidc_audience != "" ? 1 : 0
+  project      = var.project_id
+  account_id   = local.transport_sa_id
+  display_name = "Scion hub IAP transport (${var.hub_name})"
+  description  = "Zero-privilege transport SA impersonated by ${local.instance_name} to mint IAP OIDC tokens for remote agents."
+}
+
+resource "google_iap_web_cloud_run_service_iam_member" "transport_access" {
+  count                  = var.transport_oidc_audience != "" ? 1 : 0
+  project                = var.project_id
+  location               = var.region
+  cloud_run_service_name = google_cloud_run_v2_service.proxy.name
+  role                   = "roles/iap.httpsResourceAccessor"
+  member                 = "serviceAccount:${google_service_account.transport[0].email}"
+}
+
+resource "google_service_account_iam_member" "hub_mint_transport_tokens" {
+  count              = var.transport_oidc_audience != "" ? 1 : 0
+  service_account_id = google_service_account.transport[0].name
+  role               = "roles/iam.serviceAccountOpenIdTokenCreator"
+  member             = "serviceAccount:${var.hub_service_account_email}"
+}
