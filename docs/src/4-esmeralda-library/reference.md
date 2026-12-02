@@ -481,6 +481,22 @@ esmeralda catalog diff [--env ENV] [--live] [--json] [--repo PATH]
 
 Built-in snapshot sources (`esmeralda.catalog.adapters`): `project_labels` (team attribution from the labels of the environment's projects; fills `teams.<team>.projects` and the `owner_team` of discovered inventory, compiles `attribution.project_teams`, never creates teams or cost centres) and `agent_registry` (agents, MCP servers and endpoints of Agent Registry as discovered inventory, excluding what Esmeralda registers; never compiled, adopted only through a `deploy.registry` pin; `catalog diff --live` adds `missing` registry entries). An adopted Agent Runtime agent compiles into `adopted_targets` (`esmeralda.catalog.compile_adopted_targets`: a governance registry entry on the engine's URLs, `esmeralda.catalog.engine_urls`) and, as a caller, into a principal derived from its runtime resource (`esmeralda.catalog.runtime_principal`).
 
+### Factory subcommands
+
+```text
+esmeralda factory status [--env ENV] [--team TEAM] [--auth auto|iap|tunnel|token] [--json] [--repo PATH]
+esmeralda factory sync [--env ENV] [--team TEAM] [--dry-run [--offline]] [--auth ...] [--skill-version X.Y.Z] [--json] [--repo PATH]
+esmeralda factory start --team TEAM --agent AGENT [--issue N] [--task TEXT] [--role ROLE] [--dry-run] [--env ENV] [--auth ...] [--json] [--repo PATH]
+```
+
+| Subcommand | Backed by | Description |
+|---|---|---|
+| `factory status` | `esmeralda.ops.factory.status` | Hub health and the signed-in user, then per team Scion project of the catalog (`factory_projects`): drift between the catalog and the hub (missing project, env vars missing or outdated, service accounts not registered or verified, settings, skill not published or not auto-injected, templates missing or outdated by file manifest, a stored `GITHUB_TOKEN` secret). `[manual]` items need the hub UI. Exit `0` in sync, `3` with drift, `2` on an error |
+| `factory sync` | `esmeralda.ops.factory.sync` | Fixes every non-manual drift item, in order: env vars, service accounts (register + verify), settings (`defaultHarnessConfig`, `assign` mode with the team's lead account as default), skill, templates. Idempotent (a second run writes nothing) and never starts agents. `--dry-run` lists what would change; `--dry-run --offline` prints the desired state without contacting the hub. Exit `1` when an item failed |
+| `factory start` | `esmeralda.ops.factory.start` | Starts one run of `--agent` in the `--team` project with that team's service account for the agent (`gcp_identity` assign), labels `esmeralda-team`/`esmeralda-agent`/`esmeralda-issue`, role `full` for the lead; prints the run id and link. `--dry-run` prints the request |
+
+The hub URL, VM and factory project come from the `factories/scion-hub` and `layer-1-projects` outputs (a worktree without state reads the main checkout's, or pass `--state-repo`). `--auth`: `tunnel` (an IAP SSH port forward to the VM plus a Scion User Access Token from `ESMERALDA_SCION_HUB_TOKEN`), `iap` (you, through an OAuth client the hub proxy allows as an IAP programmatic client: `ESMERALDA_FACTORY_HUB_OAUTH_CLIENT_ID` / `_SECRET`), `token` (the token straight to `--hub-url`); `auto` picks `iap` when configured, else `tunnel`. All values come from the user-local env file and are never printed.
+
 ## `esmeralda.ops`
 
 The functions behind the operational CLI subcommands and `esmeralda mcp`, usable from scripts. Each returns a small JSON-serialisable dict and raises `esmeralda.ops.OpsError` with an actionable message.

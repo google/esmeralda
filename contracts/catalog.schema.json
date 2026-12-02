@@ -278,7 +278,7 @@
               "additionalProperties": false,
               "required": ["template"],
               "properties": {
-                "template": {"type": "string", "pattern": "^apps/factory/agents/[a-z][a-z0-9-]*$", "description": "Repository path of the agent's Scion template (scion-agent.yaml, system-prompt.md, agents.md), published to the Hub by integrations/scion/scripts/sync_hub.py."}
+                "template": {"type": "string", "pattern": "^apps/factory/agents/[a-z][a-z0-9-]*$", "description": "Repository path of the agent's Scion template (scion-agent.yaml, system-prompt.md, agents.md), published to the Hub by esmeralda factory sync."}
               }
             }
           }

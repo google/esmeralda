@@ -204,13 +204,19 @@ All in the Hub web UI (through the IAP proxy URL), signed in as the `admin_email
 
 ### 5.3 Project
 
-**New Project**: source **Git**, workspace **clone per agent**, the HTTPS URL of your repository (we used a fork). Leave the token empty when the GitHub App (5.5) provides installation tokens; for a quick test against a public repository, an unauthenticated clone also works. *(Done live by hand.)*
+**New Project**, one per team that runs the factory, with the slug from its `team.yaml` `factory.scion_project` (`esmeralda factory status --env <env>` lists the missing ones): source **Git**, workspace **clone per agent**, the HTTPS URL of your repository (we used a fork). Leave the token empty when the GitHub App (5.5) provides installation tokens; for a quick test against a public repository, an unauthenticated clone also works. *(Done live by hand.)*
 
-### 5.4 Role service accounts (assign mode)
+### 5.4 Sync the team projects (`esmeralda factory sync`)
 
-In **Project Settings → Project Resources → GCP Service Accounts**, register each role account (`sa-factory-<role>-<env>@<factory-project-id>.iam.gserviceaccount.com`, the layer-3 outputs) and click **Verify**: verification succeeds only after layer 3 has granted the hub's account `serviceAccountTokenCreator` on it. Then turn on **Assign Service Account** for the project and make one of them the **default** (we use the builder's). Role templates can name another role account. *(Verified live: a sandbox in assign mode got an ID token for the builder account, see section 6.)*
+The rest of each team project comes from the catalog. Give the CLI a way in (user-local env file, see [6.1](scion-factory.md#sync-the-hub-from-the-catalog)): a Scion User Access Token in `ESMERALDA_SCION_HUB_TOKEN` (create it in the hub UI; the CLI reaches the hub through an IAP SSH tunnel to the VM), or the IAP programmatic OAuth client. Then:
 
-Optional: sync the skill, project environment variables, agent templates and the agent → service account mapping (to every team project with `--all-team-projects`) declaratively with [`integrations/scion/scripts/sync_hub.py`](../../../integrations/scion/scripts/sync_hub.py) (`--dry-run` first, as in [6.1](scion-factory.md)). The model calls need `GOOGLE_CLOUD_PROJECT` set to a project listed in the `llm-gateway` `model_projects` (today the agent projects, for example `esm-<env>-cx-agents-<sfx>`), and `GOOGLE_CLOUD_LOCATION=global`.
+```bash
+uv run --frozen esmeralda factory status --env dev
+uv run --frozen esmeralda factory sync --env dev --dry-run
+uv run --frozen esmeralda factory sync --env dev
+```
+
+`sync` publishes the model gateway env vars (`GOOGLE_CLOUD_PROJECT` is the layer-1 CX agents project, a `model_projects` entry of `llm-gateway`; `GOOGLE_CLOUD_LOCATION=global`), `ESMERALDA_BILLED_TEAM` / `ESMERALDA_BILLED_COST_CENTER`, `FACTORY_SA_<AGENT>`, the `esmeralda-rules` skill and one template per agent. It also registers and verifies the team's agent accounts (`fa-<team code>-<agent code>-<env>@<factory-project-id>.iam.gserviceaccount.com`) and turns on **Assign Service Account** with the team's lead account as default. Verification succeeds only after layer 3 has granted the hub's account `serviceAccountTokenCreator` on each account. A Scion token may not register GCP service accounts: in that case `sync` names the accounts it could not register. Add them in **Project Settings → Project Resources → GCP Service Accounts** and run `sync` again, which verifies them and sets Assign mode. Run `status` again after a hub restart. *(The account registration and assign mode were verified live by hand, with the first-release builder account; see section 6.)*
 
 ### 5.5 GitHub App
 
@@ -286,8 +292,9 @@ gcloud compute ssh scion-hub-<hub-name> --zone=<zone> --project=<factory-project
 | Gap today | Planned |
 | :--- | :--- |
 | `runtime = "gke"` is not wired | [`scion-gke`](../../../infrastructure/modules/5-workloads/factories/scion-gke/README.md) is the longer-term path and fails the plan until it is wired |
-| The harness-config record on the hub still names the local tag; the VM re-tags the Artifact Registry digest (plus the CA layer) under it | Point the hub's `gemini-cli` harness-config straight at the digest once `sync_hub.py` owns harness-configs |
-| Hub settings, experiments, project, role service accounts and harness config are clicked in the UI, and a hub restart resets the harness config | Extend [`sync_hub.py`](../../../integrations/scion/scripts/sync_hub.py) to own them declaratively and re-apply after restarts |
+| The harness-config record on the hub still names the local tag; the VM re-tags the Artifact Registry digest (plus the CA layer) under it | Point the hub's `gemini-cli` harness-config straight at the digest once `esmeralda factory sync` owns harness-configs |
+| Hub server settings, experiments, project creation and harness config are clicked in the UI, and a hub restart resets the harness config (team projects themselves are synced by `esmeralda factory sync`) | Extend `esmeralda factory sync` to own them declaratively and re-apply after restarts |
+| `esmeralda factory` reaches the hub through an IAP SSH tunnel with a Scion token, which cannot register GCP service accounts | Allow an IAP programmatic OAuth client on the hub proxy (Terraform) so `--auth iap` acts as the signed-in admin with no Scion token |
 | GitHub webhooks can't reach a hub behind IAP | A dedicated webhook ingress that accepts only signed `POST /api/v1/webhooks/github` |
 | The factory reaches models only through Apigee `llm-gateway` | A path for environments without Apigee |
 

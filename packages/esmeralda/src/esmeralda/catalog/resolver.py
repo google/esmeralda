@@ -925,7 +925,7 @@ def compile_factory_projects(resolved: Resolved) -> dict[str, dict[str, Any]]:
     project (``profiles.<team>.factory.scion_project``) is billed to that team, its agents running as
     the team's own service accounts. Entry, keyed by project slug: ``team``, its ``cost_centers``,
     ``default_cost_center`` (the first) and ``agents`` (agent -> service account id of the team's
-    identity for it). Empty when the factory is off. sync_hub.py publishes ``ESMERALDA_BILLED_TEAM``,
+    identity for it). Empty when the factory is off. ``esmeralda factory sync`` publishes ``ESMERALDA_BILLED_TEAM``,
     the default cost centre and the agent -> service account mapping on each project; enforcement at
     the gateway is not part of this map.
     """

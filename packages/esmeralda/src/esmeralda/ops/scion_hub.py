@@ -1,0 +1,537 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""Minimal Scion Hub REST client for ``esmeralda factory`` (no ``scion`` CLI needed).
+
+The hub runs behind a Cloud Run service with IAP turned on (layer-5 unit ``factories/scion-hub``).
+Three ways in, chosen by ``--auth`` (``auto`` picks the first one that is configured):
+
+``iap``
+    As the human user, with no Scion token: an OIDC ID token for a customer-owned desktop OAuth
+    client that the proxy's IAP settings allow as a programmatic client, sent in
+    ``Proxy-Authorization`` (IAP strips it and hands the hub a signed assertion with the user's
+    email; the hub never reads ``Proxy-Authorization``, and any ``Authorization: Bearer`` would win
+    over the assertion). Needs ``ESMERALDA_FACTORY_HUB_OAUTH_CLIENT_ID`` /
+    ``..._CLIENT_SECRET`` in the user-local env file and that client allowed on the proxy.
+``tunnel``
+    An SSH port forward through IAP TCP forwarding to the hub VM's ``127.0.0.1:8080`` (only
+    ``tcp:22`` is open to IAP), plus a Scion User Access Token (``scion_pat_...``) from
+    ``ESMERALDA_SCION_HUB_TOKEN`` in ``Authorization``.
+``token``
+    ``Authorization: Bearer <UAT>`` straight to ``--hub-url`` (a hub reachable without IAP, such as
+    ``http://127.0.0.1:8080`` on the VM itself).
+
+Tokens are never printed, logged, or put in error messages.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import http.server
+import json
+import os
+import secrets
+import socket
+import stat
+import subprocess
+import threading
+import time
+import urllib.parse
+import webbrowser
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+TOKEN_VAR = "ESMERALDA_SCION_HUB_TOKEN"
+OAUTH_CLIENT_ID_VAR = "ESMERALDA_FACTORY_HUB_OAUTH_CLIENT_ID"
+OAUTH_CLIENT_SECRET_VAR = "ESMERALDA_FACTORY_HUB_OAUTH_CLIENT_SECRET"
+OAUTH_CACHE = Path("~/.config/esmeralda/factory-hub-oauth.json")
+GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+HUB_PORT = 8080
+AUTH_MODES = ("auto", "iap", "tunnel", "token")
+
+
+class HubError(Exception):
+    """A Hub call failed; ``status`` is the HTTP status (0: no response)."""
+
+    def __init__(self, message: str, *, status: int = 0) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def _detail(response: httpx.Response, limit: int = 300) -> str:
+    try:
+        data = response.json()
+    except ValueError:
+        text = response.text.strip().replace("\n", " ")
+        return text[:limit]
+    if isinstance(data, dict):
+        err = data.get("error")
+        if isinstance(err, dict):
+            return str(err.get("message") or err.get("code") or err)[:limit]
+        return str(err or data.get("message") or data)[:limit]
+    return str(data)[:limit]
+
+
+# ------------------------------------------------------------------------------------------
+# authentication
+# ------------------------------------------------------------------------------------------
+
+
+@dataclass
+class UatAuth:
+    """``Authorization: Bearer scion_pat_...`` (the value never shows in repr)."""
+
+    token: str = field(repr=False)
+
+    def headers(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.token}"}
+
+
+@dataclass
+class IapUserAuth:
+    """IAP programmatic access as the signed-in user (desktop OAuth client, PKCE loopback login).
+
+    The refresh token is cached in ``~/.config/esmeralda/factory-hub-oauth.json`` (mode 0600, outside
+    the repository); each call exchanges it for a fresh ID token whose audience is the client id.
+    """
+
+    client_id: str
+    client_secret: str = field(repr=False)
+    cache_path: Path = field(default_factory=lambda: OAUTH_CACHE.expanduser())
+    interactive: bool = True
+    http: httpx.Client | None = None
+    _id_token: str = field(default="", repr=False)
+    _expires: float = 0.0
+
+    def headers(self) -> dict[str, str]:
+        return {"Proxy-Authorization": f"Bearer {self.id_token()}"}
+
+    def id_token(self) -> str:
+        if self._id_token and time.time() < self._expires - 60:
+            return self._id_token
+        refresh = self._cached_refresh_token()
+        if not refresh:
+            if not self.interactive:
+                raise HubError(
+                    f"no cached IAP login for the factory hub ({self.cache_path}); run the command once "
+                    "in an interactive terminal to sign in"
+                )
+            refresh = self._login()
+        data = self._token_request({"grant_type": "refresh_token", "refresh_token": refresh})
+        token = data.get("id_token")
+        if not token:
+            raise HubError("the OAuth token endpoint returned no ID token (is the 'openid email' scope granted?)")
+        self._id_token = token
+        self._expires = time.time() + float(data.get("expires_in") or 3000)
+        return token
+
+    def _cached_refresh_token(self) -> str:
+        try:
+            data = json.loads(self.cache_path.read_text())
+        except (OSError, ValueError):
+            return ""
+        if data.get("client_id") != self.client_id:
+            return ""
+        return str(data.get("refresh_token") or "")
+
+    def _store(self, refresh_token: str) -> None:
+        self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(self.cache_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, stat.S_IRUSR | stat.S_IWUSR)
+        with os.fdopen(fd, "w") as handle:
+            json.dump({"client_id": self.client_id, "refresh_token": refresh_token}, handle)
+
+    def _token_request(self, form: dict[str, str]) -> dict[str, Any]:
+        client = self.http or httpx.Client(timeout=30)
+        body = {"client_id": self.client_id, "client_secret": self.client_secret, **form}
+        try:
+            response = client.post(GOOGLE_TOKEN_URL, data=body)
+        except httpx.HTTPError as exc:
+            raise HubError(f"OAuth token request failed: {type(exc).__name__}") from exc
+        if response.status_code != 200:
+            raise HubError(f"OAuth token request failed (HTTP {response.status_code}): {_detail(response)}",
+                           status=response.status_code)
+        return response.json()
+
+    def _login(self) -> str:
+        """Authorization-code flow with PKCE on a 127.0.0.1 loopback redirect."""
+        verifier = secrets.token_urlsafe(64)
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+        state = secrets.token_urlsafe(24)
+        result: dict[str, str] = {}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802 (http.server API)
+                query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                result.update({k: v[0] for k, v in query.items()})
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(b"Signed in to the factory hub. You can close this tab.\n")
+
+            def log_message(self, *args: Any) -> None:
+                return
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        redirect = f"http://127.0.0.1:{server.server_port}"
+        url = GOOGLE_AUTH_URL + "?" + urllib.parse.urlencode({
+            "client_id": self.client_id,
+            "redirect_uri": redirect,
+            "response_type": "code",
+            "scope": "openid email",
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "state": state,
+            "access_type": "offline",
+            "prompt": "consent",
+        })
+        print(f"Sign in to the factory hub (IAP) in your browser:\n  {url}")
+        webbrowser.open(url, new=1, autoraise=False)
+        thread = threading.Thread(target=server.handle_request, daemon=True)
+        thread.start()
+        thread.join(timeout=300)
+        server.server_close()
+        if result.get("state") != state or not result.get("code"):
+            raise HubError("IAP sign-in did not complete (no authorization code, or a state mismatch)")
+        data = self._token_request({
+            "grant_type": "authorization_code",
+            "code": result["code"],
+            "code_verifier": verifier,
+            "redirect_uri": redirect,
+        })
+        refresh = data.get("refresh_token")
+        if not refresh:
+            raise HubError("the OAuth token endpoint returned no refresh token")
+        self._store(refresh)
+        return refresh
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def tunnel_command(instance: str, zone: str, project: str, local_port: int) -> list[str]:
+    """``gcloud compute ssh`` through IAP with a ``-L`` forward to the hub on the VM's loopback."""
+    return [
+        "gcloud", "compute", "ssh", instance,
+        f"--zone={zone}", f"--project={project}", "--tunnel-through-iap", "--quiet",
+        "--", "-N", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=30",
+        "-L", f"{local_port}:127.0.0.1:{HUB_PORT}",
+    ]
+
+
+@contextmanager
+def iap_ssh_tunnel(
+    instance: str,
+    zone: str,
+    project: str,
+    *,
+    env: Mapping[str, str] | None = None,
+    timeout: float = 90.0,
+    popen: Callable[..., Any] = subprocess.Popen,
+) -> Iterator[str]:
+    """Yields ``http://127.0.0.1:<port>`` forwarded to the hub VM, and stops the tunnel on exit."""
+    port = _free_port()
+    proc = popen(
+        tunnel_command(instance, zone, project, port),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=dict(env) if env is not None else None,
+    )
+    base = f"http://127.0.0.1:{port}"
+    try:
+        deadline = time.monotonic() + timeout
+        while True:
+            if proc.poll() is not None:
+                err = (proc.stderr.read() if proc.stderr else "") or ""
+                tail = " ".join(err.strip().splitlines()[-3:])
+                raise HubError(f"IAP SSH tunnel to {instance} exited ({proc.returncode}): {tail[:300]}")
+            try:
+                if httpx.get(f"{base}/health", timeout=3).status_code < 500:
+                    break
+            except httpx.HTTPError:
+                pass
+            if time.monotonic() > deadline:
+                raise HubError(f"IAP SSH tunnel to {instance} did not come up within {timeout:.0f}s")
+            time.sleep(1)
+        yield base
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+
+
+# ------------------------------------------------------------------------------------------
+# client
+# ------------------------------------------------------------------------------------------
+
+
+class HubClient:
+    """JSON calls to ``/api/v1``. ``public_url`` is the hub's own external URL: upload URLs the hub
+    hands out under it are rewritten to ``base_url`` (the tunnel), and only same-origin uploads carry
+    the credentials."""
+
+    def __init__(
+        self,
+        base_url: str,
+        auth: Any,
+        *,
+        public_url: str = "",
+        transport: httpx.BaseTransport | None = None,
+        timeout: float = 60.0,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.public_url = (public_url or base_url).rstrip("/")
+        self._auth = auth
+        self._http = httpx.Client(transport=transport, timeout=timeout, follow_redirects=False)
+
+    def close(self) -> None:
+        self._http.close()
+
+    def _headers(self, extra: Mapping[str, str] | None = None) -> dict[str, str]:
+        # JSON content type and no text/html Accept: the hub's browser-request (CSRF) checks skip us.
+        headers = {"Accept": "application/json", "User-Agent": "esmeralda-factory"}
+        headers.update(self._auth.headers() if self._auth else {})
+        headers.update(extra or {})
+        return headers
+
+    def request(self, method: str, path: str, *, params: Mapping[str, Any] | None = None,
+                body: Any = None) -> Any:
+        url = f"{self.base_url}{path}"
+        kwargs: dict[str, Any] = {"params": {k: v for k, v in (params or {}).items() if v not in (None, "")}}
+        if body is not None:
+            kwargs["content"] = json.dumps(body)
+            extra = {"Content-Type": "application/json"}
+        else:
+            extra = {}
+        try:
+            response = self._http.request(method, url, headers=self._headers(extra), **kwargs)
+        except httpx.HTTPError as exc:
+            raise HubError(f"Hub {method} {path}: {type(exc).__name__}: {str(exc)[:200]}") from exc
+        if response.status_code >= 400:
+            hint = ""
+            if response.status_code in (401, 403) and "iap" in response.text.lower():
+                hint = " (rejected by IAP: check --auth and your IAP access)"
+            raise HubError(
+                f"Hub {method} {path} failed (HTTP {response.status_code}){hint}: {_detail(response)}",
+                status=response.status_code,
+            )
+        if not response.content.strip():
+            return {}
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise HubError(f"Hub {method} {path}: response is not JSON (is the URL the hub's?)") from exc
+
+    def upload(self, url: str, method: str, headers: Mapping[str, str] | None, content: bytes) -> None:
+        if url.startswith(self.public_url):
+            url = self.base_url + url[len(self.public_url):]
+        elif not url.startswith(("http://", "https://")):
+            url = self.base_url + url
+        same_origin = url.startswith(self.base_url)
+        sent = dict(headers or {})
+        if same_origin:
+            sent = self._headers(sent)
+        try:
+            response = self._http.request(method or "PUT", url, headers=sent, content=content)
+        except httpx.HTTPError as exc:
+            raise HubError(f"upload {method} failed: {type(exc).__name__}") from exc
+        if response.status_code >= 400:
+            where = urllib.parse.urlparse(url).path
+            raise HubError(f"upload {method} {where} failed (HTTP {response.status_code}): {_detail(response)}",
+                           status=response.status_code)
+
+    # -- reads --------------------------------------------------------------------------------
+
+    def health(self) -> dict[str, Any]:
+        """``/health`` (unauthenticated on the hub; Cloud Run reserves ``/healthz``)."""
+        try:
+            data = self.request("GET", "/health")
+        except HubError as exc:
+            if exc.status:
+                raise
+            if "not JSON" not in str(exc):
+                raise
+            return {"status": "ok"}
+        return data if isinstance(data, dict) else {"status": str(data)}
+
+    def me(self) -> dict[str, Any]:
+        data = self.request("GET", "/api/v1/auth/me")
+        return data.get("user") if isinstance(data.get("user"), dict) else data
+
+    def find_project(self, slug: str) -> dict[str, Any] | None:
+        data = self.request("GET", "/api/v1/projects", params={"slug": slug})
+        return next((p for p in data.get("projects") or [] if p.get("slug") == slug), None)
+
+    def list_env(self, project_id: str) -> dict[str, dict[str, Any]]:
+        data = self.request("GET", "/api/v1/env", params={"scope": "project", "scopeId": project_id})
+        return {e["key"]: e for e in data.get("envVars") or [] if e.get("key")}
+
+    def list_secrets(self, project_id: str) -> list[str]:
+        data = self.request("GET", "/api/v1/secrets", params={"scope": "project", "scopeId": project_id})
+        return sorted(s.get("key", "") for s in data.get("secrets") or [] if s.get("key"))
+
+    def list_service_accounts(self, project_id: str) -> list[dict[str, Any]]:
+        data = self.request("GET", "/api/v1/gcp-service-accounts", params={"scope": "project", "scopeId": project_id})
+        return [sa for sa in data.get("items") or [] if isinstance(sa, dict)]
+
+    def get_settings(self, project_id: str) -> dict[str, Any]:
+        data = self.request("GET", f"/api/v1/projects/{_q(project_id)}/settings")
+        return data.get("settings") if isinstance(data.get("settings"), dict) else data
+
+    def find_template(self, project_id: str, name: str) -> dict[str, Any] | None:
+        data = self.request("GET", "/api/v1/templates",
+                            params={"scope": "project", "projectId": project_id, "name": name})
+        found = next((t for t in data.get("templates") or []
+                      if t.get("name") == name and (t.get("scopeId") or t.get("projectId")) == project_id), None)
+        if found and "files" not in found:
+            full = self.request("GET", f"/api/v1/templates/{_q(found['id'])}")
+            found = full.get("template") if isinstance(full.get("template"), dict) else full
+        return found
+
+    def find_skill(self, project_id: str, name: str) -> dict[str, Any] | None:
+        data = self.request("GET", "/api/v1/skills", params={"scope": "project", "scopeId": project_id, "name": name})
+        return next((s for s in data.get("skills") or []
+                     if s.get("name") == name and s.get("scopeId") == project_id), None)
+
+    def skill_versions(self, skill_id: str) -> list[dict[str, Any]]:
+        data = self.request("GET", f"/api/v1/skills/{_q(skill_id)}/versions")
+        return [v for v in data.get("items") or data.get("versions") or [] if isinstance(v, dict)]
+
+    def injected_skills(self, project_id: str) -> list[dict[str, Any]]:
+        data = self.request("GET", f"/api/v1/projects/{_q(project_id)}/injected-skills")
+        return [e for e in data.get("entries") or [] if isinstance(e, dict)]
+
+    # -- writes -------------------------------------------------------------------------------
+
+    def set_env(self, project_id: str, key: str, value: str) -> None:
+        self.request("PUT", f"/api/v1/env/{_q(key)}",
+                     body={"value": value, "scope": "project", "scopeId": project_id, "injectionMode": "always"})
+
+    def register_service_account(self, project_id: str, email: str, gcp_project: str, display_name: str) -> dict:
+        data = self.request("POST", "/api/v1/gcp-service-accounts", params={"scope": "project", "scopeId": project_id},
+                            body={"email": email, "projectId": gcp_project, "displayName": display_name})
+        return data.get("serviceAccount") if isinstance(data.get("serviceAccount"), dict) else data
+
+    def verify_service_account(self, project_id: str, sa_id: str) -> dict[str, Any]:
+        return self.request("POST", f"/api/v1/projects/{_q(project_id)}/gcp-service-accounts/{_q(sa_id)}/verify")
+
+    def put_settings(self, project_id: str, settings: Mapping[str, Any]) -> None:
+        self.request("PUT", f"/api/v1/projects/{_q(project_id)}/settings", body=dict(settings))
+
+    def create_template(self, project_id: str, name: str, harness: str) -> dict[str, Any]:
+        data = self.request("POST", "/api/v1/templates",
+                            body={"name": name, "harness": harness, "scope": "project", "projectId": project_id})
+        return data.get("template") if isinstance(data.get("template"), dict) else data
+
+    def upload_template(self, template_id: str, files: list[FileEntry]) -> dict[str, Any]:
+        upload = self.request("POST", f"/api/v1/templates/{_q(template_id)}/upload",
+                              body={"files": [{"path": f.path, "size": f.size} for f in files]})
+        self._upload_files(upload.get("uploadUrls") or [], files)
+        return self.request("POST", f"/api/v1/templates/{_q(template_id)}/finalize", body={
+            "manifest": {"files": [f.manifest() for f in files]},
+            "uploadId": upload.get("uploadId") or "",
+        })
+
+    def create_skill(self, project_id: str, name: str, description: str) -> dict[str, Any]:
+        data = self.request("POST", "/api/v1/skills", body={
+            "name": name, "description": description, "scope": "project", "scopeId": project_id})
+        return data.get("skill") if isinstance(data.get("skill"), dict) else data
+
+    def publish_skill(self, skill_id: str, version: str, files: list[FileEntry]) -> dict[str, Any]:
+        pub = self.request("POST", f"/api/v1/skills/{_q(skill_id)}/versions",
+                           body={"version": version, "files": [{"path": f.path, "size": f.size} for f in files]})
+        self._upload_files(pub.get("uploadUrls") or [], files)
+        return self.request("POST", f"/api/v1/skills/{_q(skill_id)}/finalize", body={
+            "version": version, "manifest": {"files": [f.manifest() for f in files]}})
+
+    def inject_skill(self, project_id: str, skill_uri: str) -> None:
+        self.request("POST", f"/api/v1/projects/{_q(project_id)}/injected-skills", body={"skillUri": skill_uri})
+
+    def create_agent(self, project_id: str, body: Mapping[str, Any]) -> dict[str, Any]:
+        return self.request("POST", f"/api/v1/projects/{_q(project_id)}/agents", body=dict(body))
+
+    def _upload_files(self, urls: list[dict[str, Any]], files: list[FileEntry]) -> None:
+        by_path = {f.path: f for f in files}
+        for info in urls:
+            entry = by_path.get(info.get("path", ""))
+            if entry is None:
+                raise HubError(f"the hub asked for an unknown file {info.get('path')!r}")
+            self.upload(info["url"], info.get("method") or "PUT", info.get("headers"), entry.data)
+
+
+def _q(value: str) -> str:
+    return urllib.parse.quote(str(value), safe="")
+
+
+@dataclass(frozen=True)
+class FileEntry:
+    """One template or skill file: path relative to its directory, size, ``sha256:<hex>``, mode."""
+
+    path: str
+    size: int
+    hash: str
+    mode: str
+    data: bytes = field(repr=False)
+
+    def manifest(self) -> dict[str, Any]:
+        return {"path": self.path, "size": self.size, "hash": self.hash, "mode": self.mode}
+
+
+def collect_files(directory: Path, exclude_dirs: tuple[str, ...] = ()) -> list[FileEntry]:
+    """Regular files under ``directory`` (no symlinks), sorted by path, minus top-level ``exclude_dirs``."""
+    files: list[FileEntry] = []
+    for path in sorted(directory.rglob("*")):
+        if not path.is_file() or path.is_symlink():
+            continue
+        rel = path.relative_to(directory).as_posix()
+        if rel.split("/", 1)[0] in exclude_dirs or "__pycache__" in rel.split("/"):
+            continue
+        data = path.read_bytes()
+        mode = "0755" if os.access(path, os.X_OK) else "0644"
+        files.append(FileEntry(rel, len(data), "sha256:" + hashlib.sha256(data).hexdigest(), mode, data))
+    return files
+
+
+def manifest_differences(local: list[FileEntry], remote: list[dict[str, Any]] | None) -> list[str]:
+    """Paths that differ between local files and a hub manifest (``files[].hash`` / ``mode``).
+
+    The hub warns against comparing whole-content hashes (two hash versions exist), so files are
+    compared one by one. ``remote=None`` (no manifest returned) counts as different.
+    """
+    if remote is None:
+        return ["(no manifest on the hub)"]
+    theirs = {f.get("path"): f for f in remote if isinstance(f, dict)}
+    diffs = []
+    for f in local:
+        other = theirs.pop(f.path, None)
+        if other is None:
+            diffs.append(f"+{f.path}")
+        elif other.get("hash") != f.hash or (other.get("mode") and other.get("mode") != f.mode):
+            diffs.append(f"~{f.path}")
+    diffs.extend(f"-{p}" for p in sorted(p for p in theirs if p))
+    return diffs
