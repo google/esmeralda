@@ -309,7 +309,9 @@ out="$tmp/out"; mkdir -p "$out/gemini" "$out/scion" "$out/git"
 printf 'name=%s\nstate=%s\nstatus=%s\nproject=%s\nimage=%s\n' "$name" "$state" "$status" "$cproject" "$image" \
   > "$out/container.txt"
 sudo docker logs --timestamps --tail 3000 "$name" > "$out/docker.log" 2>&1 || true
-# gemini-cli session history (chats/*.jsonl, logs.json, tool outputs); never settings or secrets
+# gemini-cli session history (chats/*.jsonl, logs.json, tool outputs); never settings or secrets.
+# The path below is gemini-cli's session dir inside the agent container (not local agent state); the
+# maintainers' pre-push leak scan allowlists this exact line in this file only.
 sudo docker cp "$name:/home/scion/.gemini/tmp" - 2>/dev/null | tar -x -C "$out/gemini" 2>/dev/null || true
 for f in task.md session-metrics.json; do
   sudo docker cp "$name:/home/scion/.scion/$f" - 2>/dev/null | tar -x -C "$out/scion" 2>/dev/null || true

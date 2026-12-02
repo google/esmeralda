@@ -245,6 +245,7 @@ The rest of each team project comes from the catalog.
 2. **Create a short-lived Scion User Access Token** (until the IAP programmatic OAuth client is configured; see [6.1](scion-factory.md#sync-the-hub-from-the-catalog)): in **Profile → Access Tokens**, select the team project, pick a short expiration (e.g. 1–7 days), and grant:
    * **Read scopes (for `status` and `sync --dry-run`):** `project:list`, `project:read`, `gcp_service_account:list`, `gcp_service_account:read`, `template:list`, `template:read`, `skill:list`, `skill:read`, `agent:list`, `agent:read`.
    * **Write scopes (add for `sync`):** `project:update`, `gcp_service_account:verify`, `gcp_service_account:assign`, `template:create`, `template:update` (or `template:manage`), `skill:create`, `skill:update` (or `skill:manage`). *(Project env vars use `project:read`/`project:update`; there is no separate `env:*` scope.)*
+   * **Debugging scope (add for `factory conversations`, section 7):** `inbox:read`, to read the project's conversations and your hub notifications. `factory logs` works with the read scopes above.
    * Save it in your user-local env file (`~/.config/esmeralda/env`, never in the repository) as `ESMERALDA_SCION_HUB_TOKEN=scion_pat_...`.
 3. **Preview, sync, and verify zero drift:**
 
