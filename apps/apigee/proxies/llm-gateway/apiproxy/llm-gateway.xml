@@ -17,12 +17,14 @@
     <Policy>JS-extract-tokens</Policy>
     <Policy>JS-Usage-Context</Policy>
     <Policy>JS-Usage-Context-Fault</Policy>
+    <Policy>JS-Validate-Run-Origin</Policy>
     <Policy>KVM-Get-LLM-Gateway-Config</Policy>
     <Policy>LTQ-count</Policy>
     <Policy>LTQ-enforce</Policy>
     <Policy>ML-interaction</Policy>
     <Policy>RF-Caller-Not-Allowed</Policy>
     <Policy>RF-Not-Found</Policy>
+    <Policy>RF-Run-Origin-Rejected</Policy>
     <Policy>RF-Target-Not-Allowed</Policy>
     <Policy>VJ-Verify-Caller-Token</Policy>
   </Policies>
@@ -34,6 +36,7 @@
     <Resource>jsc://extract-tokens.js</Resource>
     <Resource>jsc://select-token-issuer.js</Resource>
     <Resource>jsc://usage-context.js</Resource>
+    <Resource>jsc://validate-run-origin.js</Resource>
   </Resources>
   <TargetEndpoints>
     <TargetEndpoint>default</TargetEndpoint>

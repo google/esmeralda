@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!--
+  Copyright 2026 Google LLC
+  Licensed under the Apache License, Version 2.0.
+-->
+<Javascript name="JS-Validate-Run-Origin" continueOnError="false" enabled="true" timeLimit="200">
+  <DisplayName>JS-Validate-Run-Origin</DisplayName>
+  <!-- Agent factory run origin: the payer comes from the verified caller's catalog team, the
+       declared X-Esmeralda-* run headers are checked against it (kvm caller_teams, run_origin_mode). -->
+  <ResourceURL>jsc://validate-run-origin.js</ResourceURL>
+</Javascript>

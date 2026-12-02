@@ -7,12 +7,15 @@
   <DisplayName>JS-Usage-Context</DisplayName>
   <Properties>
     <Property name="principal_ref">llmgw.caller.principal</Property>
+    <Property name="caller_team_ref">llmgw.caller.team</Property>
     <Property name="workload_ref">llmgw.caller.workload</Property>
+    <Property name="workload_team_ref">llmgw.caller.owner_team</Property>
     <Property name="workload_runtime">agent_engine</Property>
     <Property name="gen_ai">always</Property>
     <Property name="gen_ai_system">gcp.vertex_ai</Property>
     <Property name="operation_name">generate_content</Property>
     <Property name="request_model_ref">llm.request.model</Property>
+    <Property name="conversation_ref">llmgw.run.conversation</Property>
   </Properties>
   <ResourceURL>jsc://usage-context.js</ResourceURL>
 </Javascript>

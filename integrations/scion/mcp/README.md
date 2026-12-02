@@ -53,9 +53,13 @@ python3 integrations/scion/mcp/mcp_oidc_proxy.py
 | `GCE_METADATA_HOST` / `ESMERALDA_METADATA_HOST` | `metadata.google.internal` | GCE/Scion metadata server host for OIDC ID token minting. |
 | `ESMERALDA_TOKEN_REFRESH_MARGIN_SECONDS` | `300` | Seconds before JWT `exp` to proactively refresh a cached per-audience token. |
 | `ESMERALDA_BILLED_TEAM` | *(unset)* | Optional team name injected as `X-Esmeralda-Billed-Team`. |
-| `ESMERALDA_COST_CENTER` | *(unset)* | Optional cost center injected as `X-Esmeralda-Cost-Center` (checked by `CallerGuard`). |
+| `ESMERALDA_COST_CENTER` (or `ESMERALDA_BILLED_COST_CENTER`) | *(unset)* | Optional cost center injected as `X-Esmeralda-Cost-Center` (checked by `CallerGuard`). |
 | `ESMERALDA_MCP_ALLOWED_SERVICES` | *(all valid DNS labels)* | Optional comma-separated allowlist of MCP service names the proxy will forward to. |
 | `ESMERALDA_UPSTREAM_TIMEOUT_SECONDS` | `300` | Upstream socket timeout in seconds. |
+
+### Run origin headers
+
+Inside a Scion agent the proxy also sends the run the call belongs to, computed once at start: `X-Esmeralda-Run` (`SCION_LAUNCH_ID`, else `SCION_AGENT_ID`), `X-Esmeralda-Root-Run` (`SCION_AGENT_ID`), `X-Esmeralda-Scion-Project` (`SCION_PROJECT_ID`), `X-Esmeralda-Origin`, `X-Esmeralda-Initiated-By` (`SCION_CREATOR`), `X-Esmeralda-Agent` (`ESMERALDA_AGENT`) and `X-Esmeralda-Issue` (`ESMERALDA_ISSUE`). A child started with `--env ESMERALDA_ROOT_CONTEXT=$(python3 mcp_oidc_proxy.py --print-child-context)` inherits the payer, origin, initiator, root run and issue and reports its parent in `X-Esmeralda-Parent-Run`. Agent-supplied `X-Esmeralda-*` headers are dropped, and values that don't match the usage contract are never sent. The gateway checks these headers against the verified service account and strips them; see [Run origin and chargeback](../../../docs/src/5-integrations/scion-factory.md#run-origin-and-chargeback).
 
 ## Gemini CLI Configuration
 

@@ -64,7 +64,23 @@ SELECT
   jsonPayload.status AS status,
   jsonPayload.error_type AS error_type,
   TO_JSON(jsonPayload.dimensions) AS dimensions,
-  jsonPayload.latency_ms AS latency_ms
+  jsonPayload.latency_ms AS latency_ms,
+  -- Agent factory runs (billing / run, added to the contract later): read through JSON, because the
+  -- sinks add these columns to a landing table only once a record carrying them is exported there.
+  JSON_VALUE(TO_JSON(jsonPayload), '$.billing.team') AS billing_team,
+  JSON_VALUE(TO_JSON(jsonPayload), '$.billing.cost_center') AS billing_cost_center,
+  LAX_BOOL(TO_JSON(jsonPayload).billing.cost_center_defaulted) AS billing_cost_center_defaulted,
+  JSON_VALUE(TO_JSON(jsonPayload), '$.billing.status') AS billing_status,
+  JSON_VALUE(TO_JSON(jsonPayload), '$.billing.source') AS billing_source,
+  JSON_VALUE(TO_JSON(jsonPayload), '$.billing.reason') AS billing_reason,
+  JSON_VALUE(TO_JSON(jsonPayload), '$.run.origin') AS run_origin,
+  JSON_VALUE(TO_JSON(jsonPayload), '$.run.initiated_by') AS run_initiated_by,
+  JSON_VALUE(TO_JSON(jsonPayload), '$.run.root_run') AS run_root,
+  JSON_VALUE(TO_JSON(jsonPayload), '$.run.run') AS run_id,
+  JSON_VALUE(TO_JSON(jsonPayload), '$.run.parent_run') AS run_parent,
+  JSON_VALUE(TO_JSON(jsonPayload), '$.run.agent') AS run_agent,
+  JSON_VALUE(TO_JSON(jsonPayload), '$.run.issue') AS run_issue,
+  JSON_VALUE(TO_JSON(jsonPayload), '$.run.scion_project') AS run_scion_project
 FROM `${usage_dataset_id}.${table}`
 WHERE jsonPayload.schema = 'esmeralda.usage'
 -- Log sinks may export one entry more than once: keep one row per (insertId, timestamp).

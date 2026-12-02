@@ -136,6 +136,42 @@
       "$ref": "#/$defs/string_map",
       "description": "Business dimensions (e.g. support_category). Consumers accept a key only if the catalog registers it."
     },
+    "billing": {
+      "type": "object",
+      "description": "Who pays for the record, as checked by the gateway. `team` always comes from the verified caller (the catalog team of its identity), never from a header; `status` says how far the caller's declared values matched the catalog.",
+      "required": ["team", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "team": {"$ref": "#/$defs/name"},
+        "cost_center": {"$ref": "#/$defs/name"},
+        "cost_center_defaulted": {"type": "boolean", "description": "true when the caller declared no cost centre (or an invalid one) and the team default was used."},
+        "status": {
+          "enum": ["assertion_verified", "catalog_checked", "declared", "rejected_would_be", "rejected", "reconciled"],
+          "description": "catalog_checked: declared values match the catalog. rejected_would_be: they don't, and the gateway only flagged it. rejected: the gateway refused the call. reconciled: corrected later from the run's source of truth."
+        },
+        "source": {"enum": ["header", "project", "principal"], "description": "Where `team` came from."},
+        "reason": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$", "description": "Why the record was flagged or rejected (e.g. payer_missing, payer_mismatch)."}
+      }
+    },
+    "run": {
+      "type": "object",
+      "description": "The agent run that made the call (agent factory runs), as declared by the caller and format-checked by the gateway. Untrusted until reconciled with the run's source of truth.",
+      "additionalProperties": false,
+      "properties": {
+        "origin": {
+          "type": "string",
+          "pattern": "^(ui|cli|api|schedule|trigger(:[a-z0-9][a-z0-9_.-]{0,62})?)$",
+          "description": "What started the root run: ui, cli, api, schedule, trigger or trigger:<source>. Children repeat the root's origin."
+        },
+        "initiated_by": {"type": "string", "minLength": 1, "maxLength": 256, "description": "Who started the root run (user email, service account, or a trigger / schedule id)."},
+        "root_run": {"$ref": "#/$defs/run_id"},
+        "run": {"$ref": "#/$defs/run_id"},
+        "parent_run": {"$ref": "#/$defs/run_id"},
+        "agent": {"$ref": "#/$defs/name"},
+        "issue": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/#-]{0,127}$"},
+        "scion_project": {"$ref": "#/$defs/run_id"}
+      }
+    },
     "latency_ms": {"$ref": "#/$defs/duration"}
   },
   "allOf": [
@@ -167,6 +203,7 @@
     "name": {"type": "string", "minLength": 1, "maxLength": 128},
     "count": {"type": "integer", "minimum": 0},
     "duration": {"type": "number", "minimum": 0},
+    "run_id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"},
     "string_map": {
       "type": "object",
       "maxProperties": 32,

@@ -53,6 +53,12 @@ locals {
   # the project NUMBER (elsewhere it's usually the ID): allow both forms of each model project.
   model_project_refs = distinct(concat(var.model_projects, [for p in data.google_project.model : p.number]))
 
+  # Agent factory run origin (JS-Validate-Run-Origin): "<principal>=<team>/<cc>|<cc>/<owner team>".
+  caller_team_entries = [
+    for principal, t in var.caller_teams :
+    "${principal}=${t.team}/${join("|", t.cost_centers)}/${t.owner_team}"
+  ]
+
   # kvm-llm-gateway, read by KVM-Get-LLM-Gateway-Config. Apigee rejects empty KVM values, so an
   # empty allowlist is written as "none" (matches no caller, issuer, project, location or model:
   # fail closed).
@@ -66,6 +72,8 @@ locals {
     allowed_models    = length(var.allowed_models) > 0 ? join(",", var.allowed_models) : "none"
     quota_limit       = tostring(var.quota_tokens_per_interval)
     quota_timeunit    = var.quota_time_unit
+    caller_teams      = length(local.caller_team_entries) > 0 ? join(",", sort(local.caller_team_entries)) : "none"
+    run_origin_mode   = var.run_origin_mode
   }
 }
 

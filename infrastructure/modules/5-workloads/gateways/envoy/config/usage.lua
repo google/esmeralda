@@ -12,7 +12,8 @@
 -- See the License for the specific language governing permissions and
 -- limitations under the License.
 
--- No token, body or arbitrary request header is copied into the access-log metadata.
+-- No token, body or arbitrary request header is copied into the access-log metadata: only the
+-- verified caller, and the agent factory's X-Esmeralda-* run headers once they pass validation.
 local namespace = "esmeralda.usage"
 
 -- Read top-level scalar claims from an ID token that Cloud Run IAM has validated.
@@ -176,21 +177,150 @@ local function principal(handle)
   return result
 end
 
+-- Agent factory run origin. The payer is never read from a header: billing.team is the catalog
+-- team of the verified caller (caller_team_spec, "<principal>=<team>/<cc>|<cc>/<owner>,...",
+-- rendered from principal_teams). The declared X-Esmeralda-* headers are checked against it in
+-- run_origin_mode: "off" (nothing), "flag" (allow, record billing.status = rejected_would_be) or
+-- "enforce" (403). Only validated values are copied into the metadata; the run headers and the
+-- declared payer are removed before the request goes upstream. X-Esmeralda-Cost-Center stays: the
+-- MCP servers' caller guard checks it.
+local name_pattern = "^[a-z0-9][a-z0-9_.%-]*$"
+local run_id_pattern = "^[A-Za-z0-9][A-Za-z0-9._:%-]*$"
+local issue_pattern = "^[A-Za-z0-9][A-Za-z0-9._:/#%-]*$"
+
+local function valid_name(value, max)
+  return type(value) == "string" and #value <= (max or 128) and value:match(name_pattern) ~= nil
+end
+
+local function valid_origin(value)
+  if value == "ui" or value == "cli" or value == "api" or value == "schedule" or value == "trigger" then
+    return true
+  end
+  local source = value:match("^trigger:(.+)$")
+  return source ~= nil and #source <= 63 and source:match("^[a-z0-9][a-z0-9_.%-]*$") ~= nil
+end
+
+local function valid_initiator(value)
+  return #value <= 256 and not has_control_characters(value)
+end
+
+-- run field, header, validator
+local run_fields = {
+  { "origin", "x-esmeralda-origin", valid_origin },
+  { "initiated_by", "x-esmeralda-initiated-by", valid_initiator },
+  { "root_run", "x-esmeralda-root-run", function(v) return #v <= 128 and v:match(run_id_pattern) ~= nil end },
+  { "run", "x-esmeralda-run", function(v) return #v <= 128 and v:match(run_id_pattern) ~= nil end },
+  { "parent_run", "x-esmeralda-parent-run", function(v) return #v <= 128 and v:match(run_id_pattern) ~= nil end },
+  { "agent", "x-esmeralda-agent", function(v) return valid_name(v) end },
+  { "issue", "x-esmeralda-issue", function(v) return #v <= 128 and v:match(issue_pattern) ~= nil end },
+  { "scion_project", "x-esmeralda-scion-project", function(v) return #v <= 128 and v:match(run_id_pattern) ~= nil end },
+}
+local stripped_headers = { "x-esmeralda-billed-team", "x-esmeralda-run-assertion", "x-esmeralda-agent-token" }
+
+local caller_teams = {}
+for entry in (caller_team_spec or ""):gmatch("[^,]+") do
+  local principal, team, centres, owner = entry:match("^(.+)=([^=/]*)/([^=/]*)/([^=/]*)$")
+  if principal and valid_name(team) then
+    local list = {}
+    for centre in centres:gmatch("[^|]+") do
+      if valid_name(centre) then list[#list + 1] = centre end
+    end
+    caller_teams[principal] = { team = team, cost_centers = list, owner = valid_name(owner) and owner or nil }
+  end
+end
+
+local function header_value(headers, name)
+  local value = headers:get(name)
+  if value == nil then return nil end
+  value = value:match("^%s*(.-)%s*$")
+  if value == "" then return nil end
+  return value
+end
+
+-- Returns the billing and run tables (nil when the caller is exempt or the mode is off) and the
+-- rejection reason (nil when the declared values match the catalog).
+local function check_run_origin(headers, identity, entry)
+  if entry == nil or run_origin_mode == "off" then return nil, nil, nil end
+  local reason
+  local function fail(why) if reason == nil then reason = why end end
+
+  local payer = header_value(headers, "x-esmeralda-billed-team")
+  if payer == nil then
+    fail("payer_missing")
+  elseif not valid_name(payer) then
+    fail("attribution_malformed")
+  elseif payer ~= entry.team then
+    fail("payer_mismatch")
+  end
+
+  local cost_center, defaulted = entry.cost_centers[1], true
+  local declared = header_value(headers, "x-esmeralda-cost-center")
+  if declared ~= nil then
+    local known = false
+    for _, centre in ipairs(entry.cost_centers) do
+      if centre == declared then known = true end
+    end
+    if known then cost_center, defaulted = declared, false else fail("cost_center_invalid") end
+  end
+
+  local run, has_run = {}, false
+  for _, field in ipairs(run_fields) do
+    local value = header_value(headers, field[2])
+    if value ~= nil then
+      if field[3](value) then
+        run[field[1]] = value
+        has_run = true
+      else
+        fail("attribution_malformed")
+      end
+    end
+  end
+  if run.run == nil and run.root_run == nil then fail("run_missing") end
+
+  local billing = { team = entry.team, source = "principal" }
+  if cost_center ~= nil then
+    billing.cost_center = cost_center
+    billing.cost_center_defaulted = defaulted
+  end
+  if reason == nil then
+    billing.status = "catalog_checked"
+  else
+    billing.status = run_origin_mode == "enforce" and "rejected" or "rejected_would_be"
+    billing.reason = reason
+  end
+  return billing, has_run and run or nil, reason
+end
+
 function envoy_on_request(handle)
   local metadata = handle:streamInfo():dynamicMetadata()
+  local headers = handle:headers()
   local identity = principal(handle)
   local caller = { verified = identity ~= nil }
+  local entry = identity ~= nil and caller_teams[identity] or nil
   if identity ~= nil then caller.principal = identity end
+  if entry ~= nil then caller.team = entry.team end
   metadata:set(namespace, "caller", caller)
 
   -- Save the caller-facing path before Envoy rewrites it; query strings may carry credentials.
-  local path = (handle:headers():get(":path") or ""):match("^[^?]*")
+  local path = (headers:get(":path") or ""):match("^[^?]*")
   if path ~= "" then metadata:set(namespace, "route", path:sub(1, 512)) end
-  local traceparent = handle:headers():get("traceparent") or ""
+  local traceparent = headers:get("traceparent") or ""
   local version, trace, parent = traceparent:match("^(%x%x)%-(%x+)%-(%x+)%-(%x%x)$")
   if version and version ~= "ff" and #trace == 32 and #parent == 16
       and traceparent == traceparent:lower() and trace ~= string.rep("0", 32)
       and parent ~= string.rep("0", 16) then
     metadata:set(namespace, "trace_id", trace)
+  end
+
+  local billing, run, reason = check_run_origin(headers, identity, entry)
+  if billing ~= nil then metadata:set(namespace, "billing", billing) end
+  if run ~= nil then metadata:set(namespace, "run", run) end
+  for _, field in ipairs(run_fields) do headers:remove(field[2]) end
+  for _, name in ipairs(stripped_headers) do headers:remove(name) end
+  if reason ~= nil and run_origin_mode == "enforce" then
+    handle:respond(
+      { [":status"] = "403", ["content-type"] = "application/json" },
+      '{"error":"run_origin_rejected","reason":"' .. reason .. '"}'
+    )
   end
 end

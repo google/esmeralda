@@ -253,7 +253,7 @@ sequenceDiagram
     Agent->>AGW: POST /llm/v1beta1/projects/<p>/locations/global/publishers/google/models/gemini-2.5-flash:streamGenerateContent?alt=sse<br/>Authorization: Bearer <unbound Agent Identity ID token, aud https://apigee.esmeralda.internal><br/>traceparent
     AGW->>EP: Registered destination (catalog llm-gateway target, roles/iap.egressor for the agents)
     EP->>Apigee: Route via PSC NEG
-    Note over Apigee: 1. KVM-Get-LLM-Gateway-Config (kvm-llm-gateway)<br/>2. DJ-Decode-Caller-Token + JS-Select-Token-Issuer: trusted issuer and JWKS<br/>3. VJ-Verify-Caller-Token: VerifyJWT, signature, issuer, audience (401)<br/>4. JS-Authorize-LLM-Call: caller, path, project, location, model (403 / 404)<br/>5. LTQ-enforce: LLMTokenQuota per verified caller (429)<br/>6. AM-Strip-Caller-Credentials: the ID token stops here
+    Note over Apigee: 1. KVM-Get-LLM-Gateway-Config (kvm-llm-gateway)<br/>2. DJ-Decode-Caller-Token + JS-Select-Token-Issuer: trusted issuer and JWKS<br/>3. VJ-Verify-Caller-Token: VerifyJWT, signature, issuer, audience (401)<br/>4. JS-Authorize-LLM-Call: caller, path, project, location, model (403 / 404)<br/>4b. JS-Validate-Run-Origin: agent factory run origin headers (flag, or 403 in enforce)<br/>5. LTQ-enforce: LLMTokenQuota per verified caller (429)<br/>6. AM-Strip-Caller-Credentials: the ID token stops here
     Apigee->>Vertex: Same Vertex AI path, GoogleAccessToken (proxy service account)
     Vertex-->>Apigee: SSE chunks with usageMetadata
     Note over Apigee: 7. EventFlow: JS-extract-tokens per chunk<br/>8. Final chunk: LTQ-count, DC-capture-llm-metrics, JS-Usage-Context<br/>9. PostClientFlow: ML-interaction (esmeralda.usage llm.call)
@@ -308,10 +308,29 @@ An agent's Agent Identity ID token is signed by its trust domain on Security Tok
 | `allowed_locations` | the env region and `global` |
 | `allowed_models` | `gemini-*` |
 | `quota_limit`, `quota_timeunit` | tokens per caller per interval (default 1,000,000 per minute) |
+| `caller_teams` | agent factory callers only: `<service account>=<paying team>/<cost centre>\|<cost centre>/<owner team>`, from the catalog `principal_teams` rows of the factory service accounts (`none` without the factory) |
+| `run_origin_mode` | `off` \| `flag` \| `enforce`, from `attribution.run_origin` in `env.yaml` (dev: `flag`, prd: `off`) |
 
 The southbound host is derived from the **allowed** location only (`global` → `aiplatform.googleapis.com`, otherwise `<location>-aiplatform.googleapis.com`), so a caller can't steer the proxy to another host. Only `generateContent`, `streamGenerateContent` and `countTokens` on `publishers/google/models/*` are served. The proxy calls Vertex AI with its own access token, so the module grants the proxy service account `roles/aiplatform.user` on the allowed projects.
 
 `streamGenerateContent` is routed to a dedicated SSE target (`response.streaming.enabled`, `EventFlow`): tokens are read per event and metered on the final chunk (`finishReason`), and the stream is never buffered.
+
+#### Agent factory run origin headers
+
+Agent factory callers (the [Scion integration](../5-integrations/scion-factory.md#run-origin-and-chargeback)'s service accounts, listed in `caller_teams`) send the run they belong to with each model call. `JS-Validate-Run-Origin` runs right after `JS-Authorize-LLM-Call`; every other caller is exempt:
+
+| Header | Usage record field | Check |
+| :--- | :--- | :--- |
+| `X-Esmeralda-Billed-Team` | `billing.team` | must equal the paying team of the verified service account (`payer_missing`, `payer_mismatch`); the recorded team always comes from the service account, never from the header |
+| `X-Esmeralda-Cost-Center` | `billing.cost_center` | one of that team's cost centres (`cost_center_invalid`); absent: the team default, `billing.cost_center_defaulted = true` |
+| `X-Esmeralda-Run`, `X-Esmeralda-Root-Run` | `run.run`, `run.root_run` | at least one present (`run_missing`); ids `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}` |
+| `X-Esmeralda-Parent-Run`, `X-Esmeralda-Scion-Project` | `run.parent_run`, `run.scion_project` | same id format |
+| `X-Esmeralda-Origin` | `run.origin` | `ui`, `cli`, `api`, `schedule`, `trigger` or `trigger:<source>` |
+| `X-Esmeralda-Initiated-By` | `run.initiated_by` | up to 256 characters, no control characters |
+| `X-Esmeralda-Agent` | `run.agent` | must equal the calling workload (`caller_workloads`) (`agent_mismatch`) |
+| `X-Esmeralda-Issue` | `run.issue` | `[A-Za-z0-9][A-Za-z0-9._:/#-]{0,127}` |
+
+A malformed value is never recorded (`attribution_malformed`). `run_origin_mode` decides what a failed check does: `flag` lets the call through and records `billing.status = rejected_would_be` with `billing.reason`; `enforce` refuses it (`RF-Run-Origin-Rejected`, `403 {"error":"run_origin_rejected","reason":...}`, before the token quota); `off` checks nothing. A call that passes is recorded with `billing.status = catalog_checked`. In every mode a factory caller's record also carries `caller.team` (its paying team) and `workload.team` (the agent's owner team), and the run id becomes `gen_ai.conversation.id`. `AM-Strip-Caller-Credentials` removes all `X-Esmeralda-*` run headers, so none of them reaches Vertex AI.
 
 ---
 

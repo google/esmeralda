@@ -53,6 +53,8 @@ wherever they exist.
 | `tool` | `name`, `server`, `call_id`, `status` (`ok` / `error`), `error_type`, `duration_ms` |
 | `gateway`, `http` | Gateway records: `product` (`apigee`, `envoy`, `agent_gateway`, `direct`), proxy name, HTTP method, status code, route |
 | `dimensions` | Business dimensions (strings). Consumers accept a key only if the catalog registers it |
+| `billing` | Gateway records of agent factory runs: who pays (`team`, always the verified caller's catalog team), `cost_center`, `cost_center_defaulted`, and `status` (`catalog_checked`, `rejected_would_be`, `rejected`, `reconciled`...) with a `reason` when the caller's declared values didn't match. See [Run origin and chargeback](../5-integrations/scion-factory.md#run-origin-and-chargeback) |
+| `run` | The agent run that made the call, as declared by the caller and format-checked by the gateway: `origin`, `initiated_by`, `root_run`, `run`, `parent_run`, `agent`, `issue`, `scion_project`. Untrusted until reconciled |
 | `trace_id`, `span_id` | W3C ids. Gateway and workload records of one request join on `trace_id` |
 
 `agent.invocation` token counts are a roll-up of the invocation's model calls. Use them for

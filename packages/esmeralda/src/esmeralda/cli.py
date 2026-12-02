@@ -904,8 +904,40 @@ def _ops_dispatch(args: argparse.Namespace) -> int:
     return 0
 
 
+def _factory_reconcile(args: argparse.Namespace, root: Path, ctx: Any) -> int:
+    """``factory reconcile``: 0 no discrepancies, 3 discrepancies (errors raise to ``_factory``)."""
+    from esmeralda.ops import factory, factory_reconcile
+    from esmeralda.ops.repo import OpsError
+
+    day = args.day or factory_reconcile.default_day()
+    projects = factory.team_projects(factory.load_factory_projects(root, args.env), args.team)
+    if args.usage_file:
+        usage = factory_reconcile.load_json(args.usage_file)
+    else:
+        outputs, _ = factory._outputs(Path(args.state_repo).expanduser() if args.state_repo else root, args.env,
+                                      factory.PROJECTS_UNIT)
+        governance = str(outputs.get("governance_project_id") or "")
+        if not governance:
+            raise OpsError(f"no governance_project_id output for {args.env}: deploy layer-1-projects or use --usage-file")
+        try:
+            usage = factory_reconcile.query_usage(governance, f"esmeralda_telemetry_logs_{args.env}", day)
+        except Exception as exc:  # noqa: BLE001 - credentials, HTTP and query errors alike
+            raise OpsError(f"usage_events query failed: {exc}") from exc
+    if args.hub_file:
+        payload = factory_reconcile.load_json(args.hub_file)
+        agents = factory_reconcile.agents_from_payload(payload)
+        teams = {str(k): str(v) for k, v in (payload.get("project_teams") or {}).items()} if isinstance(payload, dict) else {}
+    else:
+        with factory.connect(ctx, args.auth) as client:
+            teams = factory_reconcile.hub_project_teams(client, projects)
+            agents = factory_reconcile.fetch_hub_agents(client, teams)
+    data = factory_reconcile.report(day, usage, agents, teams)
+    print(json.dumps(data, indent=2) if args.json else factory_reconcile.format_report(data))
+    return 0 if data["ok"] else 3
+
+
 def _factory(args: argparse.Namespace) -> int:
-    """``factory status | sync | start``: exit 0 ok, 1 sync failures, 2 error, 3 drift (status)."""
+    """``factory status | sync | start | reconcile``: exit 0 ok, 1 sync failures, 2 error, 3 drift."""
     from esmeralda.ops import factory
     from esmeralda.ops.repo import OpsError
     from esmeralda.ops.scion_hub import HubError
@@ -926,6 +958,8 @@ def _factory(args: argparse.Namespace) -> int:
                                 skill_version=args.skill_version)
             print(json.dumps(data, indent=2) if args.json else factory.format_sync(data))
             return 0
+        if args.factory_cmd == "reconcile":
+            return _factory_reconcile(args, root, ctx)
         with factory.connect(ctx, args.auth) as client:
             if args.factory_cmd == "status":
                 data = factory.status(root, ctx, client, team=args.team, skill_version=args.skill_version)
@@ -1371,7 +1405,19 @@ def _parser() -> argparse.ArgumentParser:
     f_start.add_argument("--task", help="task text (with --issue: extra instructions)")
     f_start.add_argument("--role", help="agent role (default: full for the lead, else the project default)")
     f_start.add_argument("--dry-run", action="store_true", help="print the run request, start nothing")
-    for f_p in (f_status, f_sync, f_start):
+    f_reconcile = factory_sub.add_parser(
+        "reconcile",
+        help="check a day's recorded run origin (usage records: root/parent run, project, payer, initiator, origin) "
+        "against the hub's agents and ancestry (read only; exit 3 on discrepancies)",
+    )
+    f_reconcile.add_argument("--day", help="UTC day to check, YYYY-MM-DD (default: yesterday)")
+    f_reconcile.add_argument(
+        "--hub-file", help="hub agents from a file (a GET /api/v1/agents export) instead of the live hub"
+    )
+    f_reconcile.add_argument(
+        "--usage-file", help="usage rows from a file (JSON list of usage_events run rows) instead of BigQuery"
+    )
+    for f_p in (f_status, f_sync, f_start, f_reconcile):
         f_p.add_argument(
             "--team", required=f_p is f_start,
             help="only this team's Scion project (team name or project slug)" if f_p is not f_start
