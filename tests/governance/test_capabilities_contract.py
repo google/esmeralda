@@ -36,7 +36,7 @@ EXPECTED_DEFAULT_CAPABILITIES = {
     "content_safety": "agent_gateway",
     "partner_access": "none",
     "token_quota": "none",
-    "usage_metering": "agent_gateway",
+    "usage_metering": "agent_gateway",  # Stable state value during the workload alias window.
     "cross_cloud": "agent_gateway",
     "model_gateway": "none",
 }
@@ -135,18 +135,34 @@ def test_default_agw_only_configuration_passes(tmp_path: pathlib.Path):
 
 
 def test_explicit_env_yaml_agw_configuration_passes(tmp_path: pathlib.Path):
-    """The default `governance` block in `env.yaml` (Agent Gateway providers, Apigee off) passes."""
+    """The prd provider settings (workload metering, Apigee off) pass."""
     config = {
         "apigee": {
             "enabled": False,
             "byo": False,
             "environment_type": "BASE",
         },
-        "capabilities": dict(EXPECTED_DEFAULT_CAPABILITIES),
+        "capabilities": {**EXPECTED_DEFAULT_CAPABILITIES, "usage_metering": "workload"},
     }
     outputs = evaluate_capabilities(tmp_path / "explicit", config)
     assert outputs["apigee_enabled"] is False
     assert outputs["capabilities"] == EXPECTED_DEFAULT_CAPABILITIES
+
+
+def test_usage_metering_alias_migration_plans_no_changes(tmp_path: pathlib.Path):
+    """Switching from the old value to workload keeps the stored contract and outputs stable."""
+    workdir = tmp_path / "usage-metering-alias"
+    outputs = evaluate_capabilities(workdir, {"capabilities": {"usage_metering": "agent_gateway"}})
+    assert outputs["capabilities"]["usage_metering"] == "agent_gateway"
+    assert outputs["effective_capability_routing"]["usage_metering"]["provider"] == "agent_gateway"
+
+    tfvars_file = workdir / "terraform.tfvars.json"
+    tfvars = json.loads(tfvars_file.read_text())
+    tfvars["governance_config"]["capabilities"]["usage_metering"] = "workload"
+    tfvars_file.write_text(json.dumps(tfvars))
+
+    plan = _run_tf(workdir, "plan", "-input=false", "-no-color", "-detailed-exitcode")
+    assert plan.returncode == 0, plan.stdout + plan.stderr
 
 
 @pytest.mark.parametrize(
@@ -253,10 +269,11 @@ def test_invalid_environment_type_fails(tmp_path: pathlib.Path):
     )
 
 
-def test_invalid_capability_provider_fails(tmp_path: pathlib.Path):
-    """Unknown capability provider names are rejected."""
+@pytest.mark.parametrize("provider", ["kong", "workload"])
+def test_invalid_capability_provider_fails(tmp_path: pathlib.Path, provider: str):
+    """Unsupported capability provider names are rejected for partner access."""
     config = {
-        "capabilities": {"partner_access": "kong"},
+        "capabilities": {"partner_access": provider},
     }
     with pytest.raises(AssertionError) as exc_info:
         evaluate_capabilities(tmp_path / "bad-provider", config)
@@ -288,7 +305,7 @@ MODEL_GATEWAY_ERROR = 'governance_config.capabilities.model_gateway must be "non
         # agent_gateway does not proxy model egress
         ("INTERMEDIATE", {"model_gateway": "agent_gateway"}),
         # the llm-gateway writes to the usage-metering data collectors
-        ("INTERMEDIATE", {"model_gateway": "apigee", "usage_metering": "agent_gateway"}),
+        ("INTERMEDIATE", {"model_gateway": "apigee", "usage_metering": "workload"}),
         # LLMTokenQuota is not supported on BASE
         ("BASE", {"model_gateway": "apigee", "usage_metering": "apigee"}),
     ],
