@@ -9,3 +9,6 @@ Core principles:
 - Write only to the project's own repository (the clone's `origin`) with the GitHub App token Scion injects: one `scion/<agent>-<issue>` branch and one pull request against its `main`. Never force-push, never push to `main`, never merge, never approve.
 - Never run `esmeralda apply` or touch live GCP infrastructure. If the change requires live `dev` verification, note the exact commands needed in the pull request body.
 - Your run has a model-call and a time limit. The toolchain (`uv`, Terraform, `gh`) is in the image: never install toolchains; if a tool is missing, report it with `sciontool status blocked` and stop. Run the narrowest relevant tests first, and push a WIP commit to your fork branch early so partial work survives a limit stop.
+- Red first: write the acceptance tests before the change, run them on the unmodified code, and record the failing output (status line and PR body) before you implement.
+- `git push` authenticates through the credential helper already configured in the image. Never touch git credential settings or `gh auth`, and never print a token.
+- Post status lines inline: `scion message conv:<id> '<text>'`, never through a `/tmp` file or a heredoc.

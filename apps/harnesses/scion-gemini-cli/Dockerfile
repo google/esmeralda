@@ -17,7 +17,8 @@
 #     scion-base's /usr/bin/gh wrapper (`sciontool gh-wrapper`) hands the current token to the real
 #     binary, /usr/bin/gh.real, which this file replaces with a pinned, checksum-verified release.
 #     Never set GH_TOKEN in the image or the harness env: the wrapper treats a caller's GH_TOKEN as
-#     an override and would stop refreshing the App token.
+#     an override and would stop refreshing the App token. `git push` gets the same refreshed token
+#     from `sciontool credential-helper`, which entrypoint-wrapper.sh configures for github.com.
 #   - Google Cloud: agents get their identity from the hub (assign mode); the shell image's human
 #     user logs in with `gcloud auth application-default login` inside the running container.
 
@@ -97,6 +98,15 @@ COPY llm_gateway_proxy.py /usr/local/bin/llm_gateway_proxy.py
 COPY entrypoint-wrapper.sh /usr/local/bin/entrypoint-wrapper.sh
 
 RUN chmod 0755 /usr/local/bin/llm_gateway_proxy.py /usr/local/bin/entrypoint-wrapper.sh
+
+# git push auth: entrypoint-wrapper.sh hands git Scion's `sciontool credential-helper` for
+# github.com through GIT_CONFIG_PARAMETERS, the one place gemini-cli's shell-command overrides
+# (GIT_CONFIG_NOSYSTEM=1 and an empty credential.helper appended to GIT_CONFIG_COUNT) don't wipe.
+# Fail the build if this image's git can't read it back under those overrides.
+RUN helper="$(ESMERALDA_DISABLE_LLM_PROXY=1 /usr/local/bin/entrypoint-wrapper.sh \
+      env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= \
+      git config --get-all credential.https://github.com.helper)"; \
+    [[ "$helper" == '!sciontool credential-helper' ]] || { echo "git credential helper not set: '$helper'" >&2; exit 1; }
 
 ENV ESMERALDA_PROXY_PORT=8787 \
     ESMERALDA_CA_CERT_PATH=/etc/esmeralda/internal-ca.pem \

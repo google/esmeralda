@@ -377,6 +377,8 @@ The files land in `~/.cache/esmeralda/factory-inspect/<agent>/<UTC time>/` (mode
 
 *(Not verified: we have not torn down the factory yet.)*
 
+**Export each run's conversation before you delete its agents** (at teardown, and after any run you clean up): deleting an agent drops its messages from the hub, so the plan, the slice status lines and the review verdicts go with it. Download the conversation from the Hub UI (**Chat**, open the conversation, download), or save the output of `uv run --frozen esmeralda factory conversations --env <env> --full` where your version of the CLI has that command. Keep the export outside the repository.
+
 1. **Hub and proxy (Terraform, section 3):** while `hub.vm.enabled` is still `true`, run `terragrunt destroy` in `infrastructure/live/<env>/layer-5-workloads/factories/scion-hub` (an excluded unit is skipped, so destroy first), then set `hub.vm.enabled = false`. This deletes the VM, the data disk (and the hub database on it) and the proxy. **Hub and proxy (legacy installer, Appendix A):** run the same changed installer with `--delete` and the same config and environment variables:
    ```bash
    <patched-scion>/scripts/single-node-vm/deploy.sh --delete --config <config.json>
