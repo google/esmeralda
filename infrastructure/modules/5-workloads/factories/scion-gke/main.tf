@@ -12,53 +12,36 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Private GKE Autopilot cluster on Esmeralda's Shared VPC for the Scion GKE
-# runtime broker.
+# Phase 3A: Private GKE Standard cluster on Esmeralda's Shared VPC for the Scion
+# Kubernetes runtime broker (NO Secure Web Proxy / NO Agent Gateway / NO Ambient
+# networking yet — those are added in Phase 3C).
 #
-# Autopilot enforces Shielded GKE Nodes, Workload Identity, and Dataplane V2
-# (built-in eBPF NetworkPolicy enforcement) by default. Coding agent Pods run
-# with `runtimeClassName: gvisor` (GKE Sandbox) and per-role Workload Identity
-# bindings (builder, reviewer, lead, dev-tester).
+# Key design properties:
+#   - GKE Standard on the RAPID release channel (min_master_version >= 1.37.2)
+#     with Dataplane V2, Workload Identity Federation, and Fleet membership.
+#   - Two dedicated Shielded COS node pools:
+#       * `system`: hosts scion-system (in-cluster Scion runtime broker).
+#       * `agents`: tainted (scion.dev/pool=agents:NoSchedule), scales 0..N
+#         total nodes (default 0-2 in dev) so idle clusters cost zero agent nodes.
+#   - No legacy Envoy sidecar, no gVisor RuntimeClass (incompatible with future
+#     Phase 3C ambient networking), and no legacy role-based service accounts.
 
 locals {
-  # Roles whose GCP Service Accounts are created by this module (when no
-  # pre-existing service account email is supplied by the caller).
-  managed_roles = {
-    for role_key, cfg in var.factory_roles : role_key => cfg
-    if cfg.existing_gsa_email == null
-  }
-
-  # Resolved GCP Service Account email for every factory role.
-  role_gsa_emails = {
-    for role_key, cfg in var.factory_roles : role_key => (
-      cfg.existing_gsa_email != null
-      ? cfg.existing_gsa_email
-      : google_service_account.role[role_key].email
-    )
-  }
-
-  # Resolved GCP Service Account resource name (projects/<project>/serviceAccounts/<email>).
-  role_gsa_names = {
-    for role_key, cfg in var.factory_roles : role_key => (
-      cfg.existing_gsa_email != null
-      ? "projects/${var.project_id}/serviceAccounts/${cfg.existing_gsa_email}"
-      : google_service_account.role[role_key].name
-    )
-  }
-
-  # Workload Identity member strings bound to each role's GCP Service Account.
-  role_workload_identity_members = {
-    for role_key, cfg in var.factory_roles :
-    role_key => "serviceAccount:${var.project_id}.svc.id.goog[${var.runtime_namespace}/${cfg.ksa_name}]"
-  }
+  cluster_location = coalesce(var.cluster_location, var.region)
+  fleet_project    = var.fleet_host_project_id != "" ? var.fleet_host_project_id : var.project_id
+  cluster_labels = merge(var.labels, {
+    env = var.environment
+  })
 }
 
 resource "google_container_cluster" "scion" {
   project  = var.project_id
   name     = var.cluster_name
-  location = var.region
+  location = local.cluster_location
 
-  enable_autopilot = true
+  # Manage dedicated node pools explicitly rather than a default pool (GKE >= 1.36.4 supports
+  # creating node-pool-less clusters directly by setting initial_node_count = 0).
+  initial_node_count = 0
 
   network    = var.network_id
   subnetwork = var.subnet_id
@@ -67,41 +50,47 @@ resource "google_container_cluster" "scion" {
     channel = var.release_channel
   }
 
-  # Zero external node IPs: every Autopilot node uses RFC 1918 addresses on
-  # Esmeralda's Shared VPC and reaches Google APIs via Private Google Access /
-  # PSC endpoints.
+  min_master_version = var.min_master_version
+
+  # Dataplane V2 (eBPF datapath + native NetworkPolicy enforcement).
+  datapath_provider = "ADVANCED_DATAPATH"
+
+  # VPC-native alias IP allocation on the Shared VPC factory subnet's secondary ranges.
+  networking_mode = "VPC_NATIVE"
+  ip_allocation_policy {
+    cluster_secondary_range_name  = var.pod_secondary_range_name
+    services_secondary_range_name = var.services_secondary_range_name
+  }
+
+  # Private nodes only (zero external node IPs); outbound egress uses the Shared VPC
+  # Cloud NAT in Phase 3A (replaced by dedicated SWP + Agent Gateway in Phase 3C).
   private_cluster_config {
     enable_private_nodes    = true
     enable_private_endpoint = var.enable_private_endpoint
     master_ipv4_cidr_block  = var.master_ipv4_cidr_block
   }
 
-  # Optional explicit secondary IP ranges on the Shared VPC host subnet.
-  dynamic "ip_allocation_policy" {
-    for_each = (
-      var.pod_secondary_range_name != null || var.services_secondary_range_name != null
-    ) ? [1] : []
-    content {
-      cluster_secondary_range_name  = var.pod_secondary_range_name
-      services_secondary_range_name = var.services_secondary_range_name
-    }
-  }
-
-  # Explicit Workload Identity pool declaration (Autopilot enables it by
-  # default; stating the pool makes the trust domain contract explicit).
+  # Workload Identity Federation pool (required for both SPIFFE Agent Identity and GSA fallback).
   workload_identity_config {
     workload_pool = "${var.project_id}.svc.id.goog"
   }
 
-  # Enable Kubernetes Gateway API (HTTPRoute / Gateway) on Autopilot.
+  # GKE Fleet membership (prerequisite for GKE Agent Identity and Phase 3C governance).
+  fleet {
+    project = local.fleet_project
+  }
+
+  # Kubernetes Gateway API CRDs (prereq for Phase 3C egress/ingress and Stage 2 Hub ingress).
   gateway_api_config {
     channel = var.gateway_api_channel
   }
 
-  # Secret Manager CSI driver support for Scion runtime secrets.
+  # Secret Manager CSI provider add-on for Scion runtime secrets.
   secret_manager_config {
     enabled = var.enable_secret_manager_csi
   }
+
+  enable_shielded_nodes = true
 
   dynamic "master_authorized_networks_config" {
     for_each = length(var.master_authorized_networks) > 0 ? [1] : []
@@ -117,49 +106,112 @@ resource "google_container_cluster" "scion" {
   }
 
   deletion_protection = var.deletion_protection
-  resource_labels     = var.labels
+  resource_labels     = local.cluster_labels
 }
 
 # ------------------------------------------------------------------------------
-# Per-role GCP Service Accounts and Workload Identity IAM bindings
+# System node pool (scion-system: in-cluster Scion runtime broker & add-ons)
 # ------------------------------------------------------------------------------
 
-resource "google_service_account" "role" {
-  for_each = local.managed_roles
+resource "google_container_node_pool" "system" {
+  project  = var.project_id
+  name     = "system"
+  location = local.cluster_location
+  cluster  = google_container_cluster.scion.name
 
-  project      = var.project_id
-  account_id   = "${var.role_sa_prefix}-${each.key}"
-  display_name = each.value.display_name
-  description  = "Scion GKE Autopilot runtime identity for the ${each.key} role."
+  autoscaling {
+    total_min_node_count = var.system_pool.min_nodes
+    total_max_node_count = var.system_pool.max_nodes
+  }
+
+  management {
+    auto_repair  = true
+    auto_upgrade = true
+  }
+
+  node_config {
+    machine_type    = var.system_pool.machine_type
+    disk_size_gb    = var.system_pool.disk_size_gb
+    disk_type       = var.system_pool.disk_type
+    spot            = var.system_pool.spot
+    image_type      = "COS_CONTAINERD"
+    service_account = google_service_account.nodes.email
+    oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
+
+    labels = merge(local.cluster_labels, {
+      "scion.dev/pool" = "system"
+    })
+    tags = [var.node_network_tag]
+
+    # Route Pod metadata requests through the GKE Metadata Server (blocks node metadata).
+    workload_metadata_config {
+      mode = "GKE_METADATA"
+    }
+
+    shielded_instance_config {
+      enable_secure_boot          = true
+      enable_integrity_monitoring = true
+    }
+
+    metadata = {
+      disable-legacy-endpoints = "true"
+    }
+  }
 }
 
-# Scoped per-KSA Workload Identity bindings (never project-wide). Each role's
-# Kubernetes ServiceAccount in `var.runtime_namespace` may impersonate only its
-# own GCP ServiceAccount.
-resource "google_service_account_iam_member" "role_workload_identity_user" {
-  for_each = var.factory_roles
+# ------------------------------------------------------------------------------
+# Dedicated agent node pool (scion-agents: scales from 0, isolated by taint)
+# ------------------------------------------------------------------------------
 
-  service_account_id = local.role_gsa_names[each.key]
-  role               = "roles/iam.workloadIdentityUser"
-  member             = local.role_workload_identity_members[each.key]
+resource "google_container_node_pool" "agents" {
+  project  = var.project_id
+  name     = "agents"
+  location = local.cluster_location
+  cluster  = google_container_cluster.scion.name
 
-  depends_on = [google_container_cluster.scion]
-}
+  autoscaling {
+    total_min_node_count = var.agent_pool.min_nodes
+    total_max_node_count = var.agent_pool.max_nodes
+  }
 
-# Minimal observability baseline for module-managed role service accounts
-# (additive IAM members only; never authoritative *_iam_binding).
-resource "google_project_iam_member" "role_log_writer" {
-  for_each = local.managed_roles
+  management {
+    auto_repair  = true
+    auto_upgrade = true
+  }
 
-  project = var.project_id
-  role    = "roles/logging.logWriter"
-  member  = "serviceAccount:${google_service_account.role[each.key].email}"
-}
+  node_config {
+    machine_type    = var.agent_pool.machine_type
+    disk_size_gb    = var.agent_pool.disk_size_gb
+    disk_type       = var.agent_pool.disk_type
+    spot            = var.agent_pool.spot
+    image_type      = "COS_CONTAINERD"
+    service_account = google_service_account.nodes.email
+    oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
 
-resource "google_project_iam_member" "role_metric_writer" {
-  for_each = local.managed_roles
+    labels = merge(local.cluster_labels, {
+      "scion.dev/pool" = "agents"
+    })
+    tags = [var.node_network_tag]
 
-  project = var.project_id
-  role    = "roles/monitoring.metricWriter"
-  member  = "serviceAccount:${google_service_account.role[each.key].email}"
+    taint {
+      key    = "scion.dev/pool"
+      value  = "agents"
+      effect = "NO_SCHEDULE"
+    }
+
+    # Route Pod metadata requests through the GKE Metadata Server (required for both
+    # GKE Agent Identity SPIFFE tokens and Workload Identity GSA fallback).
+    workload_metadata_config {
+      mode = "GKE_METADATA"
+    }
+
+    shielded_instance_config {
+      enable_secure_boot          = true
+      enable_integrity_monitoring = true
+    }
+
+    metadata = {
+      disable-legacy-endpoints = "true"
+    }
+  }
 }

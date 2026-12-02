@@ -13,6 +13,8 @@ import re
 import sys
 import threading
 
+import pytest
+
 _MODULE_PATH = pathlib.Path(__file__).resolve().parent / "llm_gateway_proxy.py"
 _SPEC = importlib.util.spec_from_file_location("llm_gateway_proxy", _MODULE_PATH)
 assert _SPEC is not None and _SPEC.loader is not None
@@ -461,3 +463,230 @@ def test_print_child_context(monkeypatch, capsys):
     proxy.main()
     inherited = proxy.decode_root_context(capsys.readouterr().out.strip())
     assert inherited["root_run"] == AGENT_ID and inherited["parent_run"] == AGENT_ID
+
+
+# ---------------------------------------------------------------------------
+# ID token modes: metadata (default) vs agent-identity (GKE SPIFFE unbound)
+# ---------------------------------------------------------------------------
+
+
+def _make_jwt_claims(claims: dict) -> str:
+    header = base64.urlsafe_b64encode(json.dumps({"alg": "RS256", "typ": "JWT"}).encode()).rstrip(b"=").decode()
+    payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
+    return f"{header}.{payload}.signature"
+
+
+def _org_spiffe_jwt(exp: int, *, org: str = "1234567890", sa: str = "fa-ec-bld-dev", extra: dict | None = None) -> str:
+    td = f"agents.global.org-{org}.system.id.goog"
+    claims = {
+        "iss": f"https://sts.googleapis.com/v1/organizations/{org}/locations/global/workloadIdentityPools/{td}",
+        "sub": f"spiffe://{td}/resources/container/projects/999999/locations/us-central1/clusters/gke-scion-factory/ns/scion-agents/sa/{sa}",
+        "aud": "https://apigee.esmeralda.internal",
+        "exp": exp,
+    }
+    if extra:
+        claims.update(extra)
+    return _make_jwt_claims(claims)
+
+
+def _proj_spiffe_jwt(exp: int, *, proj: str = "999999", sa: str = "fa-ec-bld-dev") -> str:
+    td = f"agents.global.proj-{proj}.system.id.goog"
+    return _make_jwt_claims(
+        {
+            "iss": f"https://sts.googleapis.com/v1/projects/{proj}/locations/global/workloadIdentityPools/{td}",
+            "sub": f"spiffe://{td}/resources/container/projects/{proj}/locations/us-central1/clusters/gke-scion-factory/ns/scion-agents/sa/{sa}",
+            "aud": "https://apigee.esmeralda.internal",
+            "exp": exp,
+        }
+    )
+
+
+def test_config_id_token_mode_defaults_to_metadata_and_validates():
+    default_cfg = proxy.ProxyConfig.from_env({})
+    assert default_cfg.id_token_mode == "metadata"
+    assert default_cfg.metadata_base_url == ""
+
+    ai_cfg = proxy.ProxyConfig.from_env(
+        {
+            "ESMERALDA_ID_TOKEN_MODE": "agent-identity",
+            "GCE_METADATA_HOST": "127.0.0.1:8088",
+        }
+    )
+    assert ai_cfg.id_token_mode == "agent-identity"
+    assert ai_cfg.metadata_base_url == "http://127.0.0.1:8088/computeMetadata/v1/instance/service-accounts/default"
+
+    with pytest.raises(ValueError, match="Invalid ESMERALDA_ID_TOKEN_MODE"):
+        proxy.ProxyConfig.from_env({"ESMERALDA_ID_TOKEN_MODE": "bogus"})
+
+    with pytest.raises(ValueError, match="ESMERALDA_IMPERSONATE_SA cannot be used"):
+        proxy.ProxyConfig.from_env(
+            {
+                "ESMERALDA_ID_TOKEN_MODE": "agent-identity",
+                "ESMERALDA_IMPERSONATE_SA": "fa-ec-bld-dev@example.iam.gserviceaccount.com",
+            }
+        )
+
+
+def test_fetch_agent_identity_id_token_uses_unbound_get_and_accepts_org_and_proj_tokens():
+    tokens = [_org_spiffe_jwt(exp=5000), _proj_spiffe_jwt(exp=6000)]
+
+    def metadata_handler(handler: http.server.BaseHTTPRequestHandler) -> None:
+        tok = tokens.pop(0).encode("utf-8")
+        handler.send_response(200, "OK")
+        handler.send_header("Content-Type", "text/plain")
+        handler.send_header("Content-Length", str(len(tok)))
+        handler.end_headers()
+        handler.wfile.write(tok)
+
+    with _MockUpstreamServer(metadata_handler) as mds:
+        base = f"http://127.0.0.1:{mds.port}/computeMetadata/v1/instance/service-accounts/default"
+        org_tok = proxy.fetch_agent_identity_id_token("https://apigee.esmeralda.internal", metadata_base_url=base)
+        proj_tok = proxy.fetch_agent_identity_id_token("https://apigee.esmeralda.internal", metadata_base_url=base)
+
+    assert proxy.decode_jwt_payload(org_tok)["sub"].startswith("spiffe://agents.global.org-1234567890.system.id.goog/")
+    assert proxy.decode_jwt_payload(proj_tok)["sub"].startswith("spiffe://agents.global.proj-999999.system.id.goog/")
+    assert len(mds.received) == 2
+    for req in mds.received:
+        # Plain GET with no certificate_chain body => unbound Agent Identity ID token (bind_id_token=False).
+        assert req["method"] == "GET"
+        assert req["body"] == b""
+        assert req["headers"]["metadata-flavor"] == "Google"
+        assert "audience=https%3A%2F%2Fapigee.esmeralda.internal" in req["path"]
+        assert "format=full" in req["path"]
+
+
+@pytest.mark.parametrize(
+    ("bad_token", "error_fragment"),
+    [
+        ("not-a-jwt", "not a valid JWT"),
+        (
+            _make_jwt_claims(
+                {
+                    "iss": "https://accounts.google.com",
+                    "sub": "1144556677889900",
+                    "email": "fa-ec-bld-dev@example.iam.gserviceaccount.com",
+                    "email_verified": True,
+                    "exp": 5000,
+                }
+            ),
+            "Expected SPIFFE Agent Identity ID token",
+        ),
+        (
+            _make_jwt_claims(
+                {
+                    "iss": "https://accounts.google.com",
+                    "sub": "spiffe://agents.global.org-123.system.id.goog/resources/container/projects/1/locations/us-central1/clusters/c/ns/scion-agents/sa/fa-ec-bld-dev",
+                    "exp": 5000,
+                }
+            ),
+            "Expected Agent Identity STS issuer",
+        ),
+        (
+            _make_jwt_claims(
+                {
+                    "iss": "https://sts.googleapis.com/v1/organizations/999/locations/global/workloadIdentityPools/agents.global.org-999.system.id.goog",
+                    "sub": "spiffe://agents.global.org-123.system.id.goog/resources/container/projects/1/locations/us-central1/clusters/c/ns/scion-agents/sa/fa-ec-bld-dev",
+                    "exp": 5000,
+                }
+            ),
+            "trust-domain mismatch",
+        ),
+        (
+            _org_spiffe_jwt(exp=5000, extra={"cnf": {"x5t#S256": "abc123fingerprint"}}),
+            "certificate-bound",
+        ),
+    ],
+    ids=["malformed", "gsa-fallback-token", "wrong-issuer", "trust-domain-mismatch", "bound-token"],
+)
+def test_validate_agent_identity_token_fails_closed(bad_token: str, error_fragment: str):
+    with pytest.raises(RuntimeError, match=error_fragment):
+        proxy.validate_agent_identity_token(bad_token)
+
+
+def test_agent_identity_mode_caches_refreshes_and_surfaces_errors_end_to_end():
+    now = [1000.0]
+    call_count = [0]
+
+    def metadata_handler(handler: http.server.BaseHTTPRequestHandler) -> None:
+        call_count[0] += 1
+        tok = _org_spiffe_jwt(exp=int(now[0]) + 3600, sa=f"fa-ec-bld-dev-{call_count[0]}").encode("utf-8")
+        handler.send_response(200, "OK")
+        handler.send_header("Content-Type", "text/plain")
+        handler.send_header("Content-Length", str(len(tok)))
+        handler.end_headers()
+        handler.wfile.write(tok)
+
+    with _MockUpstreamServer(metadata_handler) as mds, _MockUpstreamServer(_ok_json) as upstream:
+        cfg = proxy.ProxyConfig.from_env(
+            {
+                "ESMERALDA_LLM_GATEWAY_URL": f"http://127.0.0.1:{upstream.port}/llm",
+                "ESMERALDA_LLM_GATEWAY_AUDIENCE": "https://apigee.esmeralda.internal",
+                "ESMERALDA_ID_TOKEN_MODE": "agent-identity",
+                "GCE_METADATA_HOST": f"127.0.0.1:{mds.port}",
+                "ESMERALDA_PROXY_PORT": "0",
+            }
+        )
+        provider = proxy.TokenProvider(cfg, clock=lambda: now[0])
+        with _RunningProxy(cfg, token_provider=provider) as running:
+            for step_time in (1000.0, 4299.0, 4300.0):
+                now[0] = step_time
+                conn = http.client.HTTPConnection("127.0.0.1", running.port, timeout=5)
+                conn.request(
+                    "POST",
+                    "/v1/projects/p/locations/global/publishers/google/models/gemini:generateContent",
+                    body=b"{}",
+                    headers={"Content-Type": "application/json"},
+                )
+                assert conn.getresponse().status == 200
+                conn.close()
+
+    # Calls at t=1000 and t=4299 reuse token 1; call at t=4300 (exp - 300s) refreshes to token 2.
+    assert call_count[0] == 2
+    assert len(upstream.received) == 3
+    tok_first = upstream.received[0]["headers"]["authorization"]
+    tok_cached = upstream.received[1]["headers"]["authorization"]
+    tok_refreshed = upstream.received[2]["headers"]["authorization"]
+    assert tok_first == tok_cached
+    assert tok_refreshed != tok_first
+
+
+def test_agent_identity_mode_returns_502_when_metadata_returns_gsa_token():
+    gsa_jwt = _make_jwt_claims(
+        {
+            "iss": "https://accounts.google.com",
+            "sub": "1144556677889900",
+            "email": "fa-ec-bld-dev@example.iam.gserviceaccount.com",
+            "email_verified": True,
+            "exp": 5000,
+        }
+    ).encode("utf-8")
+
+    def gsa_metadata_handler(handler: http.server.BaseHTTPRequestHandler) -> None:
+        handler.send_response(200, "OK")
+        handler.send_header("Content-Type", "text/plain")
+        handler.send_header("Content-Length", str(len(gsa_jwt)))
+        handler.end_headers()
+        handler.wfile.write(gsa_jwt)
+
+    with _MockUpstreamServer(gsa_metadata_handler) as mds:
+        cfg = proxy.ProxyConfig.from_env(
+            {
+                "ESMERALDA_LLM_GATEWAY_URL": "http://127.0.0.1:1/llm",
+                "ESMERALDA_ID_TOKEN_MODE": "agent-identity",
+                "GCE_METADATA_HOST": f"127.0.0.1:{mds.port}",
+                "ESMERALDA_PROXY_PORT": "0",
+            }
+        )
+        with _RunningProxy(cfg) as running:
+            conn = http.client.HTTPConnection("127.0.0.1", running.port, timeout=5)
+            conn.request(
+                "POST",
+                "/v1/projects/p/locations/global/publishers/google/models/gemini:generateContent",
+                body=b"{}",
+                headers={"Content-Type": "application/json"},
+            )
+            resp = conn.getresponse()
+            body = resp.read().decode("utf-8")
+            conn.close()
+            assert resp.status == 502
+            assert "Expected SPIFFE Agent Identity ID token" in body

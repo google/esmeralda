@@ -1,0 +1,53 @@
+# Managed by Esmeralda (infrastructure/modules/5-workloads/factories/scion-gke).
+# GKE Agent Identity (SPIFFE I1) admission policy for Scion agent Pods in ${runtime_namespace}.
+# Scion does not yet expose per-agent Pod annotations in its Kubernetes runtime, so this
+# in-process CEL MutatingAdmissionPolicy stamps the required Agent Identity annotations onto
+# every Pod in ${runtime_namespace} running as a managed fa-* ServiceAccount.
+apiVersion: admissionregistration.k8s.io/v1beta1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: scion-agents-spiffe-identity
+  labels:
+    app.kubernetes.io/part-of: esmeralda-factory
+spec:
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  failurePolicy: Fail
+  reinvocationPolicy: IfNeeded
+  matchConditions:
+    - name: managed-factory-ksa
+%{ if length(managed_ksas) > 0 ~}
+      expression: 'has(object.spec.serviceAccountName) && object.spec.serviceAccountName in [${join(", ", [for ksa in managed_ksas : format("%q", ksa)])}]'
+%{ else ~}
+      expression: 'has(object.spec.serviceAccountName) && object.spec.serviceAccountName.startsWith("fa-")'
+%{ endif ~}
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: |
+          Object{
+            metadata: Object.metadata{
+              annotations: {
+                "iam.gke.io/identity": "spiffe://${trust_domain}/*",
+                "iam.gke.io/spiffe-identity-type": "agent-identity"%{ if enable_pod_certificates },
+                "iam.gke.io/inject-podcertificates": "true"%{ endif }
+              }
+            }
+          }
+---
+apiVersion: admissionregistration.k8s.io/v1beta1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: scion-agents-spiffe-identity-binding
+  labels:
+    app.kubernetes.io/part-of: esmeralda-factory
+spec:
+  policyName: scion-agents-spiffe-identity
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        esmeralda.dev/scion-agents: "true"

@@ -454,6 +454,14 @@ resource "google_compute_subnetwork" "factory" {
   network                  = local.target_vpc_id
   ip_cidr_range            = var.factory_subnet_cidr
   private_ip_google_access = true
+
+  dynamic "secondary_ip_range" {
+    for_each = local.factory_gke_secondary_ranges
+    content {
+      range_name    = secondary_ip_range.value.range_name
+      ip_cidr_range = secondary_ip_range.value.ip_cidr_range
+    }
+  }
 }
 
 # The factory's Cloud Run service agent places the hub proxy's Direct VPC egress on the subnet.

@@ -174,6 +174,15 @@ locals {
     "monitoring.googleapis.com",
     "cloudtrace.googleapis.com",
   ]
+
+  # Additional APIs required when the Scion GKE runtime broker cluster is enabled on the factory
+  # project (Phase 3A: GKE Standard + Fleet + Workload/Agent Identity STS; SWP/Agent Gateway/Mesh
+  # APIs stay off until Phase 3C so normal NAT egress is untouched).
+  factory_gke_apis = [
+    "container.googleapis.com",
+    "gkehub.googleapis.com",
+    "sts.googleapis.com",
+  ]
 }
 
 # ====================================================================
@@ -566,4 +575,35 @@ resource "google_project_service_identity" "factory_run" {
   service  = "run.googleapis.com"
 
   depends_on = [time_sleep.factory_api_propagation]
+}
+
+# Optional GKE + Fleet APIs and service agent for the Scion GKE runtime broker cluster (gated by
+# var.enable_factory_gke so existing VM-only factories see zero changes).
+resource "google_project_service" "factory_gke" {
+  for_each                   = var.enable_agent_factory && var.enable_factory_gke ? toset(local.factory_gke_apis) : toset([])
+  project                    = local.factory_id
+  service                    = each.key
+  disable_on_destroy         = false
+  disable_dependent_services = false
+
+  depends_on = [google_project.factory, null_resource.factory_serviceusage_bootstrap]
+}
+
+resource "time_sleep" "factory_gke_api_propagation" {
+  count           = var.enable_agent_factory && var.enable_factory_gke ? 1 : 0
+  create_duration = "30s"
+
+  depends_on = [google_project_service.factory_gke]
+}
+
+# GKE service agent (service-<number>@container-engine-robot.iam.gserviceaccount.com): layer 2
+# grants it compute.networkUser on the factory subnet and container.hostServiceAgentUser on the
+# Shared VPC host project.
+resource "google_project_service_identity" "factory_container" {
+  provider = google-beta
+  count    = var.enable_agent_factory && var.enable_factory_gke ? 1 : 0
+  project  = local.factory_id
+  service  = "container.googleapis.com"
+
+  depends_on = [time_sleep.factory_gke_api_propagation]
 }

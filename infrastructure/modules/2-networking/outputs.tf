@@ -59,3 +59,23 @@ output "factory_subnet_id" {
   description = "Resource ID of the agent factory subnet (empty when the agent factory is off)"
   value       = try(google_compute_subnetwork.factory[0].id, "")
 }
+
+output "factory_gke_pods_range_name" {
+  description = "Secondary IP range name on sb-esmeralda-factory reserved for GKE Pods (empty when enable_factory_gke is false)"
+  value       = local.factory_gke_enabled ? local.factory_gke_pods_range_name : ""
+}
+
+output "factory_gke_services_range_name" {
+  description = "Secondary IP range name on sb-esmeralda-factory reserved for GKE Services (empty when enable_factory_gke is false)"
+  value       = local.factory_gke_enabled ? local.factory_gke_services_range_name : ""
+}
+
+output "factory_gke_master_cidr" {
+  description = "/28 IPv4 CIDR block reserved for the private factory GKE control plane (empty when enable_factory_gke is false)"
+  value       = local.factory_gke_enabled ? var.factory_gke_master_cidr : ""
+}
+
+output "factory_gke_node_tag" {
+  description = "Network tag scoped to factory GKE nodes by layer-2 firewall rules (empty when enable_factory_gke is false)"
+  value       = local.factory_gke_enabled ? var.factory_gke_node_tag : ""
+}
