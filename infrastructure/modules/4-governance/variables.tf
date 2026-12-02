@@ -90,16 +90,17 @@ variable "slo_mcp_services" {
 
 variable "slo_config" {
   type = object({
-    mcp_availability_goal   = optional(number, 0.995)
-    mcp_latency_goal        = optional(number, 0.95)
-    mcp_latency_ms          = optional(number, 5000)
-    agent_availability_goal = optional(number, 0.995)
-    agent_latency_goal      = optional(number, 0.95)
-    agent_latency_ms        = optional(number, 10000)
+    mcp_availability_goal        = optional(number, 0.995)
+    mcp_latency_goal             = optional(number, 0.95)
+    mcp_latency_ms               = optional(number, 5000)
+    agent_availability_goal      = optional(number, 0.995)
+    agent_latency_goal           = optional(number, 0.95)
+    agent_latency_ms             = optional(number, 10000)
+    entrypoint_availability_goal = optional(number, 0.999)
   })
   default     = {}
   nullable    = false
-  description = "SLO goals (fractions) and latency thresholds (ms) for the MCP Cloud Run services and the Agent Engine agents."
+  description = "SLO goals (fractions) and latency thresholds (ms) for the entry point load balancer, MCP Cloud Run services and the Agent Engine agents."
 }
 
 variable "alert_on_unattributed_usage" {
@@ -111,13 +112,18 @@ variable "alert_on_unattributed_usage" {
   description = "Alert when a guarded workload's esmeralda.usage record lacks a verified caller, or a gateway lets through a principal without a principal_teams row (expected count: 0, design principle 'fail closed')."
 }
 
-# env.yaml's monitoring_config. Wired so far: error_rate_threshold_pct (the ingress gateway 5xx alert)
-# and the agent factory hourly budget (factory_hourly_budget_usd: default per billed team,
-# factory_hourly_budget_team_usd: per-team overrides; estimated USD per hour, 0 = none, all 0 = off).
-# The other attributes there are dropped on type conversion until something uses them.
+# env.yaml's monitoring_config: alert thresholds, extra notification channels and alert toggles
+# (passed to the alert policies submodule), plus the agent factory hourly budget
+# (factory_hourly_budget_usd: default per billed team, factory_hourly_budget_team_usd: per-team
+# overrides; estimated USD per hour, 0 = none, all 0 = off).
 variable "monitoring_config" {
   type = object({
+    notification_channels          = optional(list(string), [])
+    token_anomaly_threshold_5m     = optional(number, 500000)
+    p95_latency_threshold_ms       = optional(number, 10000)
     error_rate_threshold_pct       = optional(number, 2.0)
+    enable_tco_volume_alerts       = optional(bool, true)
+    enable_reasoning_engine_alerts = optional(bool, true)
     factory_hourly_budget_usd      = optional(number, 0)
     factory_hourly_budget_team_usd = optional(map(number), {})
   })
@@ -128,6 +134,16 @@ variable "monitoring_config" {
   validation {
     condition     = var.monitoring_config.error_rate_threshold_pct > 0 && var.monitoring_config.error_rate_threshold_pct <= 100
     error_message = "monitoring_config.error_rate_threshold_pct is a percentage: above 0, at most 100."
+  }
+
+  validation {
+    condition     = var.monitoring_config.p95_latency_threshold_ms > 0 && floor(var.monitoring_config.p95_latency_threshold_ms) == var.monitoring_config.p95_latency_threshold_ms
+    error_message = "monitoring_config.p95_latency_threshold_ms is a whole number of milliseconds above 0."
+  }
+
+  validation {
+    condition     = var.monitoring_config.token_anomaly_threshold_5m > 0
+    error_message = "monitoring_config.token_anomaly_threshold_5m must be above 0."
   }
 }
 

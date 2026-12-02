@@ -14,6 +14,6 @@ output "finops_dashboard_id" {
 }
 
 output "notification_channels" {
-  value       = compact([try(google_monitoring_notification_channel.email_alert[0].name, ""), google_monitoring_notification_channel.pubsub_alert.name])
-  description = "Notification channel names of the governance alerts (reused by layer-5 alerts such as the gateway attribution count)"
+  value       = local.alert_channel_names
+  description = "Notification channel names of the governance alerts: email (if set), monitoring_config.notification_channels, Pub/Sub (reused by layer-5 alerts such as the gateway attribution count)"
 }

@@ -239,8 +239,8 @@ def test_budget_alert_matches_the_scheduled_query_failure():
     variables = _read(ALERTS_DIR / "variables.tf")
     assert f'default     = "{MARKER}"' in variables
     root = _read(GOVERNANCE / "main.tf")
-    assert "factory_hourly_budget_enabled    = module.finops_analytics.factory_hourly_budget_enabled" in root
-    assert "factory_budget_marker            = module.finops_analytics.factory_budget_marker" in root
+    assert re.search(r"factory_hourly_budget_enabled\s+= module\.finops_analytics\.factory_hourly_budget_enabled\n", root)
+    assert re.search(r"factory_budget_marker\s+= module\.finops_analytics\.factory_budget_marker\n", root)
 
 
 def test_budget_comes_from_env_yaml_monitoring_config():
