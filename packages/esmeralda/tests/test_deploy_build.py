@@ -466,11 +466,24 @@ def test_build_scion_submits_the_factory_pipelines_and_stays_out_of_images(check
         "--substitutions=_IMAGE=scion-hub-iap-proxy,_REPOSITORY_URL=us-central1-docker.pkg.dev/demo-cicd/containers,"
         "_TAG=t1,_SHA_TAG=dev-abc1234"
     ]
+    assert commands["factory-reconcile"] == [
+        "uv export --frozen --package esmeralda --no-dev --no-emit-workspace --quiet "
+        "-o apps/jobs/factory-reconcile/requirements.lock",
+        "rm -rf apps/jobs/factory-reconcile/dist",
+        "uv build --package esmeralda --wheel --out-dir apps/jobs/factory-reconcile/dist --quiet",
+        "gcloud builds submit apps/jobs/factory-reconcile --config=.cloudbuild/build-image.yaml "
+        "--project=demo-cicd "
+        "--service-account=projects/demo-cicd/serviceAccounts/builder@demo-cicd.iam.gserviceaccount.com "
+        "--gcs-source-staging-dir=gs://demo-cicd-build-source/source "
+        "--substitutions=_IMAGE=factory-reconcile,_REPOSITORY_URL=us-central1-docker.pkg.dev/demo-cicd/containers,"
+        "_TAG=t1,_SHA_TAG=dev-abc1234",
+    ]
     repo_root = Path(__file__).resolve().parents[3]
     for img in build.FACTORY:
         assert (repo_root / img.config).is_file()
         assert img.name not in build.image_names()
     assert [i.name for i in build.select("scion-hub-iap-proxy")[0]] == ["scion-hub-iap-proxy"]
+    assert [i.name for i in build.select("factory-reconcile")[0]] == ["factory-reconcile"]
 
 
 def test_build_fails_early_without_layer0_outputs(checkout):

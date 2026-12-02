@@ -157,7 +157,9 @@ uv run --frozen esmeralda factory reconcile --env dev --day 2026-12-01 --json
 uv run --frozen esmeralda factory reconcile --env dev --hub-file agents.json --usage-file runs.json
 ```
 
-It reports `root_unknown`, `root_not_a_root`, `parent_unknown`, `parent_outside_tree`, `project_mismatch`, `payer_mismatch` (against the catalog team of the root agent's project), `initiator_mismatch` (against the root agent's creator), `origin_trigger_unlabelled` and `origin_api_not_a_service`, and exits `3` when it finds any. It is read only. It reaches the hub the same way as `factory status` (`--auth`) and reads `usage_events` with your Application Default Credentials; `--hub-file` / `--usage-file` take exports instead (for a scheduled run that can't open the IAP-protected hub yet). Run it daily, before the hub purges deleted agents, and move `run_origin` to `enforce` after a clean week.
+It reports `root_unknown`, `root_not_a_root`, `parent_unknown`, `parent_outside_tree`, `project_mismatch`, `payer_mismatch` (against the catalog team of the root agent's project), `initiator_mismatch` (against the root agent's creator), `origin_trigger_unlabelled` and `origin_api_not_a_service`, and exits `3` when it finds any. It is read only. It reaches the hub the same way as `factory status` (`--auth`) and reads `usage_events` with your Application Default Credentials; `--hub-file` / `--usage-file` take exports instead.
+
+The layer-5 unit `factories/scion-reconcile` ([`scion-reconcile`](../../../infrastructure/modules/5-workloads/factories/scion-reconcile/README.md), toggled by `integrations.scion.reconcile.enabled` in `env.yaml`: on in `dev`, off in `prd`) runs this check automatically every day in the governance project as a Cloud Run job triggered by Cloud Scheduler (`esmeralda factory reconcile --scheduled`, checking the previous UTC day). To reach the IAP-protected hub without a human, a stored key or a Scion token, the job uses `--auth sa`: its own service account (`sa-factory-reconcile-<env>`) calls the IAM Credentials API (`signJwt` on itself only, audience `<hub_url>/*`) and sends the short-lived JWT in `Proxy-Authorization`; Cloud Run IAP (`roles/iap.httpsResourceAccessor` on the hub proxy only) verifies it and forwards a signed `X-Goog-IAP-JWT-Assertion` to the hub, which provisions the service account email as a user. Granting that user the hub's **`project-viewer`** role on each team project is a one-time manual step (see the [bootstrap runbook](scion-bootstrap-runbook.md#57-daily-run-reconciliation-factoriesscion-reconcile)); until it is granted, the job fails loudly instead of flagging every run as `root_unknown`. Two log-match alert policies in the governance project (wired to layer-4's `alert_notification_channels`) alert on `ESMERALDA_FACTORY_RECONCILE_DISCREPANCIES` (logged at `WARNING`; exit `0` so Cloud Run does not retry a completed check) and on any job or scheduler `ERROR` (`ESMERALDA_FACTORY_RECONCILE_FAILED`, exit `2`). Move `run_origin` to `enforce` after a clean week.
 
 ### Turning the integration on (`integrations` in `env.yaml`)
 
@@ -185,6 +187,10 @@ integrations = {
         proxy_image   = "scion-hub-iap-proxy"
       }
     }
+    reconcile = {                             # daily run reconciliation (layer-5 unit factories/scion-reconcile)
+      enabled  = true                         # dev: true, prd: false
+      schedule = "30 6 * * *"                 # cron (UTC); checks the previous UTC day
+    }
   }
 }
 ```
@@ -199,6 +205,8 @@ With it on, layer 1 creates the factory project (`<prefix>-factory-<suffix>`), l
 | :--- | :--- |
 | [`apps/harnesses/scion-gemini-cli/`](../../../apps/harnesses/scion-gemini-cli/README.md) | Custom Scion Gemini CLI container image wrapping `sciontool init --` with an auto-starting localhost auth-swap proxy (`llm_gateway_proxy.py` on `127.0.0.1:8787`) that swaps OAuth2 tokens for cached Google OIDC ID tokens (`format=full`) and streams SSE responses through Apigee `llm-gateway`. Built with the pinned Scion release's image chain by `uv run --frozen esmeralda build scion` (`.cloudbuild/scion-gemini-cli.yaml`, plus `.cloudbuild/scion-hub-iap-proxy.yaml` for the hub's proxy). |
 | [`infrastructure/modules/5-workloads/factories/scion-hub-vm/`](../../../infrastructure/modules/5-workloads/factories/scion-hub-vm/README.md) | Terraform module for the single-node hub (`runtime = "vm"`): Shielded VM with no external IP and a separate data disk, checksum-verified pinned Scion release, IAP proxy auth, digest-pinned harness image, and the Cloud Run IAP proxy. Live unit `layer-5-workloads/factories/scion-hub`. |
+| [`infrastructure/modules/5-workloads/factories/scion-reconcile/`](../../../infrastructure/modules/5-workloads/factories/scion-reconcile/README.md) | Terraform module for daily run-origin reconciliation: Cloud Run job (`esmeralda factory reconcile --scheduled`), Cloud Scheduler trigger, least-privilege reconciler SA (`signJwt` on itself, IAP access on the hub proxy, read-only BigQuery), and log-match alert policies on layer-4 channels. Live unit `layer-5-workloads/factories/scion-reconcile`. |
+| [`apps/jobs/factory-reconcile/`](../../../apps/jobs/factory-reconcile/README.md) | Minimal non-root container image packaging the `esmeralda` CLI for the scheduled reconciliation Cloud Run job. Built by `uv run --frozen esmeralda build factory-reconcile` (or `esmeralda build scion`). |
 | [`apps/factory/agents/`](../../../apps/factory/agents/esmeralda-lead/agents.md) | One directory per factory agent (`scion-agent.yaml`, `system-prompt.md`, `agents.md`), each declared by its owner team in `catalog/teams/<team>/factory/<agent>.yaml`, plus the shared [`esmeralda-rules`](../../../apps/factory/agents/_shared/skills/esmeralda-rules/SKILL.md) skill in `_shared/skills/`. |
 | [`packages/esmeralda/src/esmeralda/ops/factory.py`](../../../packages/esmeralda/src/esmeralda/ops/factory.py) | `esmeralda factory status \| sync \| start`: reads the catalog's `factory_agents` and `factory_projects` and the hub's Terraform outputs, reports drift per team Scion project, and syncs it idempotently (env vars, billed team, agent → service account mapping, service account registration, Assign mode, the `esmeralda-rules` skill, one template per agent). Never starts agents, except `start` (one run). Hub REST client in [`ops/scion_hub.py`](../../../packages/esmeralda/src/esmeralda/ops/scion_hub.py). |
 | [`integrations/scion/mcp/`](../../../integrations/scion/mcp/README.md) | Zero-dependency Python localhost proxy (`mcp_oidc_proxy.py` on `127.0.0.1:8788`) bridging Gemini CLI Streamable HTTP MCP calls to Esmeralda's Envoy gateway adapter (`token = "none"`) with per-service OIDC ID tokens and the [run origin headers](#run-origin-and-chargeback) (`X-Esmeralda-Billed-Team`, `X-Esmeralda-Cost-Center`, `X-Esmeralda-Run`, ...)—zero Apigee dependency for internal MCPs. |
@@ -255,8 +263,9 @@ How the CLI reaches the IAP-protected hub (`--auth`, default `auto`):
 | `tunnel` | the user who created the Scion token | `ESMERALDA_SCION_HUB_TOKEN`: a Scion User Access Token (create it in the hub UI). The CLI opens an SSH port forward through IAP to the VM's `127.0.0.1:8080` (`gcloud compute ssh --tunnel-through-iap`), so you need IAP TCP forwarding and OS Login on the VM |
 | `iap` | you, through IAP (no Scion token) | `ESMERALDA_FACTORY_HUB_OAUTH_CLIENT_ID` / `_SECRET`: a desktop OAuth client that the hub proxy's IAP settings allow as a programmatic client. The first run signs you in through the browser and caches a refresh token in `~/.config/esmeralda/` (mode 0600) |
 | `token` | the token's user | `ESMERALDA_SCION_HUB_TOKEN` and `--hub-url` for a hub reachable without IAP (for example on the VM itself) |
+| `sa` | the service account, through IAP (no Scion token, no key) | `ESMERALDA_FACTORY_HUB_SA`: a service account with `roles/iap.httpsResourceAccessor` on the hub proxy and `iam.serviceAccounts.signJwt` (granted to itself on Cloud Run, or to an impersonator locally). Used by `factory reconcile --scheduled` |
 
-`auto` picks `iap` when its client is configured, else `tunnel`. A Scion token cannot register GCP service accounts (the hub keeps that for interactive admin sessions): with `tunnel` or `token`, `sync` reports those items as failed with the UI path (**Project Settings → GCP Service Accounts**), and they sync on the next run once registered. Tokens are never printed.
+`auto` picks `iap` when its client is configured, else `tunnel`, else `sa`. A Scion token cannot register GCP service accounts (the hub keeps that for interactive admin sessions): with `tunnel` or `token`, `sync` reports those items as failed with the UI path (**Project Settings → GCP Service Accounts**), and they sync on the next run once registered. Tokens are never printed.
 
 ### Issue-driven loop (upstream issue → fork PR)
 
@@ -301,9 +310,9 @@ All Scion integration components ship with offline unit tests that require no li
 uv run --frozen pytest apps/harnesses/scion-gemini-cli/test_llm_gateway_proxy.py
 uv run --frozen pytest integrations/scion/mcp/test_mcp_oidc_proxy.py
 uv run --frozen pytest integrations/scion/triggers/validate_triggers.py
-uv run --frozen pytest tests/security/test_factory_identities.py
+uv run --frozen pytest tests/security/test_factory_identities.py tests/security/test_factory_reconcile_unit.py
 uv run --frozen --package esmeralda --extra dev pytest packages/esmeralda/tests/test_factory.py
-uv run --frozen --package esmeralda --extra dev pytest packages/esmeralda/tests/test_factory_reconcile.py
+uv run --frozen --package esmeralda --extra dev pytest packages/esmeralda/tests/test_factory_reconcile.py packages/esmeralda/tests/test_factory_reconcile_scheduled.py
 uv run --frozen --package esmeralda --extra dev pytest tests/apigee/test_run_origin.py tests/gateway/test_run_origin.py
 ```
 

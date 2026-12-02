@@ -31,6 +31,11 @@ Three ways in, chosen by ``--auth`` (``auto`` picks the first one that is config
 ``token``
     ``Authorization: Bearer <UAT>`` straight to ``--hub-url`` (a hub reachable without IAP, such as
     ``http://127.0.0.1:8080`` on the VM itself).
+``sa``
+    As a service account, with no Scion token and no key: a JWT signed by the IAM Credentials API for
+    the account in ``ESMERALDA_FACTORY_HUB_SA`` (audience ``<hub URL>/*``), in ``Proxy-Authorization``.
+    The scheduled ``factory reconcile`` job uses it (its own Cloud Run service account, an IAP member
+    of the proxy); the hub provisions the account as a user on its first request.
 
 Tokens are never printed, logged, or put in error messages.
 """
@@ -59,13 +64,14 @@ from typing import Any
 import httpx
 
 TOKEN_VAR = "ESMERALDA_SCION_HUB_TOKEN"
+SA_VAR = "ESMERALDA_FACTORY_HUB_SA"
 OAUTH_CLIENT_ID_VAR = "ESMERALDA_FACTORY_HUB_OAUTH_CLIENT_ID"
 OAUTH_CLIENT_SECRET_VAR = "ESMERALDA_FACTORY_HUB_OAUTH_CLIENT_SECRET"
 OAUTH_CACHE = Path("~/.config/esmeralda/factory-hub-oauth.json")
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 HUB_PORT = 8080
-AUTH_MODES = ("auto", "iap", "tunnel", "token")
+AUTH_MODES = ("auto", "iap", "tunnel", "token", "sa")
 
 
 class HubError(Exception):
@@ -221,6 +227,72 @@ class IapUserAuth:
             raise HubError("the OAuth token endpoint returned no refresh token")
         self._store(refresh)
         return refresh
+
+
+@dataclass
+class ServiceAccountIapAuth:
+    """IAP programmatic access as a service account, with no Scion token and no stored key.
+
+    Each JWT is signed by the IAM Credentials API (``signJwt``) for ``service_account`` with the
+    caller's Application Default Credentials: on Cloud Run that is the job's own service account
+    (it needs ``iam.serviceAccounts.signJwt`` on itself), locally an operator who may impersonate it.
+    Claims: ``iss = sub = service_account``, ``aud = <hub URL>/*`` (IAP's service account JWT
+    audience for every path of the resource), one hour at most. The JWT goes in
+    ``Proxy-Authorization`` for the same reason as :class:`IapUserAuth`: IAP consumes it and hands
+    the hub a signed assertion naming the service account, which the hub provisions as a user.
+    """
+
+    service_account: str
+    audience: str
+    credentials: Any = None
+    http: httpx.Client | None = None
+    lifetime: int = 3600
+    _jwt: str = field(default="", repr=False)
+    _expires: float = 0.0
+
+    def headers(self) -> dict[str, str]:
+        return {"Proxy-Authorization": f"Bearer {self.signed_jwt()}"}
+
+    def signed_jwt(self) -> str:
+        if self._jwt and time.time() < self._expires - 120:
+            return self._jwt
+        now = int(time.time())
+        claims = {"iss": self.service_account, "sub": self.service_account,
+                  "aud": self.audience, "iat": now, "exp": now + self.lifetime}
+        url = ("https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/"
+               f"{urllib.parse.quote(self.service_account, safe='@.')}:signJwt")
+        client = self.http or httpx.Client(timeout=30)
+        try:
+            response = client.post(url, json={"payload": json.dumps(claims)},
+                                   headers={"Authorization": f"Bearer {self._access_token()}"})
+        except httpx.HTTPError as exc:
+            raise HubError(f"signJwt for {self.service_account} failed: {type(exc).__name__}") from exc
+        if response.status_code != 200:
+            raise HubError(f"signJwt for {self.service_account} failed (HTTP {response.status_code}): "
+                           f"{_detail(response)}", status=response.status_code)
+        token = response.json().get("signedJwt") or ""
+        if not token:
+            raise HubError("signJwt returned no signedJwt")
+        self._jwt, self._expires = token, float(claims["exp"])
+        return token
+
+    def _access_token(self) -> str:
+        import google.auth
+        import google.auth.transport.requests
+
+        if self.credentials is None:
+            self.credentials, _ = google.auth.default(scopes=["https://www.googleapis.com/auth/cloud-platform"])
+        if not getattr(self.credentials, "valid", False) or not getattr(self.credentials, "token", None):
+            self.credentials.refresh(google.auth.transport.requests.Request())
+        return str(self.credentials.token)
+
+
+def iap_jwt_audience(hub_url: str) -> str:
+    """IAP's audience for a service account JWT covering every path of the hub: ``<origin>/*``."""
+    parsed = urllib.parse.urlparse(hub_url)
+    if parsed.scheme != "https" or not parsed.netloc:
+        raise HubError(f"the hub URL must be the IAP proxy's https URL, got {hub_url!r}")
+    return f"https://{parsed.netloc}/*"
 
 
 def _free_port() -> int:
