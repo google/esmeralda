@@ -454,13 +454,16 @@ def _sync_template(client: HubClient, desired: Desired, pid: str, name: str, fil
 
 
 def choose_auth(mode: str, environ: dict[str, str]) -> str:
-    """``auto``: ``iap`` when the OAuth client is configured, else ``tunnel`` when a Scion token is."""
+    """``auto``: ``iap`` when the OAuth client is configured, else ``tunnel`` when a Scion token is, else
+    ``sa`` when a service account is."""
     if mode != "auto":
         return mode
     if environ.get(scion_hub.OAUTH_CLIENT_ID_VAR) and environ.get(scion_hub.OAUTH_CLIENT_SECRET_VAR):
         return "iap"
     if environ.get(scion_hub.TOKEN_VAR):
         return "tunnel"
+    if environ.get(scion_hub.SA_VAR):
+        return "sa"
     raise OpsError(
         "no way to reach the factory hub: set either "
         f"{scion_hub.OAUTH_CLIENT_ID_VAR} + {scion_hub.OAUTH_CLIENT_SECRET_VAR} (IAP as you; the client must be an "
@@ -486,6 +489,12 @@ def connect(ctx: Context, auth: str = "auto", *, transport: Any = None, environ:
         if not (client_id and secret):
             raise OpsError(f"--auth iap needs {scion_hub.OAUTH_CLIENT_ID_VAR} and {scion_hub.OAUTH_CLIENT_SECRET_VAR}")
         credentials = scion_hub.IapUserAuth(client_id, secret)
+    elif mode == "sa":
+        account = environ.get(scion_hub.SA_VAR, "")
+        if not account:
+            raise OpsError(f"--auth sa needs {scion_hub.SA_VAR} (the service account the IAP JWT is signed for)")
+        ctx.require("hub_url")
+        credentials = scion_hub.ServiceAccountIapAuth(account, scion_hub.iap_jwt_audience(ctx.hub_url))
     else:
         raise OpsError(f"unknown --auth {mode!r} (one of {', '.join(scion_hub.AUTH_MODES)})")
 

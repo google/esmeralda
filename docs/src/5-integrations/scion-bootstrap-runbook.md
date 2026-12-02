@@ -46,7 +46,12 @@ flowchart LR
 | Agent accounts in `allowed_callers`, `caller_workloads` (`<agent>`), and `caller_teams` | Terraform, layer 5 | `esmeralda apply .../llm-gateway` |
 | Agent accounts in `principal_teams` (paying team) and `factory_agent_owners` (owner team) | Terraform, layer 5 | `esmeralda apply iap-egress` |
 | Hub VM, data disk, Cloud Run IAP proxy and its service account (`integrations.scion.hub.vm`) | Terraform, layer 5 | `esmeralda apply layer-5-workloads/factories/scion-hub` (section 3) |
+<<<<<<< HEAD
 | Harness, shell, and IAP proxy images | Cloud Build | `esmeralda build scion`, deployed by digest (section 3) |
+=======
+| Daily run-reconciliation Cloud Run job, Cloud Scheduler, reconciler SA, log-match alerts (`integrations.scion.reconcile`) | Terraform, layer 5 | `esmeralda apply layer-5-workloads/factories/scion-reconcile` (section 5.7) |
+| Harness, IAP proxy, and reconciler job images | Cloud Build | `esmeralda build scion`, deployed by digest (section 3) |
+>>>>>>> c951110 (feat(factory): schedule daily run reconciliation and alert on discrepancies)
 | Hub settings, experiments, project, GitHub App | **Out of band** | Hub web UI (section 5) |
 
 ---
@@ -87,6 +92,10 @@ integrations = {
         harness_image = "scion-gemini-cli"
         proxy_image   = "scion-hub-iap-proxy"
       }
+    }
+    reconcile = {                                  # daily run reconciliation (section 5.7)
+      enabled  = true
+      schedule = "30 6 * * *"
     }
   }
 }
@@ -141,16 +150,18 @@ flowchart LR
     L3 --> LLM["4. llm-gateway"]
     LLM --> IAP["5. iap-egress"]
     L3 --> HUB["6. factories/scion-hub<br/>(VM + IAP proxy)"]
+    HUB --> REC["7. factories/scion-reconcile<br/>(daily Cloud Run job + alerts)"]
 ```
 
 ```bash
-uv run --frozen esmeralda build scion            # harness + IAP proxy images (Cloud Build)
+uv run --frozen esmeralda build scion            # harness + IAP proxy + factory-reconcile images (Cloud Build)
 uv run --frozen esmeralda apply layer-1-projects --env <env>
 uv run --frozen esmeralda apply layer-2-networking --env <env>
 uv run --frozen esmeralda apply layer-3-security --env <env>
 uv run --frozen esmeralda apply layer-5-workloads/apigee/capabilities/llm-gateway --env <env>
 uv run --frozen esmeralda apply layer-5-workloads/iap-egress --env <env>
 uv run --frozen esmeralda apply layer-5-workloads/factories/scion-hub --env <env>
+uv run --frozen esmeralda apply layer-5-workloads/factories/scion-reconcile --env <env>
 uv run --frozen esmeralda verify --env <env>
 ```
 
@@ -202,6 +213,7 @@ Open the hub at the proxy URL (`uv run --frozen esmeralda status --env <env> --u
 | Project default model (`gemini-3.7-flash`) | **Manual** | Project Settings → Configuration → General |
 | Env vars, `FACTORY_SA_*`, `esmeralda-rules` skill, 7 agent templates, roles, Assign mode | **Automated** | `uv run --frozen esmeralda factory sync --env <env>` |
 | Human execution container (`dev-exec`) + ADC login | **Manual** | New Agent (`shell`, GCP Identity `Block`) + Profile → Settings + IAP SSH |
+| Grant reconciler SA (`sa-factory-reconcile-<env>`) `project-viewer` on each team project | **Manual** | Project Settings → Access / Members (or Hub REST role binding; section 5.7) |
 
 ### 5.1 Experiments
 
@@ -295,6 +307,20 @@ gcloud compute ssh scion-hub-<hub-name> --zone=<zone> --project=<factory-project
 
 *(Done live by hand.)*
 
+### 5.7 Daily run reconciliation (`factories/scion-reconcile`)
+
+When `integrations.scion.reconcile.enabled = true`, `layer-5-workloads/factories/scion-reconcile` creates the daily Cloud Run job `esmeralda-factory-reconcile-<env>`, its Cloud Scheduler trigger, its least-privilege service account (`sa-factory-reconcile-<env>@<governance-project-id>.iam.gserviceaccount.com`), and two log-match alert policies on layer-4's notification channels (discrepancies and failures).
+
+Because Scion has no declarative role-binding config, one hub step is manual per environment:
+
+1. **Provision the reconciler user on the hub:** run the job once (or wait for its first scheduled run). Its first request through IAP (`--auth sa`) creates a hub user for `sa-factory-reconcile-<env>@<governance-project-id>.iam.gserviceaccount.com` (the run exits `2` and logs `ESMERALDA_FACTORY_RECONCILE_FAILED` naming the projects until step 2 is done).
+2. **Grant `project-viewer` on every team Scion project:** as a hub admin, add `sa-factory-reconcile-<env>@<governance-project-id>.iam.gserviceaccount.com` to each team project with the built-in **`project-viewer`** role (least privilege: `project.list`, `project.read`, `agent.list`, `agent.read`).
+3. **Verify with a manual execution:**
+   ```bash
+   gcloud run jobs execute esmeralda-factory-reconcile-<env> --region <region> --project <governance-project-id> --wait
+   ```
+   Check Cloud Logging for `resource.type="cloud_run_job" AND resource.labels.job_name="esmeralda-factory-reconcile-<env>"`: expect `ESMERALDA_FACTORY_RECONCILE_OK` (`INFO`) on a clean day, or `ESMERALDA_FACTORY_RECONCILE_DISCREPANCIES` (`WARNING`) when usage records disagree with the hub (still exit `0`; triggers the discrepancy alert policy).
+
 ---
 
 ## 6. Verification
@@ -376,7 +402,7 @@ The files land in `~/.cache/esmeralda/factory-inspect/<agent>/<UTC time>/` (mode
 
 **Export each run's conversation before you delete its agents** (at teardown, and after any run you clean up): deleting an agent drops its messages from the hub, so the plan, the slice status lines and the review verdicts go with it. Download the conversation from the Hub UI (**Chat**, open the conversation, download), or save the output of `uv run --frozen esmeralda factory conversations --env <env> --full` where your version of the CLI has that command. Keep the export outside the repository.
 
-1. **Hub and proxy (Terraform, section 3):** while `hub.vm.enabled` is still `true`, run `terragrunt destroy` in `infrastructure/live/<env>/layer-5-workloads/factories/scion-hub` (an excluded unit is skipped, so destroy first), then set `hub.vm.enabled = false`. This deletes the VM, the data disk (and the hub database on it), the proxy and its service account.
+1. **Reconcile job, hub and proxy (Terraform, sections 3 & 5.7):** while `reconcile.enabled` and `hub.vm.enabled` are still `true`, run `terragrunt destroy` in `infrastructure/live/<env>/layer-5-workloads/factories/scion-reconcile` first and then `infrastructure/live/<env>/layer-5-workloads/factories/scion-hub` (an excluded unit is skipped, so destroy first), then set `reconcile.enabled = false` and `hub.vm.enabled = false`. This deletes the Cloud Run job, scheduler, alerts, VM, data disk (and the hub database on it), proxy and its service account.
 2. **Terraform:** set `integrations.enabled = []` in `env.yaml`, remove `policy.factory.enabled` (or set it to `false`) in `catalog/environments/<env>.yaml`, run `uv run --frozen esmeralda catalog resolve --env <env> --write`, then plan and apply in **reverse** order, with the destroy guard's `--allow-destroy`: `iap-egress`, `gateways/envoy`, `llm-gateway`, `layer-3-security`, `layer-2-networking`, `layer-1-projects`. Layer 1 deletes the factory project (`deletion_policy = "DELETE"`), which the project then keeps in its 30-day pending-deletion state.
 
 ---

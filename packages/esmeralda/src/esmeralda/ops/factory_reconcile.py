@@ -36,8 +36,16 @@ origin_api_not_a_service    origin ``api`` but the root agent's creator is not a
 
 Inputs: the usage records from BigQuery (``usage_events`` in the governance project), the hub
 agents through the same hub access as ``factory status`` (``--auth``), or both from files
-(``--usage-file``, ``--hub-file``) for an offline or scheduled run. Read only: nothing is written to
-the hub or to BigQuery.
+(``--usage-file``, ``--hub-file``) for an offline run. Read only: nothing is written to the hub or to
+BigQuery.
+
+Scheduled run (``--scheduled``, the daily Cloud Run job of the layer-5 unit
+``factories/scion-reconcile``): no checkout and no Terraform state. Everything comes from the job's
+environment (:func:`scheduled_config`), the hub is reached as the job's own service account through
+IAP (``--auth sa``), and the outcome is one structured log line that Cloud Logging turns into a log
+entry: ``WARNING`` with :data:`MARKER_DISCREPANCIES` when there are discrepancies, ``ERROR`` with
+:data:`MARKER_FAILED` when the check could not run (exit 2), ``INFO`` with :data:`MARKER_OK` otherwise.
+The unit's log-match alert policies watch those markers.
 """
 
 from __future__ import annotations
@@ -274,3 +282,138 @@ def query_usage(project: str, dataset: str, day: str, *, credentials: Any = None
         raise RuntimeError("BigQuery query did not complete within 60 s; retry or narrow --day")
     names = [f["name"] for f in data.get("schema", {}).get("fields", [])]
     return [{name: cell.get("v") for name, cell in zip(names, row.get("f", []))} for row in data.get("rows", [])]
+
+
+# ------------------------------------------------------------------------------------------
+# scheduled run (Cloud Run job)
+# ------------------------------------------------------------------------------------------
+
+# Log markers the layer-5 alert policies match (factories/scion-reconcile); keep them in sync.
+MARKER_OK = "ESMERALDA_FACTORY_RECONCILE_OK"
+MARKER_DISCREPANCIES = "ESMERALDA_FACTORY_RECONCILE_DISCREPANCIES"
+MARKER_FAILED = "ESMERALDA_FACTORY_RECONCILE_FAILED"
+LOG_DISCREPANCY_LIMIT = 50  # discrepancies listed in the log entry (the count is always complete)
+
+ENV_VAR = "ESMERALDA_ENV"
+HUB_URL_VAR = "ESMERALDA_FACTORY_HUB_URL"
+PROJECTS_VAR = "ESMERALDA_FACTORY_PROJECTS"
+GOVERNANCE_PROJECT_VAR = "ESMERALDA_GOVERNANCE_PROJECT"
+DATASET_VAR = "ESMERALDA_USAGE_DATASET"
+
+
+@dataclass(frozen=True)
+class ScheduledConfig:
+    """What the scheduled job needs, from its environment (set by Terraform)."""
+
+    env: str
+    hub_url: str
+    governance_project: str
+    dataset: str
+    projects: Mapping[str, Mapping[str, str]]  # team Scion project slug -> {"team": billed team}
+
+
+def scheduled_config(environ: Mapping[str, str]) -> ScheduledConfig:
+    """``ESMERALDA_ENV``, ``ESMERALDA_FACTORY_HUB_URL``, ``ESMERALDA_GOVERNANCE_PROJECT``,
+    ``ESMERALDA_USAGE_DATASET`` (default ``esmeralda_telemetry_logs_<env>``) and
+    ``ESMERALDA_FACTORY_PROJECTS`` (JSON: team project slug -> billed team)."""
+    env = environ.get(ENV_VAR, "").strip()
+    missing = [name for name in (ENV_VAR, HUB_URL_VAR, GOVERNANCE_PROJECT_VAR, PROJECTS_VAR)
+               if not environ.get(name, "").strip()]
+    if missing:
+        raise ValueError(f"the scheduled run needs {', '.join(missing)} in its environment")
+    try:
+        raw = json.loads(environ[PROJECTS_VAR])
+    except ValueError as exc:
+        raise ValueError(f"{PROJECTS_VAR} is not JSON: {exc}") from None
+    if not isinstance(raw, dict) or not raw or not all(isinstance(v, str) and v for v in raw.values()):
+        raise ValueError(f"{PROJECTS_VAR} must be a non-empty JSON object of team project slug -> team")
+    return ScheduledConfig(
+        env=env,
+        hub_url=environ[HUB_URL_VAR].strip(),
+        governance_project=environ[GOVERNANCE_PROJECT_VAR].strip(),
+        dataset=environ.get(DATASET_VAR, "").strip() or f"esmeralda_telemetry_logs_{env}",
+        projects={str(slug): {"team": team} for slug, team in sorted(raw.items())},
+    )
+
+
+def visible_project_teams(client: Any, projects: Mapping[str, Mapping[str, Any]]) -> tuple[dict[str, str], list[str]]:
+    """``(hub project id -> billed team, catalog team projects the hub did not return)``.
+
+    A hub user without read access to a project gets no error, only no project (and an empty agent
+    list), which would turn every run into ``root_unknown``. The scheduled run fails on the second
+    list instead, naming the projects its service account still needs read access to.
+    """
+    teams: dict[str, str] = {}
+    missing: list[str] = []
+    for slug, spec in projects.items():
+        project = client.find_project(slug)
+        if project and project.get("id"):
+            teams[str(project["id"])] = str(spec.get("team") or slug)
+        else:
+            missing.append(slug)
+    return teams, sorted(missing)
+
+
+def log_entry(severity: str, marker: str, text: str, **fields: Any) -> str:
+    """One JSON line on stdout: Cloud Logging (Cloud Run) makes it a log entry with this severity,
+    ``jsonPayload.message`` = ``<marker> <text>`` and the other fields."""
+    return json.dumps({"severity": severity, "message": f"{marker} {text}", **fields}, sort_keys=True)
+
+
+def scheduled_outcome(env: str, data: Mapping[str, Any]) -> str:
+    """The log line for a finished check: discrepancies (WARNING) or ok (INFO)."""
+    common = {"env": env, "day": data["day"], "usage_records": data["records"], "usage_runs": data["usage_rows"],
+              "hub_agents": data["hub_agents"]}
+    if data["ok"]:
+        return log_entry("INFO", MARKER_OK, f"env={env} day={data['day']} records={data['records']}", **common)
+    found = list(data["discrepancies"])
+    counts: dict[str, int] = {}
+    for d in found:
+        counts[d["check"]] = counts.get(d["check"], 0) + 1
+    summary = ",".join(f"{check}:{n}" for check, n in sorted(counts.items()))
+    return log_entry(
+        "WARNING", MARKER_DISCREPANCIES,
+        f"env={env} day={data['day']} count={len(found)} checks={summary}",
+        **common, count=len(found), checks=counts, discrepancies=found[:LOG_DISCREPANCY_LIMIT],
+        truncated=len(found) > LOG_DISCREPANCY_LIMIT,
+    )
+
+
+def scheduled_failure(env: str, day: str, error: str) -> str:
+    return log_entry("ERROR", MARKER_FAILED, f"env={env} day={day}: {error}", env=env, day=day, error=error)
+
+
+def run_scheduled(
+    environ: Mapping[str, str],
+    day: str,
+    *,
+    connect: Any,
+    query: Any = None,
+    emit: Any = print,
+) -> tuple[int, dict[str, Any] | None]:
+    """The scheduled check: ``(exit code, report)``; exactly one log line is emitted.
+
+    Exit 0 when the check ran (with or without discrepancies: the WARNING entry is the alert, and a
+    non-zero exit would make Cloud Run retry a check that already ran), 2 when it could not run.
+    ``connect(hub_url, environ)`` is a context manager yielding a hub client (``factory.connect``
+    with ``--auth sa`` in the CLI); ``query`` defaults to :func:`query_usage`.
+    """
+    env = environ.get(ENV_VAR, "") or "?"
+    try:
+        cfg = scheduled_config(environ)
+        env = cfg.env
+        usage = (query or query_usage)(cfg.governance_project, cfg.dataset, day)
+        with connect(cfg.hub_url, environ) as client:
+            teams, missing = visible_project_teams(client, cfg.projects)
+            if missing:
+                raise RuntimeError(
+                    f"team projects not visible to the reconciler's hub user: {', '.join(missing)} (grant it read "
+                    "access on the hub: see the runbook's manual steps)"
+                )
+            agents = fetch_hub_agents(client, teams)
+    except Exception as exc:  # noqa: BLE001 - every failure becomes one alertable log entry
+        emit(scheduled_failure(env, day, f"{type(exc).__name__}: {str(exc)[:500]}"))
+        return 2, None
+    data = report(day, usage, agents, teams)
+    emit(scheduled_outcome(env, data))
+    return 0, data

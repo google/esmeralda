@@ -936,6 +936,22 @@ def _factory_reconcile(args: argparse.Namespace, root: Path, ctx: Any) -> int:
     return 0 if data["ok"] else 3
 
 
+def _factory_reconcile_scheduled(args: argparse.Namespace) -> int:
+    """``factory reconcile --scheduled``: the daily Cloud Run job (no checkout, no state; see the module doc)."""
+    from contextlib import contextmanager
+
+    from esmeralda.ops import factory, factory_reconcile, repo
+
+    @contextmanager
+    def connect(hub_url: str, environ: dict[str, str]) -> Any:
+        with factory.connect(factory.Context(env=args.env, hub_url=hub_url), "sa", environ=dict(environ)) as client:
+            yield client
+
+    environ = repo.tool_env()
+    code, _ = factory_reconcile.run_scheduled(environ, args.day or factory_reconcile.default_day(), connect=connect)
+    return code
+
+
 def _factory(args: argparse.Namespace) -> int:
     """``factory status | sync | start | reconcile | logs | look | conversations | inspect``: exit 0 ok,
     1 sync failures (sync) or nothing to look at (look), 2 error, 3 drift / discrepancies (status, reconcile)."""
@@ -943,6 +959,8 @@ def _factory(args: argparse.Namespace) -> int:
     from esmeralda.ops.repo import OpsError
     from esmeralda.ops.scion_hub import HubError
 
+    if args.factory_cmd == "reconcile" and getattr(args, "scheduled", False):
+        return _factory_reconcile_scheduled(args)
     try:
         root = _resolve_root(getattr(args, "repo", None))
         ctx = factory.load_context(
@@ -1452,6 +1470,11 @@ def _parser() -> argparse.ArgumentParser:
     f_reconcile.add_argument(
         "--usage-file", help="usage rows from a file (JSON list of usage_events run rows) instead of BigQuery"
     )
+    f_reconcile.add_argument(
+        "--scheduled", action="store_true",
+        help="the daily job's mode: no checkout or state, inputs from ESMERALDA_* env vars, the hub through IAP as "
+        "ESMERALDA_FACTORY_HUB_SA (--auth sa), one structured log line; exit 0 when the check ran, 2 when it failed",
+    )
     for f_p in (f_status, f_sync, f_start, f_reconcile):
         f_p.add_argument(
             "--team", required=f_p is f_start,
@@ -1459,9 +1482,10 @@ def _parser() -> argparse.ArgumentParser:
             else "paying team (its Scion project, catalog factory.scion_project)",
         )
         f_p.add_argument(
-            "--auth", choices=["auto", "iap", "tunnel", "token"], default="auto",
+            "--auth", choices=["auto", "iap", "tunnel", "token", "sa"], default="auto",
             help="how to reach the IAP-protected hub: iap (you, via an IAP programmatic OAuth client), tunnel (IAP "
-            "SSH tunnel + ESMERALDA_SCION_HUB_TOKEN), token (--hub-url + token); auto: iap if configured, else tunnel",
+            "SSH tunnel + ESMERALDA_SCION_HUB_TOKEN), token (--hub-url + token), sa (IAP as the service account in "
+            "ESMERALDA_FACTORY_HUB_SA, JWT signed by IAM Credentials); auto: iap if configured, else tunnel, else sa",
         )
         f_p.add_argument("--hub-url", help="hub URL (default: factories/scion-hub output hub_url)")
         f_p.add_argument(
