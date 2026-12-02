@@ -55,11 +55,6 @@ output "entrypoint_ssl_certificate_id" {
 # Agent factory per-agent identities (gated on enable_agent_factory)
 # --------------------------------------------------------------------
 
-output "factory_agent_emails" {
-  description = "Map of agent factory agent name to its legacy per-agent service account email (first-release agents only; empty when enable_agent_factory is false). The iap-egress unit maps each entry to the catalog reference layer-3-security:factory_<agent with underscores>_sa_email."
-  value       = { for name, sa in google_service_account.factory_agent : name => sa.email }
-}
-
 output "factory_identity_emails" {
   description = "Map of \"<team>/<agent>\" to the email of that team's service account for the agent (catalog factory_identities; empty when enable_agent_factory is false). The iap-egress unit maps each entry to layer-3-security:factory_<team>_<agent>_sa_email (dashes as underscores); the llm-gateway records <agent> as the workload."
   value       = { for key, sa in google_service_account.factory_identity : key => sa.email }
@@ -68,9 +63,4 @@ output "factory_identity_emails" {
 output "factory_hub_sa_email" {
   description = "Email of the agent factory hub's service account (integrations.scion.hub.service_account_id), or empty when there is none."
   value       = try(google_service_account.factory_hub[0].email, "")
-}
-
-output "factory_hub_vm_sa_email" {
-  description = "Email the Terraform-managed hub VM runs as (layer 5 factories/scion-hub): the second hub account when integrations.scion.hub.vm.service_account_id differs, otherwise the hub account; empty when there is none."
-  value       = try(google_service_account.factory_hub_vm[0].email, try(google_service_account.factory_hub[0].email, ""))
 }

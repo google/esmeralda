@@ -40,7 +40,7 @@ catalog/
 | Document | Where | Shape |
 |---|---|---|
 | Target | one per file: `teams/<team>/{agents,mcp,models}/<name>.yaml`, `external/legacy/<name>.yaml` | `name`, `kind` (`mcp`, `a2a`, `adk`, `model`, `http`), `owner_team`, `deploy` (`unit`, or `managed: false` + `endpoint`), `serving` (`token`, `probe`, `timeout`), `gateway`, `callers`, `user_credential`, `models`, `observability` |
-| Factory agent | one per file: `teams/<team>/factory/<agent>.yaml` | `kind: factory_agent`, `name`, `owner_team`, `short`, `quota`, `allowed_payers`, `runtime.scion.template`, `description`, `legacy_service_account_id` (first-release agents only) |
+| Factory agent | one per file: `teams/<team>/factory/<agent>.yaml` | `kind: factory_agent`, `name`, `owner_team`, `short`, `quota`, `allowed_payers`, `runtime.scion.template`, `description` |
 | Collection | `teams.yaml`, `policy.yaml`, `teams/<team>/callers.yaml`, `external/**` | maps under `teams`, `callers`, `targets` and/or `policy` |
 | Team profile | `teams/<team>/team.yaml` | `profile: {team, description, oncall, contacts, repository_paths, factory: {scion_project, short}}` |
 | Sources | `sources.yaml` | ordered `sources` list |

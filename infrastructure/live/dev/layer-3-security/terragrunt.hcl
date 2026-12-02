@@ -76,21 +76,12 @@ inputs = {
 
   # Agent factory identities (env.yaml integrations.enabled contains "scion"), in the factory project:
   # one service account per (paying team x catalog factory agent) (env.yaml catalog_factory_identities),
-  # the legacy per-agent accounts, and the hub's own account
-  # (integrations.scion.hub.service_account_id) with roles/iam.serviceAccountTokenCreator on each agent
-  # account. Off until layer 1 has created the project, so this unit plans before layer 1 applies and a
-  # fresh env applies layers 1-5 in one pass.
+  # and the hub's own account (integrations.scion.hub.service_account_id) with
+  # roles/iam.serviceAccountTokenCreator on each agent account. Off until layer 1 has created the
+  # project, so this unit plans before layer 1 applies and a fresh env applies layers 1-5 in one pass.
   enable_agent_factory = local.factory_enabled && try(dependency.projects.outputs.factory_project_id, "") != ""
   factory_runtime      = try(local.env_vars.locals.integrations.scion.runtime, "vm")
   factory_project_id   = try(dependency.projects.outputs.factory_project_id, "")
-  # Legacy per-agent accounts of the first-release agents (kept until the hub cutover).
-  factory_agents = {
-    for name, agent in try(local.env_vars.locals.catalog_factory_agents, {}) : name => {
-      account_id  = agent.legacy_service_account_id
-      owner_team  = agent.owner_team
-      description = agent.description
-    } if try(agent.legacy_service_account_id, "") != ""
-  }
   # One account per (paying team x agent), billed to the team (catalog factory_identities).
   factory_identities = {
     for key, identity in try(local.env_vars.locals.catalog_factory_identities, {}) : key => {
@@ -100,15 +91,10 @@ inputs = {
       owner_team = identity.owner_team
     }
   }
-  factory_hub_sa_id = try(local.factory_hub.service_account_id, "")
-  # One-time import of a hub account an out-of-band install created (integrations.scion.hub.adopt_existing_service_account).
-  factory_hub_adopt_existing_sa = try(local.factory_hub.adopt_existing_service_account, false)
-  # A second hub account for the Terraform-managed hub VM, when hub.vm.service_account_id differs (test or
-  # blue/green cutover); the factory Cloud Run service agent pulls the hub's IAP proxy image.
-  factory_hub_vm_sa_id      = local.factory_hub_vm ? try(local.factory_hub.vm.service_account_id, "") : ""
+  factory_hub_sa_id         = try(local.factory_hub.service_account_id, "")
   factory_run_service_agent = local.factory_hub_vm ? try(dependency.projects.outputs.factory_run_service_agent, "") : ""
   # Hub telemetry (hub.vm.agent_telemetry, default on): agent accounts write logs, metrics and traces to
-  # the factory project; the hub accounts read logs and metrics back for the hub UI.
+  # the factory project; the hub account reads logs and metrics back for the hub UI.
   factory_agent_telemetry = try(local.factory_hub.vm.agent_telemetry, true)
 }
 

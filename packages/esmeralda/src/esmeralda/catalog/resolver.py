@@ -746,10 +746,9 @@ def _check_attribution(doc: dict[str, Any], env: str) -> list[str]:
 _SA_ACCOUNT_ID = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
 # Prefix of the (team x agent) service account ids: fa-<team code>-<agent code>-<env>.
 FACTORY_SA_PREFIX = "fa"
-# Unit output maps of the factory service account emails, mapped by the iap-egress unit to the
-# references factory_identity_ref() and factory_agent_ref() return.
+# Unit output map of the factory service account emails, mapped by the iap-egress unit to the
+# references factory_identity_ref() returns.
 FACTORY_IDENTITY_OUTPUT = "factory_identity_emails"  # "<team>/<agent>" -> email
-FACTORY_LEGACY_OUTPUT = "factory_agent_emails"  # "<agent>" -> email (legacy per-agent accounts)
 
 
 def factory_enabled(policy: dict[str, Any]) -> bool:
@@ -767,12 +766,6 @@ def factory_identity_ref(team: str, agent: str) -> str:
     a team's service account for an agent, resolved by the iap-egress unit from the
     ``factory_identity_emails`` map output (key ``<team>/<agent>``)."""
     return f"layer-3-security:factory_{team.replace('-', '_')}_{agent.replace('-', '_')}_sa_email"
-
-
-def factory_agent_ref(name: str) -> str:
-    """``layer-3-security:factory_<agent>_sa_email``: the reference of an agent's legacy per-agent
-    service account, resolved by the iap-egress unit from the ``factory_agent_emails`` map output."""
-    return f"layer-3-security:factory_{name.replace('-', '_')}_sa_email"
 
 
 def _team_factory(doc: dict[str, Any], team: str) -> dict[str, Any]:
@@ -822,8 +815,6 @@ def _check_factory_agents(doc: dict[str, Any], origins: dict[tuple[str, str], st
         if agent["short"] in codes:
             problems.append(f"{label}: agent code '{agent['short']}' is also the code of '{codes[agent['short']]}'")
         codes.setdefault(agent["short"], name)
-        if agent.get("legacy_service_account_id"):
-            claim(f"{agent['legacy_service_account_id']}-{env}", f"legacy account of {name}", label)
         if name in doc["callers"] or name in doc["targets"]:
             problems.append(f"{label}: the name '{name}' is also a catalog caller or target")
         template = ((agent.get("runtime") or {}).get("scion") or {}).get("template")
@@ -862,9 +853,8 @@ def compile_factory_agents(resolved: Resolved) -> dict[str, dict[str, Any]]:
     One entry per active factory agent (:func:`_active_factory_agents`): ``owner_team`` and its
     ``cost_centers`` (reports join the agent name to them: ``factory_agent_owners``), ``short`` (agent
     code), ``quota`` (declared; the llm-gateway enforces one quota per verified caller for now),
-    ``allowed_payers`` (explicit: every internal, non-example team when unset), ``description``,
-    ``scion_template`` and, for the first-release agents, ``legacy_service_account_id`` (with the
-    environment suffix) and its ``legacy_principal``. Empty when the factory is off.
+    ``allowed_payers`` (explicit: every internal, non-example team when unset), ``description`` and
+    ``scion_template``. Empty when the factory is off.
     """
     out: dict[str, dict[str, Any]] = {}
     for name in _active_factory_agents(resolved):
@@ -879,9 +869,6 @@ def compile_factory_agents(resolved: Resolved) -> dict[str, dict[str, Any]]:
             "description": " ".join(str(agent.get("description") or "").split()),
             "scion_template": ((agent.get("runtime") or {}).get("scion") or {}).get("template", ""),
         }
-        if agent.get("legacy_service_account_id"):
-            entry["legacy_service_account_id"] = f"{agent['legacy_service_account_id']}-{resolved.env}"
-            entry["legacy_principal"] = factory_agent_ref(name)
         out[name] = entry
     return out
 
@@ -1500,12 +1487,9 @@ def compile_principal_teams(resolved: Resolved) -> list[dict[str, Any]]:
         if found:
             add(found[0], found[1], name, entry["team"])
     # Agent factory (policy.factory.enabled): each (team x agent) service account under the team that
-    # pays (its Scion project's team); the legacy per-agent accounts under the agent's owner team.
+    # pays (its Scion project's team).
     for identity in compile_factory_identities(resolved).values():
         add(identity["principal"], PRINCIPAL_TYPE["service_account"], identity["agent"], identity["team"])
-    for name, agent in compile_factory_agents(resolved).items():
-        if agent.get("legacy_principal"):
-            add(agent["legacy_principal"], PRINCIPAL_TYPE["service_account"], name, agent["owner_team"])
     if problems:
         raise CatalogError(problems)
     return [rows[p] for p in sorted(rows)]
