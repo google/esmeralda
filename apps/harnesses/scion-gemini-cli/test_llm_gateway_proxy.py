@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import base64
+import dataclasses
 import http.client
 import http.server
 import importlib.util
 import json
 import pathlib
+import re
 import sys
 import threading
 
@@ -309,3 +311,153 @@ def test_proxy_healthz_and_token_error_handling():
         assert resp.status == 502
         assert b"metadata unavailable" in resp.read()
         conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Run origin and trace (agent factory chargeback)
+# ---------------------------------------------------------------------------
+
+AGENT_ID = "0b6f3c1e-2d4a-4c1b-9f6e-7a8b9c0d1e2f"
+LAUNCH_ID = "launch-7f3a"
+PROJECT_ID = "5c1d2e3f-4a5b-6c7d-8e9f-0a1b2c3d4e5f"
+
+ROOT_ENV = {
+    "SCION_AGENT_ID": AGENT_ID,
+    "SCION_LAUNCH_ID": LAUNCH_ID,
+    "SCION_PROJECT_ID": PROJECT_ID,
+    "SCION_CREATOR": "camila.rocha@example.com",
+    "ESMERALDA_BILLED_TEAM": "esmeralda-contributors",
+    "ESMERALDA_BILLED_COST_CENTER": "cc-esmeralda-contributors",
+    "ESMERALDA_AGENT": "esmeralda-builder",
+    "ESMERALDA_ISSUE": "150",
+    "ESMERALDA_ORIGIN": "cli",
+}
+
+_TRACEPARENT_RE = re.compile(r"^00-([0-9a-f]{32})-([0-9a-f]{16})-01$")
+
+
+def _ok_json(handler: http.server.BaseHTTPRequestHandler) -> None:
+    handler.send_response(200, "OK")
+    handler.send_header("Content-Type", "application/json")
+    handler.send_header("Content-Length", "2")
+    handler.end_headers()
+    handler.wfile.write(b"{}")
+
+
+def _post_through_proxy(cfg_env: dict[str, str], headers: dict[str, str], calls: int = 1) -> list[dict]:
+    with _MockUpstreamServer(_ok_json) as upstream:
+        cfg = proxy.ProxyConfig.from_env(
+            {**cfg_env, "ESMERALDA_LLM_GATEWAY_URL": f"http://127.0.0.1:{upstream.port}/llm", "ESMERALDA_PROXY_PORT": "0"}
+        )
+        cfg = dataclasses.replace(cfg, static_id_token="oidc-token")
+        with _RunningProxy(cfg) as running:
+            for _ in range(calls):
+                conn = http.client.HTTPConnection("127.0.0.1", running.port, timeout=5)
+                conn.request(
+                    "POST",
+                    "/v1/projects/p/locations/global/publishers/google/models/gemini:generateContent",
+                    body=b"{}",
+                    headers={"Content-Type": "application/json", **headers},
+                )
+                assert conn.getresponse().status == 200
+                conn.close()
+        return upstream.received
+
+
+def test_config_reads_the_run_context():
+    cfg = proxy.ProxyConfig.from_env(ROOT_ENV)
+    assert cfg.run_context.root_run == AGENT_ID
+    assert cfg.run_context.run == LAUNCH_ID
+    assert cfg.run_context.billed_team == "esmeralda-contributors"
+    assert cfg.run_context.cost_center == "cc-esmeralda-contributors"
+    assert cfg.run_context.origin == "cli"
+
+
+def test_model_calls_carry_the_run_headers_and_the_run_trace():
+    received = _post_through_proxy(
+        ROOT_ENV,
+        {
+            # The agent can't add or override run origin headers, or move its calls to another trace.
+            "X-Esmeralda-Billed-Team": "someone-else",
+            "X-Esmeralda-Parent-Run": "forged",
+            "traceparent": "00-" + "a" * 32 + "-" + "b" * 16 + "-01",
+            "tracestate": "vendor=x",
+        },
+        calls=2,
+    )
+    first, second = (r["headers"] for r in received)
+    for headers in (first, second):
+        assert headers["x-esmeralda-billed-team"] == "esmeralda-contributors"
+        assert headers["x-esmeralda-cost-center"] == "cc-esmeralda-contributors"
+        assert headers["x-esmeralda-scion-project"] == PROJECT_ID
+        assert headers["x-esmeralda-origin"] == "cli"
+        assert headers["x-esmeralda-initiated-by"] == "camila.rocha@example.com"
+        assert headers["x-esmeralda-root-run"] == AGENT_ID
+        assert headers["x-esmeralda-run"] == LAUNCH_ID
+        assert headers["x-esmeralda-agent"] == "esmeralda-builder"
+        assert headers["x-esmeralda-issue"] == "150"
+        assert "x-esmeralda-parent-run" not in headers
+        assert "tracestate" not in headers
+        assert headers["authorization"] == "Bearer oidc-token"
+    m1, m2 = _TRACEPARENT_RE.fullmatch(first["traceparent"]), _TRACEPARENT_RE.fullmatch(second["traceparent"])
+    assert m1 and m2
+    # One trace per run (what the gateways record as trace_id), a new parent span per call.
+    assert m1[1] == m2[1] == proxy.RunContext.from_env(ROOT_ENV).trace_id
+    assert m1[2] != m2[2]
+
+
+def test_outside_a_scion_run_no_run_headers_and_the_callers_trace_passes_through():
+    caller = "00-" + "c" * 32 + "-" + "d" * 16 + "-01"
+    (req,) = _post_through_proxy({}, {"traceparent": caller, "X-Esmeralda-Run": "forged"})
+    assert req["headers"]["traceparent"] == caller
+    assert not [name for name in req["headers"] if name.startswith("x-esmeralda-")]
+
+
+def test_model_and_tool_calls_of_a_run_share_one_trace_and_the_same_headers():
+    """The MCP proxy (tool calls) holds the same run origin block: same headers, same trace id."""
+    mcp_path = pathlib.Path(__file__).resolve().parents[3] / "integrations/scion/mcp/mcp_oidc_proxy.py"
+    spec = importlib.util.spec_from_file_location("mcp_oidc_proxy_for_parity", mcp_path)
+    assert spec is not None and spec.loader is not None
+    mcp = importlib.util.module_from_spec(spec)
+    sys.modules["mcp_oidc_proxy_for_parity"] = mcp
+    spec.loader.exec_module(mcp)
+    llm_ctx, mcp_ctx = proxy.RunContext.from_env(ROOT_ENV), mcp.RunContext.from_env(ROOT_ENV)
+    assert llm_ctx.headers() == mcp_ctx.headers()
+    assert llm_ctx.trace_id == mcp_ctx.trace_id is not None
+    assert llm_ctx.child_context() == mcp_ctx.child_context()
+
+
+def test_print_child_config_starts_a_child_in_the_same_run_tree(monkeypatch, capsys):
+    for key, value in ROOT_ENV.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(proxy.sys, "argv", ["llm_gateway_proxy.py", "--print-child-config"])
+    proxy.main()
+    config = json.loads(capsys.readouterr().out)
+    assert list(config) == ["env"] and list(config["env"]) == [proxy.ROOT_CONTEXT_ENV]
+    child = proxy.RunContext.from_env(
+        {
+            "SCION_AGENT_ID": "child-agent-1",
+            "SCION_LAUNCH_ID": "child-launch-1",
+            "SCION_CREATOR": "lead-150",  # Scion names the parent agent: the root's initiator wins
+            "ESMERALDA_AGENT": "esmeralda-reviewer",
+            **config["env"],
+        }
+    )
+    assert child.root_run == AGENT_ID and child.parent_run == AGENT_ID and child.run == "child-launch-1"
+    assert (child.billed_team, child.origin, child.initiated_by, child.issue) == (
+        "esmeralda-contributors",
+        "cli",
+        "camila.rocha@example.com",
+        "150",
+    )
+    assert child.agent == "esmeralda-reviewer"
+    assert child.trace_id not in (None, proxy.RunContext.from_env(ROOT_ENV).trace_id)
+
+
+def test_print_child_context(monkeypatch, capsys):
+    for key, value in ROOT_ENV.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(proxy.sys, "argv", ["llm_gateway_proxy.py", "--print-child-context"])
+    proxy.main()
+    inherited = proxy.decode_root_context(capsys.readouterr().out.strip())
+    assert inherited["root_run"] == AGENT_ID and inherited["parent_run"] == AGENT_ID

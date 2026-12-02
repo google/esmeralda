@@ -603,13 +603,18 @@ def start_request(root: Path, ctx: Context, *, team: str, agent: str, issue: int
     if issue:
         text = f"Work on issue #{issue} of the upstream repository." + (f"\n\n{text}" if text else "")
     labels = {"esmeralda-team": entry["team"], "esmeralda-agent": agent}
+    # Run origin of the agent's model and tool calls (the in-container proxies read it): started from
+    # this CLI, for this issue. Request env, so it outranks project and template env.
+    run_env = {"ESMERALDA_ORIGIN": "cli"}
     if issue:
         labels["esmeralda-issue"] = str(issue)
+        run_env["ESMERALDA_ISSUE"] = str(issue)
     body: dict[str, Any] = {
         "name": run_name(agents[agent], agent, issue, now),
         "template": agent,
         "task": text,
         "labels": labels,
+        "config": {"env": run_env},
         "gcp_identity": {"metadata_mode": "assign",
                          "service_account_id": sa_email(entry["agents"][agent], ctx.factory_project)},
     }

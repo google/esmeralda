@@ -20,6 +20,7 @@ import base64
 import http.client
 import http.server
 import json
+import re
 import shutil
 import ssl
 import subprocess
@@ -719,7 +720,12 @@ def test_proxy_sends_run_headers_and_drops_agent_supplied_ones() -> None:
             "POST",
             "/orders/mcp",
             body=b"{}",
-            headers={"X-Esmeralda-Billed-Team": "someone-else", "X-Esmeralda-Parent-Run": "forged"},
+            headers={
+                "X-Esmeralda-Billed-Team": "someone-else",
+                "X-Esmeralda-Parent-Run": "forged",
+                "traceparent": "00-" + "a" * 32 + "-" + "b" * 16 + "-01",
+                "tracestate": "vendor=x",
+            },
         )
         assert conn.getresponse().status == 200
         conn.close()
@@ -730,6 +736,10 @@ def test_proxy_sends_run_headers_and_drops_agent_supplied_ones() -> None:
         assert headers["x-esmeralda-origin"] == "ui"
         assert headers["x-esmeralda-agent"] == "esmeralda-lead"
         assert "x-esmeralda-parent-run" not in headers
+        # The run's trace replaces the caller's.
+        trace_id = proxy.RunContext.from_env(ROOT_ENV).trace_id
+        assert headers["traceparent"].split("-")[1] == trace_id
+        assert "tracestate" not in headers
     finally:
         proxy_srv.shutdown()
         proxy_srv.server_close()
@@ -744,3 +754,38 @@ def test_print_child_context(monkeypatch: pytest.MonkeyPatch, capsys: pytest.Cap
     assert proxy.main() == 0
     inherited = proxy.decode_root_context(capsys.readouterr().out.strip())
     assert inherited["root_run"] == AGENT_ID and inherited["parent_run"] == AGENT_ID
+
+
+def test_print_child_config_is_a_scion_inline_config(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for key, value in ROOT_ENV.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(proxy.sys, "argv", ["mcp_oidc_proxy.py", "--print-child-config"])
+    assert proxy.main() == 0
+    config = json.loads(capsys.readouterr().out)
+    assert list(config) == ["env"] and list(config["env"]) == [proxy.ROOT_CONTEXT_ENV]
+    child = proxy.RunContext.from_env({"SCION_AGENT_ID": "child-agent-1", **config["env"]})
+    assert (child.root_run, child.parent_run, child.billed_team) == (AGENT_ID, AGENT_ID, "esmeralda-contributors")
+
+
+def test_run_trace_is_stable_per_run_with_a_fresh_span_per_request() -> None:
+    ctx = proxy.RunContext.from_env(ROOT_ENV)
+    first, second = ctx.traceparent(), ctx.traceparent()
+    assert first is not None and second is not None
+    pattern = re.compile(r"^00-([0-9a-f]{32})-([0-9a-f]{16})-01$")
+    m1, m2 = pattern.fullmatch(first), pattern.fullmatch(second)
+    assert m1 and m2
+    assert m1[1] == m2[1] == ctx.trace_id == proxy.RunContext.from_env(ROOT_ENV).trace_id
+    assert m1[2] != m2[2]
+    # Another run of the same tree gets its own trace.
+    child = proxy.RunContext.from_env({"SCION_AGENT_ID": "child-agent-1", proxy.ROOT_CONTEXT_ENV: ctx.child_context()})
+    assert child.trace_id not in (None, ctx.trace_id)
+
+
+def test_outside_a_run_the_callers_trace_passes_through() -> None:
+    ctx = proxy.RunContext.from_env({"ESMERALDA_BILLED_TEAM": "platform"})
+    assert ctx.trace_id is None and ctx.traceparent() is None
+    caller = "00-" + "a" * 32 + "-" + "b" * 16 + "-01"
+    headers = ctx.apply({"traceparent": caller, "X-Esmeralda-Run": "forged"})
+    assert headers == {"traceparent": caller, "X-Esmeralda-Billed-Team": "platform"}

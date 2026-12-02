@@ -28,3 +28,5 @@ message_mode: project
 
 env:
   UV_FROZEN: "1"
+  # Run origin: sent as X-Esmeralda-Agent on model and tool calls (the catalog factory agent).
+  ESMERALDA_AGENT: "esmeralda-dev-tester"

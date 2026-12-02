@@ -25,6 +25,8 @@ max_duration: "60m"
 # project's own repository (the clone's `origin`), never hardcoded here.
 env:
   ESMERALDA_UPSTREAM_REPO: "google/esmeralda"
+  # Run origin: sent as X-Esmeralda-Agent on model and tool calls (the catalog factory agent).
+  ESMERALDA_AGENT: "esmeralda-mcp-builder"
 
 skills:
   - uri: esmeralda-rules
