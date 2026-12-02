@@ -358,7 +358,7 @@ Reading conversations and notifications with a Scion access token needs its `inb
 
 `inspect` is strictly read-only. It reaches the hub VM with `gcloud compute ssh --tunnel-through-iap` (VM, zone and project come from the Terraform outputs), lists the agent's container, and uses only `docker cp` and `docker logs`: it never starts a container and never runs anything inside one. It copies:
 
-* the gemini-cli session history (`~/.gemini/tmp/*/chats/session-*.jsonl`), `task.md`, `session-metrics.json` and the container log. The Scion token and harness secrets are never copied;
+* the gemini-cli session history (the `chats/session-*.jsonl` files in the agent's gemini-cli home), `task.md`, `session-metrics.json` and the container log. The Scion token and harness secrets are never copied;
 * unless `--no-workspace`, the git state of `/workspace`: `git status`, `log`, `stash`, the uncommitted diff (new files included) and the diff of commits ahead of `origin`. Git runs on a throwaway copy on the VM, with heavy caches (`.venv`, `.terraform`, ...) left out and the copy's git config replaced, so nothing in the agent's repository can run. The copy streams the whole workspace and can take a minute or two.
 
 The files land in `~/.cache/esmeralda/factory-inspect/<agent>/<UTC time>/` (mode `0700`; `--out` elsewhere, never inside the repository), next to a `summary.json`. The printed summary has the model responses and tokens, the tool calls by tool, the last actions, any tool call waiting for a shell confirmation or never finished, the exit reason, and the changed files and commits.
