@@ -11,9 +11,6 @@ owner_team: platform
 # Agent code in service account ids: each team that runs the factory gets
 # fa-<team code>-rev-<env> for this agent (billed to that team).
 short: rev
-# The agent's first-release service account (sa-factory-reviewer-<env>), kept until the hub cutover;
-# billed to the owner team.
-legacy_service_account_id: sa-factory-reviewer
 quota: { tokens_per_minute: 60000, requests_per_minute: 30 }
 runtime:
   scion:

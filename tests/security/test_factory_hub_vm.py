@@ -73,17 +73,10 @@ def test_hub_identity_is_off_by_default_and_every_resource_is_gated():
     resources = _resources(code)
     assert set(resources) == {
         ("google_service_account", "factory_hub"),
-        ("google_service_account", "factory_hub_vm"),
         ("google_project_iam_member", "factory_hub"),
-        ("google_service_account_iam_member", "factory_hub_vm_token_creator"),
-        ("google_service_account_iam_member", "factory_identity_hub_vm_token_creator"),
         ("google_artifact_registry_repository_iam_member", "factory_hub_ar_reader"),
     }
     assert re.search(r"count\s*=\s*local\.factory_hub_enabled \? 1 : 0", resources[("google_service_account", "factory_hub")])
-    assert re.search(r"count\s*=\s*local\.factory_hub_vm_separate \? 1 : 0", resources[("google_service_account", "factory_hub_vm")])
-    assert "local.factory_hub_vm_separate ? local.factory_agents : {}" in resources[
-        ("google_service_account_iam_member", "factory_hub_vm_token_creator")
-    ]
     # The project-role and reader maps are built only from the gated member map.
     assert "local.factory_hub_member_keys" in resources[("google_project_iam_member", "factory_hub")]
     assert "local.factory_hub_members" in resources[("google_artifact_registry_repository_iam_member", "factory_hub_ar_reader")]
@@ -99,7 +92,6 @@ def test_hub_identity_is_least_privilege():
         "roles/cloudtrace.agent",
         "roles/logging.viewer",
         "roles/monitoring.viewer",
-        "roles/iam.serviceAccountTokenCreator",
         "roles/artifactregistry.reader",
     }, roles
     for forbidden in ("serviceAccountAdmin", "aiplatform.user", "artifactregistry.writer", "roles/owner", "roles/editor"):
@@ -108,35 +100,28 @@ def test_hub_identity_is_least_privilege():
     assert 'var.factory_agent_telemetry ? ["roles/logging.viewer", "roles/monitoring.viewer"] : []' in clean
     for broad in ("logging.admin", "logging.privateLogViewer", "monitoring.editor", "monitoring.admin"):
         assert broad not in clean
-    # Token creator is granted per agent account, never project-wide.
+    # Token creator is granted per agent account in factory_identities.tf, never project-wide.
     project_roles = re.search(r"factory_hub_project_roles = concat\((.*?)\n  \)", clean, re.S).group(1)
     assert "serviceAccountTokenCreator" not in project_roles
-    token_creator = _resources(HUB_TF.read_text())[("google_service_account_iam_member", "factory_hub_vm_token_creator")]
-    assert "google_service_account.factory_agent[each.key].name" in token_creator
-    identity_token_creator = _resources(HUB_TF.read_text())[
-        ("google_service_account_iam_member", "factory_identity_hub_vm_token_creator")
-    ]
-    assert "local.factory_hub_vm_separate ? local.factory_identities : {}" in identity_token_creator
-    assert "google_service_account.factory_identity[each.key].name" in identity_token_creator
 
 
-def test_hub_account_adoption_is_an_explicit_one_time_import():
-    (groups, body), = _blocks(HUB_TF.read_text(), r"(import)")
-    assert "local.factory_hub_enabled && var.factory_hub_adopt_existing_sa" in body
-    assert "to       = google_service_account.factory_hub[0]" in body
+def test_hub_account_is_terraform_managed_with_no_legacy_adoption():
+    assert not _blocks(HUB_TF.read_text(), r"(import)"), "legacy hub SA adoption was retired"
     variables = {g[0]: b for g, b in _blocks((SECURITY / "variables.tf").read_text(), r'variable\s+"([^"]+)"')}
-    assert re.search(r"\bdefault\s*=\s*false\b", variables["factory_hub_adopt_existing_sa"])
-    assert re.search(r'\bdefault\s*=\s*""', variables["factory_hub_vm_sa_id"])
-    # Only dev adopts (its hub account predates layer 3); prd never does.
-    assert re.search(r"adopt_existing_service_account\s*=\s*true", _strip_comments((LIVE / "dev/env.yaml").read_text()))
-    assert re.search(r"adopt_existing_service_account\s*=\s*false", _strip_comments((LIVE / "prd/env.yaml").read_text()))
+    assert "factory_hub_adopt_existing_sa" not in variables
+    assert "factory_hub_vm_sa_id" not in variables
+    for env in ENVS:
+        text = _strip_comments((LIVE / f"{env}/env.yaml").read_text())
+        assert "adopt_existing_service_account" not in text, env
+        vm = text[text.index("vm = {") :]
+        assert "service_account_id" not in vm[: vm.index("}")], f"{env}: vm.service_account_id was retired"
 
 
 def test_layer3_outputs_feed_layer5():
     outputs = {g[0]: b for g, b in _blocks((SECURITY / "outputs.tf").read_text(), r'output\s+"([^"]+)"')}
-    assert "factory_hub_sa_email" in outputs and "factory_hub_vm_sa_email" in outputs
-    assert "google_service_account.factory_hub_vm[0].email" in outputs["factory_hub_vm_sa_email"]
-    assert "google_service_account.factory_hub[0].email" in outputs["factory_hub_vm_sa_email"]
+    assert "factory_hub_sa_email" in outputs
+    assert "factory_hub_vm_sa_email" not in outputs
+    assert "google_service_account.factory_hub[0].email" in outputs["factory_hub_sa_email"]
 
 
 # ── layer 5: the unit ─────────────────────────────────────────────────────────────────────────
@@ -156,7 +141,7 @@ def test_unit_is_excluded_unless_scion_runs_a_terraform_managed_vm_hub(env: str)
     for literal in ("esm-dev-", "esm-prd-", '"scion-hub-'):
         assert literal not in code, f"{env}: literal {literal!r}"
     assert 'get_env("ESMERALDA_FACTORY_HUB_MEMBERS", "")' in code
-    assert "dependency.security.outputs.factory_hub_vm_sa_email" in code
+    assert "dependency.security.outputs.factory_hub_sa_email" in code
 
 
 def test_unit_is_identical_in_dev_and_prd():

@@ -103,7 +103,7 @@ runtime:
 
 `esmeralda catalog resolve` compiles the declarations into `catalog/.resolved/<env>.json`: `factory_agents` (owner team and cost centres, code, quota, explicit `allowed_payers`, template), `factory_identities` (one entry per `<team>/<agent>`: paying team, agent, owner team, service account id) and `factory_projects` (each team project with its billed team, default cost centre and agent → service account id), all empty unless the environment turns the factory on (`policy: { factory: { enabled: true } }` in `catalog/environments/<env>.yaml`, which `make test-guards` keeps equal to `"scion"` in `integrations.enabled`). Layer 3, the `llm-gateway` unit (allowed callers, workload = agent name), the `iap-egress` unit (`principal_teams`, `factory_agent_owners`) and `esmeralda factory` read that file, so adding an agent is one catalog file plus its template directory, and adding a paying team is one `factory` block in its `team.yaml`. Guard tests fail when an agent directory and its declaration don't match, when an owner team doesn't exist, or when a (team × agent) service account id is over 30 characters or not unique. The quotas are declared and compiled; the `llm-gateway` still applies one token quota per verified caller.
 
-The codes keep every id within GCP's 30-character limit (team code up to 6 characters, agent code up to 8; the resolver checks the full id per environment). The four agents of the first release also keep their earlier per-agent accounts (`legacy_service_account_id`: `sa-factory-{lead,builder,reviewer,dev-tester}-<env>`, billed to the owner team) until the hub cutover; `moved` blocks carried their Terraform addresses over, so live environments never recreated them.
+The codes keep every id within GCP's 30-character limit (team code up to 6 characters, agent code up to 8; the resolver checks the full id per environment).
 
 All agents share the [`esmeralda-rules`](../../../apps/factory/agents/_shared/skills/esmeralda-rules/SKILL.md) skill, which enforces public-repository hygiene, `uv run --frozen`, and verification gates.
 
@@ -212,18 +212,11 @@ With it on, layer 1 creates the factory project (`<prefix>-factory-<suffix>`), l
 
 For a single-node Scion Hub (`v0.4.0-preview.5+`) running inside or connected to your Esmeralda VPC:
 
-1. **Build the Esmeralda harness image** (locally with Docker, or in Cloud Build via `.cloudbuild/scion-gemini-cli.yaml`):
-   ```bash
-   docker build \
-     --build-arg BASE_IMAGE=localhost/scion/scion-gemini-cli:latest \
-     -t localhost/scion/scion-gemini-cli-esmeralda:latest \
-     apps/harnesses/scion-gemini-cli
-   ```
+1. **Build the Esmeralda harness, shell, and IAP proxy images** in Cloud Build (`uv run --frozen esmeralda build scion`, which runs `.cloudbuild/scion-gemini-cli.yaml` and `.cloudbuild/scion-hub-iap-proxy.yaml`) and deploy the hub with Terraform (`esmeralda apply layer-5-workloads/factories/scion-hub --env <env>`). The VM's startup script pulls the harness and shell images by digest, adds the internal Root CA, and tags `localhost/scion/scion-gemini-cli:{latest,<scion-version>}` and `localhost/scion/scion-base:{latest,<scion-version>}` automatically.
 2. **Configure fail-closed Hub defaults in the Scion Web UI** (full steps in [`integrations/scion/README.md`](../../../integrations/scion/README.md)):
    * Set **Default GCP Identity Mode** to **`Block`** (never `Passthrough`).
    * Set **Default Harness Config** to **`gemini-cli`** and **Default Model** to **`gemini-3.7-flash`**.
    * Create each team's Scion project (the slug in its `team.yaml` `factory.scion_project`); `esmeralda factory status` lists the missing ones.
-   * Point the Hub/broker `gemini-cli` harness-config `image` field at `localhost/scion/scion-gemini-cli-esmeralda:latest` and mount your environment's internal Root CA at `/etc/esmeralda/internal-ca.pem:ro`.
 3. **Sync the team projects from the catalog** with `esmeralda factory` (next section).
 4. **Optional — Enable internal MCP tools via Envoy:** run `python3 integrations/scion/mcp/mcp_oidc_proxy.py` inside the container and point Gemini CLI `mcpServers` at `http://127.0.0.1:8788/<service>/mcp` (see [`integrations/scion/mcp/README.md`](../../../integrations/scion/mcp/README.md)).
 5. **Optional — Enable GitHub App, triggers & Approved Commands:**
@@ -239,7 +232,7 @@ For a single-node Scion Hub (`v0.4.0-preview.5+`) running inside or connected to
      * *Harness-config restart note (`v0.4.0-preview.5`):* Restarting `scion-hub` re-syncs the global `gemini-cli` harness-config alias (`medium`) back to `gemini-3.6-flash`; keep `model: gemini-3.7-flash` explicitly set in agent templates (`scion-agent.yaml`) and update **Hub Resources → Harness Configs → `gemini-cli` → `config.yaml`** if agents launch without an explicit template model.
      * See [`integrations/scion/approved-commands/README.md`](../../../integrations/scion/approved-commands/README.md) for the full policy and workflow.
 
-For every step from an empty environment to a working hub (apply order, Shared VPC changes to the installer, image and Hub UI gotchas, verification and teardown), follow the **[6.2 Scion-on-VM Bootstrap Runbook](scion-bootstrap-runbook.md)**.
+For every step from an empty environment to a working hub (apply order, Terraform VM and IAP proxy setup, Hub UI steps, verification and teardown), follow the **[6.2 Scion-on-VM Bootstrap Runbook](scion-bootstrap-runbook.md)**.
 
 ### Sync the hub from the catalog
 

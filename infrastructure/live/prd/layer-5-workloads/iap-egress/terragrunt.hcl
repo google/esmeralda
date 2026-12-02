@@ -166,9 +166,6 @@ inputs = {
   identity_refs = merge(
     # layer-3-security:<name>_sa_email: the service accounts layer 3 creates.
     { for k, v in dependency.security.outputs : "layer-3-security:${k}" => v if can(regex("_sa_email$", k)) && v != null },
-    # layer-3-security:factory_<agent>_sa_email: the agent factory's legacy per-agent service accounts
-    # (catalog factory_agents; the dashes of the agent name become underscores).
-    { for name, email in try(dependency.security.outputs.factory_agent_emails, {}) : "layer-3-security:factory_${replace(name, "-", "_")}_sa_email" => email },
     # layer-3-security:factory_<team>_<agent>_sa_email: the (paying team x agent) service accounts.
     { for key, email in try(dependency.security.outputs.factory_identity_emails, {}) : "layer-3-security:factory_${replace(replace(key, "/", "_"), "-", "_")}_sa_email" => email },
     # agents/<name>:agent_identity_principal: each agent's Agent Identity principal (principal://).

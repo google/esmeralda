@@ -41,7 +41,7 @@ variable "network_tag" {
 }
 
 variable "hub_service_account_email" {
-  description = "Service account the hub VM runs as (layer-3 output factory_hub_vm_sa_email: tokenCreator on each factory agent SA, repository-scoped Artifact Registry reader, logging/monitoring/trace writer, logging/monitoring viewer on the factory project for the hub UI, no model or IAM admin role)."
+  description = "Service account the hub VM runs as (layer-3 output factory_hub_sa_email: tokenCreator on each factory agent SA, repository-scoped Artifact Registry reader, logging/monitoring/trace writer, logging/monitoring viewer on the factory project for the hub UI, no model or IAM admin role)."
   type        = string
 }
 

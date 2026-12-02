@@ -9,8 +9,6 @@
 #                                            factory in its own Scion project runs every agent as its
 #                                            own account for it, so principal_teams bills the team;
 #                                            the agent's owner team comes from the catalog.
-#   google_service_account.factory_agent     the legacy per-agent accounts of the first-release agents
-#                                            (sa-factory-<role>-<env>), kept until the hub cutover.
 #
 # Gated on var.enable_agent_factory (default false), so environments without the integration plan
 # zero changes. They exist to be named, attributable callers (e.g. of the llm-gateway proxy, through
@@ -23,7 +21,6 @@
 # sandboxes without keys.
 
 locals {
-  factory_agents     = var.enable_agent_factory ? var.factory_agents : {}
   factory_identities = var.enable_agent_factory ? var.factory_identities : {}
   factory_project_id = var.factory_project_id != "" ? var.factory_project_id : var.governance_project_id
 
@@ -34,10 +31,9 @@ locals {
     "roles/cloudtrace.agent",
   ]
   # Static keys (known at plan time); emails may be unknown until the accounts exist.
-  factory_agent_telemetry_members = merge(
-    { for k, _ in local.factory_identities : "identity/${k}" => "serviceAccount:${google_service_account.factory_identity[k].email}" },
-    { for k, _ in local.factory_agents : "agent/${k}" => "serviceAccount:${google_service_account.factory_agent[k].email}" },
-  )
+  factory_agent_telemetry_members = {
+    for k, _ in local.factory_identities : "identity/${k}" => "serviceAccount:${google_service_account.factory_identity[k].email}"
+  }
   factory_agent_telemetry_bindings = {
     for pair in setproduct(keys(local.factory_agent_telemetry_members), local.factory_agent_telemetry_roles) : "${pair[0]}/${pair[1]}" => {
       member = local.factory_agent_telemetry_members[pair[0]]
@@ -68,86 +64,12 @@ resource "google_service_account" "factory_identity" {
   }
 }
 
+# Optional SA-scoped token-minting binding so the factory hub SA (google_service_account.factory_hub,
+# factory_hub.tf) can mint short-lived per-agent credentials without static keys. Never granted to
+# Agent Runtime identities.
 resource "google_service_account_iam_member" "factory_identity_hub_token_creator" {
   for_each           = var.enable_agent_factory && var.factory_hub_sa_id != "" ? local.factory_identities : {}
   service_account_id = google_service_account.factory_identity[each.key].name
   role               = "roles/iam.serviceAccountTokenCreator"
   member             = "serviceAccount:${google_service_account.factory_hub[0].email}"
-}
-
-resource "google_service_account" "factory_agent" {
-  for_each     = var.enable_agent_factory ? local.factory_agents : {}
-  account_id   = each.value.account_id
-  display_name = "Esmeralda factory agent ${each.key}"
-  description  = substr("Factory agent ${each.key}, maintained by team ${each.value.owner_team}. ${each.value.description}", 0, 256)
-  project      = local.factory_project_id
-
-  lifecycle {
-    precondition {
-      condition     = var.factory_runtime == "vm"
-      error_message = "integrations.scion.runtime = ${var.factory_runtime} is not wired yet; only \"vm\" is. See infrastructure/modules/5-workloads/factories/scion-gke for the GKE path."
-    }
-  }
-}
-
-# Optional SA-scoped token-minting binding so the factory hub SA (google_service_account.factory_hub,
-# factory_hub.tf) can mint short-lived per-agent credentials without static keys. Never granted to
-# Agent Runtime identities.
-resource "google_service_account_iam_member" "factory_hub_token_creator" {
-  for_each           = var.enable_agent_factory && var.factory_hub_sa_id != "" ? local.factory_agents : {}
-  service_account_id = google_service_account.factory_agent[each.key].name
-  role               = "roles/iam.serviceAccountTokenCreator"
-  member             = "serviceAccount:${google_service_account.factory_hub[0].email}"
-}
-
-# The four agents of the first factory release were keyed by role (builder, reviewer, lead,
-# dev-tester); they keep their service accounts (same account ids) and bindings, only the addresses
-# move. Role keys that were never in a state are no-ops.
-moved {
-  from = google_service_account.factory_role_sa["builder"]
-  to   = google_service_account.factory_agent["esmeralda-builder"]
-}
-moved {
-  from = google_service_account.factory_role_sa["reviewer"]
-  to   = google_service_account.factory_agent["esmeralda-reviewer"]
-}
-moved {
-  from = google_service_account.factory_role_sa["lead"]
-  to   = google_service_account.factory_agent["esmeralda-lead"]
-}
-moved {
-  from = google_service_account.factory_role_sa["dev-tester"]
-  to   = google_service_account.factory_agent["esmeralda-dev-tester"]
-}
-moved {
-  from = google_service_account_iam_member.factory_hub_token_creator["builder"]
-  to   = google_service_account_iam_member.factory_hub_token_creator["esmeralda-builder"]
-}
-moved {
-  from = google_service_account_iam_member.factory_hub_token_creator["reviewer"]
-  to   = google_service_account_iam_member.factory_hub_token_creator["esmeralda-reviewer"]
-}
-moved {
-  from = google_service_account_iam_member.factory_hub_token_creator["lead"]
-  to   = google_service_account_iam_member.factory_hub_token_creator["esmeralda-lead"]
-}
-moved {
-  from = google_service_account_iam_member.factory_hub_token_creator["dev-tester"]
-  to   = google_service_account_iam_member.factory_hub_token_creator["esmeralda-dev-tester"]
-}
-moved {
-  from = google_service_account_iam_member.factory_hub_vm_token_creator["builder"]
-  to   = google_service_account_iam_member.factory_hub_vm_token_creator["esmeralda-builder"]
-}
-moved {
-  from = google_service_account_iam_member.factory_hub_vm_token_creator["reviewer"]
-  to   = google_service_account_iam_member.factory_hub_vm_token_creator["esmeralda-reviewer"]
-}
-moved {
-  from = google_service_account_iam_member.factory_hub_vm_token_creator["lead"]
-  to   = google_service_account_iam_member.factory_hub_vm_token_creator["esmeralda-lead"]
-}
-moved {
-  from = google_service_account_iam_member.factory_hub_vm_token_creator["dev-tester"]
-  to   = google_service_account_iam_member.factory_hub_vm_token_creator["esmeralda-dev-tester"]
 }

@@ -170,15 +170,6 @@
         "team": "platform"
       },
       {
-        "caller": "esmeralda-builder",
-        "cost_centers": [
-          "cc-platform"
-        ],
-        "principal": "layer-3-security:factory_esmeralda_builder_sa_email",
-        "principal_type": "service_account",
-        "team": "platform"
-      },
-      {
         "caller": "esmeralda-architect",
         "cost_centers": [
           "cc-esmeralda-contributors"
@@ -240,33 +231,6 @@
         "principal": "layer-3-security:factory_esmeralda_contributors_esmeralda_security_reviewer_sa_email",
         "principal_type": "service_account",
         "team": "esmeralda-contributors"
-      },
-      {
-        "caller": "esmeralda-dev-tester",
-        "cost_centers": [
-          "cc-platform"
-        ],
-        "principal": "layer-3-security:factory_esmeralda_dev_tester_sa_email",
-        "principal_type": "service_account",
-        "team": "platform"
-      },
-      {
-        "caller": "esmeralda-lead",
-        "cost_centers": [
-          "cc-ai-coe"
-        ],
-        "principal": "layer-3-security:factory_esmeralda_lead_sa_email",
-        "principal_type": "service_account",
-        "team": "ai-coe"
-      },
-      {
-        "caller": "esmeralda-reviewer",
-        "cost_centers": [
-          "cc-platform"
-        ],
-        "principal": "layer-3-security:factory_esmeralda_reviewer_sa_email",
-        "principal_type": "service_account",
-        "team": "platform"
       },
       {
         "caller": "test-vm",
@@ -423,8 +387,6 @@
         "cc-platform"
       ],
       "description": "Implements one upstream issue (or one slice of it) in the project's fork, runs the offline checks and opens the pull request on the fork.",
-      "legacy_principal": "layer-3-security:factory_esmeralda_builder_sa_email",
-      "legacy_service_account_id": "sa-factory-builder-dev",
       "owner_team": "platform",
       "quota": {
         "requests_per_minute": 60,
@@ -446,8 +408,6 @@
         "cc-platform"
       ],
       "description": "Runs live dev tests through the Scion approved commands only; holds no cloud credentials of its own.",
-      "legacy_principal": "layer-3-security:factory_esmeralda_dev_tester_sa_email",
-      "legacy_service_account_id": "sa-factory-dev-tester-dev",
       "owner_team": "platform",
       "quota": {
         "requests_per_minute": 40,
@@ -469,8 +429,6 @@
         "cc-ai-coe"
       ],
       "description": "Reads an upstream issue, plans and splits it, and dispatches the other factory agents (each with its own service account), then reports to the maintainers.",
-      "legacy_principal": "layer-3-security:factory_esmeralda_lead_sa_email",
-      "legacy_service_account_id": "sa-factory-lead-dev",
       "owner_team": "ai-coe",
       "quota": {
         "requests_per_minute": 90,
@@ -513,8 +471,6 @@
         "cc-platform"
       ],
       "description": "Reviews a pull request against its issue and the repository standards and writes a review draft; never approves or merges.",
-      "legacy_principal": "layer-3-security:factory_esmeralda_reviewer_sa_email",
-      "legacy_service_account_id": "sa-factory-reviewer-dev",
       "owner_team": "platform",
       "quota": {
         "requests_per_minute": 30,

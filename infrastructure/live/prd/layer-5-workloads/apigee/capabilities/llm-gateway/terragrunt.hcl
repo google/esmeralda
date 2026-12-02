@@ -16,8 +16,8 @@ locals {
   caller_refs = try(local.env.catalog_iap_egress.endpoints["llm-gateway"], [])
 
   # Agent factory integration (env.yaml integrations.enabled contains "scion"): each (team x agent)
-  # service account (and each legacy per-agent account) calls models too, recorded as the workload
-  # <agent name> and billed through principal_teams to the team that runs it.
+  # service account calls models too, recorded as the workload <agent name> and billed through
+  # principal_teams to the team that runs it.
   factory_enabled = contains(try(local.env.integrations.enabled, []), "scion")
 }
 
@@ -71,7 +71,6 @@ dependency "security" {
   config_path = "../../../../layer-3-security"
   mock_outputs = {
     test_vm_sa_email        = "sa-test-vm-mock@mock.iam.gserviceaccount.com"
-    factory_agent_emails    = {}
     factory_identity_emails = {}
   }
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
@@ -116,17 +115,15 @@ inputs = {
     }[ref]
   }
   # Service account callers (Google ID tokens): the test VM, for probes, and the agent factory's
-  # (team x agent) and legacy per-agent service accounts when the scion integration is enabled.
+  # (team x agent) service accounts when the scion integration is enabled.
   allowed_callers = compact(concat(
     [try(dependency.security.outputs.test_vm_sa_email, "")],
-    local.factory_enabled ? sort(values(try(dependency.security.outputs.factory_agent_emails, {}))) : [],
     local.factory_enabled ? sort(values(try(dependency.security.outputs.factory_identity_emails, {}))) : [],
   ))
   # Usage records name the agent (workload); the account says which team pays (principal_teams).
-  caller_workloads = local.factory_enabled ? merge(
-    { for agent, email in try(dependency.security.outputs.factory_agent_emails, {}) : email => agent },
-    { for key, email in try(dependency.security.outputs.factory_identity_emails, {}) : email => split("/", key)[1] },
-  ) : {}
+  caller_workloads = local.factory_enabled ? {
+    for key, email in try(dependency.security.outputs.factory_identity_emails, {}) : email => split("/", key)[1]
+  } : {}
   model_projects = [
     dependency.projects.outputs.cx_agents_project_id,
     dependency.projects.outputs.ai_coe_agents_project_id,
@@ -141,10 +138,10 @@ inputs = {
   caller_teams = local.factory_enabled ? {
     for principal, rows in {
       for row in try(local.env.catalog_attribution.principal_teams, []) :
-      lookup(merge(
-        { for name, email in try(dependency.security.outputs.factory_agent_emails, {}) : "layer-3-security:factory_${replace(name, "-", "_")}_sa_email" => email },
-        { for key, email in try(dependency.security.outputs.factory_identity_emails, {}) : "layer-3-security:factory_${replace(replace(key, "/", "_"), "-", "_")}_sa_email" => email },
-        ), row.principal, "") => {
+      lookup({
+        for key, email in try(dependency.security.outputs.factory_identity_emails, {}) :
+        "layer-3-security:factory_${replace(replace(key, "/", "_"), "-", "_")}_sa_email" => email
+        }, row.principal, "") => {
         team         = row.team
         cost_centers = row.cost_centers
         owner_team   = try(local.env.catalog_factory_agents[row.caller].owner_team, "")

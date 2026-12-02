@@ -7,7 +7,7 @@ Every agent runs inside an isolated Scion container with:
 - **One GCP identity per (team × agent) (`assign` mode):** in a team's Scion project each factory agent runs as that team's own service account for it (`fa-<team code>-<agent code>-<env>`, created by layer 3 from the catalog) via Scion's metadata server emulation — no static keys, no host-VM passthrough.
 - **Team-owned agents:** each agent is declared by the team that maintains it in `catalog/teams/<team>/factory/<agent>.yaml` (owner team, service account id, quota, allowed payers, template) and implemented in `apps/factory/agents/<agent>/`. "Factory" is the integration, not a team.
 - **One Scion project per team:** a team's project (`factory: { scion_project, short }` in its `team.yaml`) is the billing boundary: the team pays for every run there (the sample catalog declares `esmeralda-contributors`; a business team such as `cx` would declare `cx-factory`).
-- **Governed model traffic:** Gemini CLI routes Vertex AI requests through Esmeralda's Apigee `llm-gateway` (`GOOGLE_VERTEX_BASE_URL`), enforcing caller identity, token quotas per verified caller, and chargeback attribution to each agent's owner team.
+- **Governed model traffic:** Gemini CLI routes Vertex AI requests through Esmeralda's Apigee `llm-gateway` (`GOOGLE_VERTEX_BASE_URL`), enforcing caller identity, token quotas per verified caller, and chargeback attribution to the paying team (with FinOps reports joining each agent's owner team).
 - **Shared engineering guardrails:** the `esmeralda-rules` skill (`apps/factory/agents/_shared/skills/`) is published to the Hub Skill Bank and attached to every agent template.
 - **Human-in-the-loop gates:** upstream is read-only; a builder writes only a `scion/<agent>-<issue>` branch and a pull request on the project's own repository (a fork) with the GitHub App installation token, and nothing is merged or deployed to live environments without human approval.
 
@@ -43,7 +43,7 @@ A guard test (`tests/security/test_factory_identities.py`) fails when an agent d
 
 Scion templates describe the **job** (role, prompts, skills, limits), not the container runtime environment. Environment keys such as `image` are ignored in `scion-agent.yaml` by Scion `v0.4.0-preview.5+`.
 
-All agent templates declare `default_harness_config: gemini-cli` and `model: gemini-3.7-flash` (passed through verbatim by Scion `v0.4.0-preview.5` when an agent is launched without an explicit `--model` override). To use the Esmeralda custom image (`localhost/scion/scion-gemini-cli-esmeralda:latest`) with pre-installed `uv`, Python, and Esmeralda tooling, configure the `image` field (and default `model: gemini-3.7-flash`) on your Hub/broker `gemini-cli` harness-config (or override with `--image` when launching an agent).
+All agent templates declare `default_harness_config: gemini-cli` and `model: gemini-3.7-flash` (passed through verbatim by Scion `v0.4.0-preview.5` when an agent is launched without an explicit `--model` override). On the Terraform-managed hub (`factories/scion-hub`), `converge.sh` pulls the Cloud Build harness image by digest, adds the internal Root CA, and tags it as `localhost/scion/scion-gemini-cli:latest` and `:<scion-version>`, so the stock `gemini-cli` harness-config uses it automatically.
 
 ## Scion Hub UI Setup (GCP Identity & Assign Mode)
 
@@ -56,7 +56,6 @@ Before syncing or starting any agent, configure the Hub in the Scion Web UI so a
    - Click **Save**.
 2. **Project creation:** Create each team's project (slug = its `team.yaml` `factory.scion_project`) with **Workspace Type = Git Repository**, **Workspace Mode = Clone per agent**, and leave **GitHub Token** blank for the read-only default.
 3. **Agents' GCP service accounts, only if `sync` can't register them:** Scion User Access Tokens (`scion_pat_...`) intentionally cannot register GCP service accounts (`gcp_service_account:manage` is kept for interactive admin sessions), so with `--auth tunnel` `esmeralda factory sync` reports the accounts it could not register. Add each in **Project Settings → Project Resources → GCP Service Accounts** (scroll the tabs right with `>` if needed): **Add Service Account** with its email (`fa-<team code>-<agent code>-<env>@<factory-project-id>.iam.gserviceaccount.com`, for example `fa-ec-arch-dev@...`; the list is `catalog/.resolved/<env>.json` `factory_projects.<project>.agents`) and GCP project (`<factory-project-id>`). Then run `sync` again: it verifies them (the hub's service account holds `roles/iam.serviceAccountTokenCreator` on each, granted by layer 3) and sets **Assign Service Account** with the team's lead account as default.
-4. **Harness image (`v0.4.0-preview.5`):** Point the `gemini-cli` harness-config (`config.yaml` → `image`) at the derived Esmeralda image (`localhost/scion/scion-gemini-cli-esmeralda:latest`), since Scion `v0.4.0-preview.5` reads container images from the harness-config rather than `scion-agent.yaml`.
 
 ## Quick Start
 

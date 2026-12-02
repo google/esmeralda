@@ -75,7 +75,6 @@ dependency "security" {
     envoy_sa_email          = "sa-esmeralda-envoy-mock@mock.iam.gserviceaccount.com"
     test_vm_sa_email        = "sa-test-vm-mock@mock.iam.gserviceaccount.com"
     mcp_invoker_sa_email    = "sa-mcp-invoker-mock@mock.iam.gserviceaccount.com"
-    factory_agent_emails    = {}
     factory_identity_emails = {}
   }
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
@@ -235,10 +234,10 @@ inputs = {
   caller_teams = local.factory_enabled ? {
     for principal, rows in {
       for row in try(local.env_vars.locals.catalog_attribution.principal_teams, []) :
-      lower(lookup(merge(
-        { for name, email in try(dependency.security.outputs.factory_agent_emails, {}) : "layer-3-security:factory_${replace(name, "-", "_")}_sa_email" => email },
-        { for key, email in try(dependency.security.outputs.factory_identity_emails, {}) : "layer-3-security:factory_${replace(replace(key, "/", "_"), "-", "_")}_sa_email" => email },
-        ), row.principal, "")) => {
+      lower(lookup({
+        for key, email in try(dependency.security.outputs.factory_identity_emails, {}) :
+        "layer-3-security:factory_${replace(replace(key, "/", "_"), "-", "_")}_sa_email" => email
+        }, row.principal, "")) => {
         team         = row.team
         cost_centers = row.cost_centers
         owner_team   = try(local.env_vars.locals.catalog_factory_agents[row.caller].owner_team, "")

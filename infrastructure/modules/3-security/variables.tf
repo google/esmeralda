@@ -126,13 +126,13 @@ variable "enable_unregistered_probe" {
 }
 
 variable "enable_agent_factory" {
-  description = "When true, provision one GCP Service Account per agent factory agent (var.factory_agents) in the factory project (env.yaml integrations.enabled contains \"scion\")."
+  description = "When true, provision one GCP Service Account per (paying team x agent) (var.factory_identities) in the factory project (env.yaml integrations.enabled contains \"scion\")."
   type        = bool
   default     = false
 }
 
 variable "factory_hub_sa_id" {
-  description = "Account ID of the agent factory hub's service account (env.yaml integrations.scion.hub.service_account_id). Layer 3 creates it in the factory project (or adopts it, see factory_hub_adopt_existing_sa) and grants it roles/iam.serviceAccountTokenCreator on each factory agent SA. Empty: no hub account, no bindings."
+  description = "Account ID of the agent factory hub's service account (env.yaml integrations.scion.hub.service_account_id). Layer 3 creates it in the factory project and grants it roles/iam.serviceAccountTokenCreator on each factory agent SA. Empty: no hub account, no bindings."
   type        = string
   default     = ""
 
@@ -142,50 +142,10 @@ variable "factory_hub_sa_id" {
   }
 }
 
-variable "factory_hub_adopt_existing_sa" {
-  description = "Import the hub service account instead of creating it, for an environment whose hub account an out-of-band install already created (one time; a no-op once it is in the state). Never set for a new environment."
-  type        = bool
-  default     = false
-}
-
-variable "factory_hub_vm_sa_id" {
-  description = "Account ID the Terraform-managed hub VM runs as (env.yaml integrations.scion.hub.vm.service_account_id). Empty or equal to factory_hub_sa_id: the hub account. Different: a second account with the same grants, for a second hub next to the first (a test or a blue/green cutover)."
-  type        = string
-  default     = ""
-
-  validation {
-    condition     = var.factory_hub_vm_sa_id == "" || can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", var.factory_hub_vm_sa_id))
-    error_message = "factory_hub_vm_sa_id must be a service account ID (6-30 chars, lower case, digits, hyphens), not an email."
-  }
-}
-
 variable "factory_project_id" {
   description = "Optional project ID where factory agent service accounts are created when enable_agent_factory is true. Defaults to governance_project_id when empty."
   type        = string
   default     = ""
-}
-
-variable "factory_agents" {
-  description = "Legacy per-agent service accounts of the first-release factory agents (catalog factory_agents legacy_service_account_id), kept until the hub cutover: agent name => account_id (with the environment suffix), owner_team, description."
-  type = map(object({
-    account_id  = string
-    owner_team  = string
-    description = string
-  }))
-  default = {}
-
-  validation {
-    condition = alltrue([
-      for name, agent in var.factory_agents :
-      can(regex("^[a-z][a-z0-9-]{0,62}$", name)) && can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", agent.account_id))
-    ])
-    error_message = "factory_agents keys must be catalog names and account_id valid GCP service account ids (6-30 characters)."
-  }
-
-  validation {
-    condition     = length(distinct([for agent in values(var.factory_agents) : agent.account_id])) == length(var.factory_agents)
-    error_message = "factory_agents account_id values must be unique (one service account per agent)."
-  }
 }
 
 variable "factory_identities" {
@@ -219,7 +179,7 @@ variable "factory_run_service_agent" {
 }
 
 variable "factory_agent_telemetry" {
-  description = "Agent factory telemetry (env.yaml integrations.scion.hub.vm.agent_telemetry): each factory agent account gets logging.logWriter, monitoring.metricWriter and cloudtrace.agent on the factory project (sciontool exports the agent's logs, metrics and traces as the agent), and the hub accounts get logging.viewer and monitoring.viewer there (the hub UI's Logs and Metrics tabs). Only when enable_agent_factory."
+  description = "Agent factory telemetry (env.yaml integrations.scion.hub.vm.agent_telemetry): each factory agent account gets logging.logWriter, monitoring.metricWriter and cloudtrace.agent on the factory project (sciontool exports the agent's logs, metrics and traces as the agent), and the hub account gets logging.viewer and monitoring.viewer there (the hub UI's Logs and Metrics tabs). Only when enable_agent_factory."
   type        = bool
   default     = true
 }

@@ -51,14 +51,6 @@ EXPECTED_OWNERS = {
     "esmeralda-dev-tester": "platform",
     "esmeralda-mcp-builder": "ai-coe",
 }
-# The service accounts that existed before agents were team-owned keep their account ids (no
-# recreation in live environments): role key of the old address -> (agent, account id prefix).
-LEGACY_ROLE_SAS = {
-    "builder": ("esmeralda-builder", "sa-factory-builder"),
-    "reviewer": ("esmeralda-reviewer", "sa-factory-reviewer"),
-    "lead": ("esmeralda-lead", "sa-factory-lead"),
-    "dev-tester": ("esmeralda-dev-tester", "sa-factory-dev-tester"),
-}
 ENVS = ("dev", "prd")
 
 
@@ -156,7 +148,7 @@ def _enabled(env: str) -> resolver.Resolved:
 @pytest.mark.parametrize("env", ENVS)
 def test_every_team_agent_pair_has_a_valid_unique_service_account(env: str):
     """One account per (team with a Scion project x agent it may pay for): fa-<team>-<agent>-<env>,
-    a valid GCP id (<= 30 characters) and unique, legacy accounts included."""
+    a valid GCP id (<= 30 characters) and unique."""
     resolved = _enabled(env)
     identities = resolver.compile_factory_identities(resolved)
     teams = [t for t, p in resolved.document["profiles"].items() if (p.get("factory") or {}).get("scion_project")]
@@ -165,8 +157,6 @@ def test_every_team_agent_pair_has_a_valid_unique_service_account(env: str):
                 if t in (agent.get("allowed_payers") or resolver._internal_teams(resolved.teams))}
     assert set(identities) == expected
     ids = [i["service_account_id"] for i in identities.values()]
-    ids += [a["legacy_service_account_id"] for a in resolver.compile_factory_agents(resolved).values()
-            if a.get("legacy_service_account_id")]
     assert len(ids) == len(set(ids)), "service account ids must be unique"
     for account_id in ids:
         assert re.fullmatch(r"[a-z][a-z0-9-]{4,28}[a-z0-9]", account_id), account_id
@@ -177,13 +167,11 @@ def test_every_team_agent_pair_has_a_valid_unique_service_account(env: str):
         assert identity["principal"] == catalog.factory_identity_ref(team, agent)
 
 
-def test_legacy_role_service_accounts_keep_their_ids():
-    """The 4 first-release SAs keep their account ids, so live environments never recreate them."""
+def test_legacy_role_service_accounts_are_retired():
+    """The first-release sa-factory-* accounts are retired from the catalog declarations."""
     declared = _catalog_declarations()
-    for _, (agent, prefix) in LEGACY_ROLE_SAS.items():
-        assert declared[agent][2]["legacy_service_account_id"] == prefix
-    legacy = {n for n, (_, _, d) in declared.items() if d.get("legacy_service_account_id")}
-    assert legacy == {agent for agent, _ in LEGACY_ROLE_SAS.values()}, "only the first-release agents keep one"
+    for name, (_, path, doc) in declared.items():
+        assert "legacy_service_account_id" not in doc, f"{path}: legacy_service_account_id was retired ({name})"
 
 
 def test_teams_registry_retires_factory_and_adds_architecture_security_and_contributors():
@@ -229,8 +217,8 @@ def test_external_sources_may_not_declare_factory_agents():
 
 
 @pytest.mark.parametrize("env", ENVS)
-def test_team_agent_accounts_bill_the_paying_team_and_legacy_ones_the_owner(env: str):
-    """principal_teams: each (team x agent) SA -> the paying team; legacy SAs -> the owner team."""
+def test_team_agent_accounts_bill_the_paying_team(env: str):
+    """principal_teams: each (team x agent) SA -> the paying team; no legacy SAs remain."""
     resolved = _enabled(env)
     rows = {row["principal"]: row for row in resolver.compile_attribution(resolved)["principal_teams"]}
     for key, identity in resolver.compile_factory_identities(resolved).items():
@@ -246,26 +234,22 @@ def test_team_agent_accounts_bill_the_paying_team_and_legacy_ones_the_owner(env:
         assert agent["quota"]["tokens_per_minute"] > 0
         internal = resolver._internal_teams(resolved.teams)
         assert agent["allowed_payers"] == internal
-        if agent.get("legacy_principal"):
-            assert rows[agent["legacy_principal"]]["team"] == EXPECTED_OWNERS[name]
-            assert agent["legacy_service_account_id"].endswith(f"-{env}")
+        assert "legacy_principal" not in agent and "legacy_service_account_id" not in agent
 
 
 def test_factory_refs_match_the_iap_egress_mapping():
     """The principal references are what the iap-egress units build from the L3 map outputs."""
-    assert catalog.factory_agent_ref("esmeralda-builder") == "layer-3-security:factory_esmeralda_builder_sa_email"
     assert catalog.factory_identity_ref("esmeralda-contributors", "esmeralda-security-reviewer") == (
         "layer-3-security:factory_esmeralda_contributors_esmeralda_security_reviewer_sa_email"
     )
     pattern = re.compile(r"^[a-z0-9_./-]+:[a-z0-9_]+$")  # iap-egress ref_pattern: unresolved refs fail the plan
     for name in EXPECTED_OWNERS:
-        assert pattern.match(catalog.factory_agent_ref(name))
         assert pattern.match(catalog.factory_identity_ref("esmeralda-contributors", name))
-    legacy = '"layer-3-security:factory_${replace(name, "-", "_")}_sa_email" => email'
     pairs = '"layer-3-security:factory_${replace(replace(key, "/", "_"), "-", "_")}_sa_email" => email'
     for env in LIVE_ENVS:
         code = (LIVE / env / "layer-5-workloads/iap-egress/terragrunt.hcl").read_text()
-        assert legacy in code and pairs in code, env
+        assert pairs in code, env
+        assert "factory_agent_emails" not in code, env
         assert "dependency.security.outputs.factory_identity_emails" in code, env
         assert "factory_agent_owners = [" in code, env
 
@@ -282,14 +266,12 @@ def test_enable_agent_factory_defaults_to_false_and_gates_every_resource():
     assert re.search(r'\bdefault\s*=\s*""', variables["factory_hub_sa_id"])
     assert "factory_project_id" in variables
     assert re.search(r'\bdefault\s*=\s*""', variables["factory_project_id"])
-    assert "factory_agents" in variables and "factory_roles" not in variables
+    assert "factory_agents" not in variables and "factory_roles" not in variables
 
     resources = _tf_blocks(FACTORY_TF.read_text(), "resource")
     assert {(rtype, name) for rtype, name, _ in resources} == {
         ("google_service_account", "factory_identity"),
         ("google_service_account_iam_member", "factory_identity_hub_token_creator"),
-        ("google_service_account", "factory_agent"),
-        ("google_service_account_iam_member", "factory_hub_token_creator"),
         ("google_project_iam_member", "factory_agent_telemetry"),
     }
 
@@ -301,14 +283,12 @@ def test_enable_agent_factory_defaults_to_false_and_gates_every_resource():
         ), f"{rtype}.{name} is not gated on var.enable_agent_factory ? ... : {{}}"
 
     bindings = {name: body for rtype, name, body in resources if rtype == "google_service_account_iam_member"}
-    for name, target in (("factory_hub_token_creator", "factory_agent"),
-                         ("factory_identity_hub_token_creator", "factory_identity")):
-        body = bindings[name]
-        assert 'var.factory_hub_sa_id != ""' in body
-        assert 'role               = "roles/iam.serviceAccountTokenCreator"' in body
-        assert f"google_service_account.{target}[each.key].name" in body
-        # The member is the Terraform-managed hub account (factory_hub.tf), never a hand-built email string.
-        assert 'member             = "serviceAccount:${google_service_account.factory_hub[0].email}"' in body
+    body = bindings["factory_identity_hub_token_creator"]
+    assert 'var.factory_hub_sa_id != ""' in body
+    assert 'role               = "roles/iam.serviceAccountTokenCreator"' in body
+    assert "google_service_account.factory_identity[each.key].name" in body
+    # The member is the Terraform-managed hub account (factory_hub.tf), never a hand-built email string.
+    assert 'member             = "serviceAccount:${google_service_account.factory_hub[0].email}"' in body
     assert "factory_identities" in variables
 
 
@@ -332,35 +312,23 @@ def test_agent_accounts_only_write_telemetry_to_the_factory_project():
     body = {name: b for rtype, name, b in _tf_blocks(FACTORY_TF.read_text(), "resource")}["factory_agent_telemetry"]
     assert "var.enable_agent_factory && var.factory_agent_telemetry ?" in body
     assert "project  = local.factory_project_id" in body
-    # Both kinds of agent account (team x agent, and the legacy per-agent ones) export as themselves.
     assert "google_service_account.factory_identity[k].email" in code
-    assert "google_service_account.factory_agent[k].email" in code
     for env in ("dev", "prd"):
         unit = (REPO_ROOT / f"infrastructure/live/{env}/layer-3-security/terragrunt.hcl").read_text()
         assert "factory_agent_telemetry = try(local.factory_hub.vm.agent_telemetry, true)" in unit
 
 
-def test_legacy_role_addresses_move_instead_of_being_destroyed():
-    """moved blocks carry the role-keyed addresses to the agent-keyed ones (no destroy in live envs)."""
-    code = _strip_comments(FACTORY_TF.read_text())
-    for role, (agent, _) in LEGACY_ROLE_SAS.items():
-        for resource, old in (
-            ("google_service_account.factory_agent", "google_service_account.factory_role_sa"),
-            ("google_service_account_iam_member.factory_hub_token_creator",
-             "google_service_account_iam_member.factory_hub_token_creator"),
-        ):
-            assert re.search(
-                rf'moved\s*\{{\s*from\s*=\s*{re.escape(old)}\["{role}"\]\s*to\s*=\s*{re.escape(resource)}\["{agent}"\]',
-                code,
-            ), f"missing moved block {old}[{role!r}] -> {resource}[{agent!r}]"
-
-
 def test_factory_outputs_match_contract():
     outputs = {name: body for _, name, body in _tf_blocks(OUTPUTS_TF.read_text(), "output")}
-    assert "factory_agent_emails" in outputs
-    assert "google_service_account.factory_agent" in outputs["factory_agent_emails"]
     assert "google_service_account.factory_identity" in outputs["factory_identity_emails"]
-    for retired in ("factory_role_sa_emails", "factory_builder_sa_email", "factory_lead_sa_email"):
+    assert "factory_hub_sa_email" in outputs
+    for retired in (
+        "factory_agent_emails",
+        "factory_hub_vm_sa_email",
+        "factory_role_sa_emails",
+        "factory_builder_sa_email",
+        "factory_lead_sa_email",
+    ):
         assert retired not in outputs
 
 
@@ -470,20 +438,21 @@ def test_factory_units_derive_the_toggle_from_integrations(env: str):
 
     sec = _strip_comments((LIVE / env / "layer-3-security/terragrunt.hcl").read_text())
     assert "try(local.env_vars.locals.integrations.scion.hub, {})" in sec
-    assert 'factory_hub_sa_id = try(local.factory_hub.service_account_id, "")' in sec
+    assert 'factory_hub_sa_id         = try(local.factory_hub.service_account_id, "")' in sec or 'factory_hub_sa_id = try(local.factory_hub.service_account_id, "")' in sec
     assert ".iam.gserviceaccount.com" not in sec, "layer 3 creates the hub account; never hand-build its email"
     assert "integrations.scion.runtime" in sec and "integrations.scion.roles" not in sec
-    assert "local.env_vars.locals.catalog_factory_agents" in sec
     assert "local.env_vars.locals.catalog_factory_identities" in sec
 
     gw = _strip_comments((LIVE / env / "layer-5-workloads/apigee/capabilities/llm-gateway/terragrunt.hcl").read_text())
-    assert "local.factory_enabled ? sort(values(try(dependency.security.outputs.factory_agent_emails, {}))) : []" in gw
-    assert "for agent, email in try(dependency.security.outputs.factory_agent_emails, {}) : email => agent" in gw
     identities = "try(dependency.security.outputs.factory_identity_emails, {})"
     assert f"local.factory_enabled ? sort(values({identities})) : []" in gw
     assert f'for key, email in {identities} : email => split("/", key)[1]' in gw
-    assert "factory_agent_emails    = {}" in gw, "mock the outputs so fresh envs plan"
+    assert "factory_agent_emails" not in gw, "legacy per-agent SAs were retired"
     assert "factory_identity_emails = {}" in gw, "mock the outputs so fresh envs plan"
+
+    envoy = _strip_comments((LIVE / env / "layer-5-workloads/gateways/envoy/terragrunt.hcl").read_text())
+    assert "factory_agent_emails" not in envoy, "legacy per-agent SAs were retired"
+    assert "factory_identity_emails = {}" in envoy, "mock the outputs so fresh envs plan"
 
 
 def test_retired_sandbox_identity_is_gone_and_runtime_is_validated():

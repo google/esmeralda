@@ -7,12 +7,7 @@
 # factories/scion-hub only consumes its email.
 #
 #   google_service_account.factory_hub     var.factory_hub_sa_id (integrations.scion.hub.service_account_id):
-#                                          THE hub account. var.factory_hub_adopt_existing_sa imports an
-#                                          account an earlier out-of-band install created (one time, then
-#                                          a no-op), instead of creating it.
-#   google_service_account.factory_hub_vm  var.factory_hub_vm_sa_id (integrations.scion.hub.vm.service_account_id),
-#                                          only when it differs from the hub account: a second hub next to
-#                                          the first (a test, or a blue/green cutover) with the same grants.
+#                                          the hub VM's service account, created and owned by Terraform.
 #
 # Least privilege compared with the upstream single-node installer (scripts/single-node-vm/deploy.sh):
 #   - logging.logWriter, monitoring.metricWriter, cloudtrace.agent: kept (hub logs, metrics, traces).
@@ -31,9 +26,6 @@
 
 locals {
   factory_hub_enabled = var.enable_agent_factory && var.factory_hub_sa_id != ""
-  factory_hub_vm_separate = (
-    local.factory_hub_enabled && var.factory_hub_vm_sa_id != "" && var.factory_hub_vm_sa_id != var.factory_hub_sa_id
-  )
 
   factory_hub_project_roles = concat(
     [
@@ -46,23 +38,9 @@ locals {
     var.factory_agent_telemetry ? ["roles/logging.viewer", "roles/monitoring.viewer"] : [],
   )
 
-  # Static keys (known at plan time); values may be unknown until the accounts exist.
-  factory_hub_members = merge(
-    local.factory_hub_enabled ? { hub = "serviceAccount:${google_service_account.factory_hub[0].email}" } : {},
-    local.factory_hub_vm_separate ? { hub_vm = "serviceAccount:${google_service_account.factory_hub_vm[0].email}" } : {},
-  )
-  factory_hub_member_keys = concat(
-    local.factory_hub_enabled ? ["hub"] : [],
-    local.factory_hub_vm_separate ? ["hub_vm"] : [],
-  )
-}
-
-# One-time adoption of a hub account created out of band (e.g. by Scion's own installer); a no-op
-# once it is in the state. Never needed for a new environment, where Terraform creates it.
-import {
-  for_each = local.factory_hub_enabled && var.factory_hub_adopt_existing_sa ? toset(["hub"]) : toset([])
-  to       = google_service_account.factory_hub[0]
-  id       = "projects/${local.factory_project_id}/serviceAccounts/${var.factory_hub_sa_id}@${local.factory_project_id}.iam.gserviceaccount.com"
+  # Static keys (known at plan time); values may be unknown until the account exists.
+  factory_hub_members     = local.factory_hub_enabled ? { hub = "serviceAccount:${google_service_account.factory_hub[0].email}" } : {}
+  factory_hub_member_keys = local.factory_hub_enabled ? ["hub"] : []
 }
 
 resource "google_service_account" "factory_hub" {
@@ -73,21 +51,11 @@ resource "google_service_account" "factory_hub" {
   project      = local.factory_project_id
 
   lifecycle {
-    # An adopted account keeps the name and description its installer gave it.
-    ignore_changes = [display_name, description]
     precondition {
       condition     = var.factory_runtime == "vm"
       error_message = "integrations.scion.runtime = ${var.factory_runtime} is not wired yet; only \"vm\" is. See infrastructure/modules/5-workloads/factories/scion-gke for the GKE path."
     }
   }
-}
-
-resource "google_service_account" "factory_hub_vm" {
-  count        = local.factory_hub_vm_separate ? 1 : 0
-  account_id   = var.factory_hub_vm_sa_id
-  display_name = "Esmeralda agent factory hub VM (${var.environment})"
-  description  = "Runs a second agent factory hub VM next to the hub account's (test or blue/green cutover); same grants as the hub account."
-  project      = local.factory_project_id
 }
 
 resource "google_project_iam_member" "factory_hub" {
@@ -100,21 +68,6 @@ resource "google_project_iam_member" "factory_hub" {
   project = local.factory_project_id
   role    = each.value.role
   member  = each.value.member
-}
-
-# Assign mode for the second hub (the hub account's bindings are factory_hub_token_creator).
-resource "google_service_account_iam_member" "factory_hub_vm_token_creator" {
-  for_each           = local.factory_hub_vm_separate ? local.factory_agents : {}
-  service_account_id = google_service_account.factory_agent[each.key].name
-  role               = "roles/iam.serviceAccountTokenCreator"
-  member             = "serviceAccount:${google_service_account.factory_hub_vm[0].email}"
-}
-
-resource "google_service_account_iam_member" "factory_identity_hub_vm_token_creator" {
-  for_each           = local.factory_hub_vm_separate ? local.factory_identities : {}
-  service_account_id = google_service_account.factory_identity[each.key].name
-  role               = "roles/iam.serviceAccountTokenCreator"
-  member             = "serviceAccount:${google_service_account.factory_hub_vm[0].email}"
 }
 
 # Repository-scoped pulls from this env's layer-0 repository: the hub VM pulls the harness image (by

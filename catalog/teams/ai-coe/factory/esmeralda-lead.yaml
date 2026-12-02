@@ -11,9 +11,6 @@ owner_team: ai-coe
 # Agent code in service account ids: each team that runs the factory gets
 # fa-<team code>-lead-<env> for this agent (billed to that team).
 short: lead
-# The agent's first-release service account (sa-factory-lead-<env>), kept until the hub cutover;
-# billed to the owner team.
-legacy_service_account_id: sa-factory-lead
 quota: { tokens_per_minute: 200000, requests_per_minute: 90 }
 runtime:
   scion:

@@ -253,11 +253,6 @@
         "description": {"type": "string", "minLength": 1, "maxLength": 1024},
         "owner_team": {"$ref": "#/$defs/name", "description": "Team that maintains the agent; reports join the agent name to it (factory_agent_owners)."},
         "short": {"type": "string", "pattern": "^[a-z][a-z0-9]{0,7}$", "description": "Agent code in service account ids (fa-<team code>-<agent code>-<env>, at most 30 characters, checked per environment)."},
-        "legacy_service_account_id": {
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9-]{4,24}[a-z0-9]$",
-          "description": "Transitional: a first-release per-agent service account (<id>-<env>) kept until the hub cutover, billed to the owner team."
-        },
         "quota": {
           "description": "Model quota declared for the agent's service account at the llm-gateway (declared and compiled; the llm-gateway still enforces one quota per verified caller).",
           "type": "object",
@@ -299,7 +294,6 @@
         "description": true,
         "owner_team": true,
         "short": true,
-        "legacy_service_account_id": true,
         "quota": true,
         "allowed_payers": true,
         "runtime": true,

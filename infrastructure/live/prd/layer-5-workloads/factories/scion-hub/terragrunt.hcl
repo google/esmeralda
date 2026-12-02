@@ -66,8 +66,8 @@ dependency "networking" {
 dependency "security" {
   config_path = "../../../layer-3-security"
   mock_outputs = {
-    factory_hub_vm_sa_email = "hub-mock@mock.iam.gserviceaccount.com"
-    internal_ca_cert_pem         = ""
+    factory_hub_sa_email = "hub-mock@mock.iam.gserviceaccount.com"
+    internal_ca_cert_pem = ""
   }
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
   mock_outputs_merge_strategy_with_state  = "shallow"
@@ -82,7 +82,7 @@ inputs = {
   hub_name                  = try(local.vm.name, "factory")
   subnet_id                 = dependency.networking.outputs.factory_subnet_id
   network_tag               = try(local.scion.hub.network_tag, "factory-hub")
-  hub_service_account_email = dependency.security.outputs.factory_hub_vm_sa_email
+  hub_service_account_email = dependency.security.outputs.factory_hub_sa_email
 
   machine_type         = try(local.vm.machine_type, "e2-standard-4")
   boot_disk_gb         = try(local.vm.boot_disk_gb, 50)
