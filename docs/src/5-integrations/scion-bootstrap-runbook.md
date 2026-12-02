@@ -242,10 +242,15 @@ Reload the browser page (`F5`) after saving so the front-end refreshes its featu
 The rest of each team project comes from the catalog.
 
 1. **Register the team's GCP service accounts (required when authenticating with a Scion token):** Scion User Access Tokens (`scion_pat_...`) intentionally cannot register new GCP service accounts (`gcp_service_account:manage` is restricted to interactive admin sessions). In **Project Settings → Project Resources → GCP Service Accounts** (scroll the resource tabs right with `>` if needed), click **+ Register Existing** for each of the team's agent accounts (`fa-<team code>-<agent code>-<env>@<factory-project-id>.iam.gserviceaccount.com`, GCP project `<factory-project-id>`), then click **Verify** on each. Verification succeeds only after layer 3 has granted the hub's account `roles/iam.serviceAccountTokenCreator` on each account.
-2. **Create a short-lived Scion User Access Token** (until the IAP programmatic OAuth client is configured; see [6.1](scion-factory.md#sync-the-hub-from-the-catalog)): in **Profile → Access Tokens**, select the team project, pick a short expiration (e.g. 1–7 days), and grant:
-   * **Read scopes (for `status` and `sync --dry-run`):** `project:list`, `project:read`, `gcp_service_account:list`, `gcp_service_account:read`, `template:list`, `template:read`, `skill:list`, `skill:read`, `agent:list`, `agent:read`.
-   * **Write scopes (add for `sync`):** `project:update`, `gcp_service_account:verify`, `gcp_service_account:assign`, `template:create`, `template:update` (or `template:manage`), `skill:create`, `skill:update` (or `skill:manage`). *(Project env vars use `project:read`/`project:update`; there is no separate `env:*` scope.)*
-   * **Debugging scope (add for `factory conversations`, section 7):** `inbox:read`, to read the project's conversations and your hub notifications. `factory logs` works with the read scopes above.
+2. **Create a short-lived Scion User Access Token** (until the IAP programmatic OAuth client is configured; see [6.1](scion-factory.md#sync-the-hub-from-the-catalog)): in **Profile → Access Tokens**, select the team project, pick a short expiration (e.g. 1–7 days), and grant one of the minimal scope sets below (verified against Scion `v0.4.0-preview.5`):
+   * **Read-only (`status`, `sync --dry-run`, `logs`, `conversations`):** `project:list`, `project:read`, `gcp_service_account:list`, `gcp_service_account:read`, `template:list`, `template:read`, `skill:list`, `skill:read`, `agent:list`, `agent:read`, `inbox:read`.
+   * **Full CLI operator (`sync`, `start --role baseline`, `logs`, `conversations`, cleanup — 13 checkboxes using Scion's umbrella aliases):**
+     * **Umbrella aliases (3):** `agent:manage` (`create`/`delete`/`lifecycle`/`list`/`message`/`read`), `template:manage` (`create`/`delete`/`list`/`read`/`update`), `skill:manage` (`create`/`delete`/`list`/`read`/`register`/`update`). *(`project:manage` is not an umbrella alias — it only manages project membership and is not needed.)*
+     * **Project (3):** `project:list`, `project:read`, `project:update` *(project env vars use `project:read`/`project:update`; there is no separate `env:*` scope)*.
+     * **Service accounts (4):** `gcp_service_account:list`, `gcp_service_account:read`, `gcp_service_account:verify`, `gcp_service_account:assign`.
+     * **Harness config (2):** `harness_config:list`, `harness_config:read` *(required for User Access Tokens to create `baseline` agents via `factory start`)*.
+     * **Inbox (1):** `inbox:read` *(for `factory conversations` and hub notifications, section 7)*.
+     * **Optional (+1, for `factory look` live terminal capture):** `agent:attach` *(not included in `agent:manage`)*.
    * Save it in your user-local env file (`~/.config/esmeralda/env`, never in the repository) as `ESMERALDA_SCION_HUB_TOKEN=scion_pat_...`.
 3. **Preview, sync, and verify zero drift:**
 
