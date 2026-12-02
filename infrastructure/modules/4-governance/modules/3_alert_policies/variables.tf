@@ -64,6 +64,20 @@ variable "alert_on_unattributed_usage" {
   default     = true
 }
 
+variable "factory_hourly_budget_enabled" {
+  type        = bool
+  description = "Create the agent factory hourly budget alert (an hourly budget is set; modules/4_finops_analytics runs the check)"
+  default     = false
+  nullable    = false
+}
+
+variable "factory_budget_marker" {
+  type        = string
+  description = "Text the factory hourly spend scheduled query puts in its error message when a team is over budget"
+  default     = "ESMERALDA_FACTORY_BUDGET_EXCEEDED"
+  nullable    = false
+}
+
 variable "usage_metric_resource_types" {
   type = list(string)
   default = [

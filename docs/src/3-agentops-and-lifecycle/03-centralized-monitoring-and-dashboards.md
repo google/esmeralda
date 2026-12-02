@@ -164,7 +164,7 @@ To send this telemetry through an OpenTelemetry Collector instead, deploy the co
 **In Esmeralda:** the dataset `esmeralda_telemetry_logs_<env>` (*"Esmeralda Telemetry & Analytics"*) in the governance project hosts the curated analytical views and sink tables below; the raw unflattened `esmeralda.usage` landing tables live in `esmeralda_usage_<env>` (*"Esmeralda Raw Usage Sinks"*). Every dataset, table, and view carries Terraform-managed descriptions, friendly names, and labels (`managed_by`, `environment`, `layer`, `domain`) so analysts opening BigQuery Studio immediately see which views are **`[START HERE]`** versus `[RAW SINK LANDING]` or `[RAW SINK / LEGACY FINOPS]`.
 
 > [!TIP]
-> **Start with the curated views, not raw landing tables:** For day-to-day FinOps, Ops, and SecOps queries, start with the four **`[START HERE]`** views in `esmeralda_telemetry_logs_<env>` (`vw_monthly_agent_chargeback`, `vw_partner_apigee_chargeback`, `vw_request_level_telemetry`, `vw_security_audit_trail`) or the flattened `usage_events` view. Do not query the raw landing tables in `esmeralda_usage_<env>` directly.
+> **Start with the curated views, not raw landing tables:** For day-to-day FinOps, Ops, and SecOps queries, start with the **`[START HERE]`** views in `esmeralda_telemetry_logs_<env>` (`vw_monthly_agent_chargeback`, `vw_factory_hourly_cost`, `vw_partner_apigee_chargeback`, `vw_request_level_telemetry`, `vw_security_audit_trail`) or the flattened `usage_events` view. Do not query the raw landing tables in `esmeralda_usage_<env>` directly.
 >
 > **No unused spoke BigQuery datasets:** When centralized telemetry is configured (`central_events_dataset_id` set, the default when Layer 4 is deployed), `adk-agent` and `a2a-agent` skip creating local spoke BigQuery datasets (`<agent>_logs_<env>`) and stream events directly to `esmeralda_telemetry_logs_<env>`.
 
@@ -178,6 +178,8 @@ To send this telemetry through an OpenTelemetry Collector instead, deploy the co
 | **`genai_telemetry_events`** | Terraform | Partitioned `DAY` (`timestamp`), Clustered `(event_type, agent_id, session_id)` | Legacy unified JSON event envelope (historical data, read by `vw_usage_normalized`). |
 | **`esmeralda_apigee_interactions`** | Terraform (schema), filled by the central sinks | Partitioned `DAY` (`timestamp`) | Apigee partner gateway interactions in the pre-contract `ML-interaction` shape (`event = apigee.gateway.interaction`: consumer app, verified caller identity and issuer, OTel GenAI token counts, quota counters, per-leg latency timestamps; never the API key). Historical data, read by `vw_partner_apigee_chargeback`; contract-shaped Apigee records are read from `esmeralda_usage_<env>` instead. |
 | **`run_googleapis_com_requests`** | The sinks, on first log | Partitioned `DAY` | Cloud Run HTTP request logs (the MCP servers, and the Envoy adapter when enabled). |
+| **`factory_agent_owners`** | Layer 4 creates it when missing, the Layer 5 `iap-egress` unit loads it from the catalog | None | Agent factory agent → the team that maintains it (`agent`, `owner_team`, `owner_cost_center`, `source`). Empty where the factory is off. |
+| **`factory_hourly_spend`** | Terraform, written every hour by a scheduled query (only with an hourly factory budget) | Partitioned `DAY` (`hour`) | Agent factory spend per hour and billed team, with the team's budget and `over_budget` ([below](#5-vw_factory_hourly_cost-agent-factory-hourly-cost)). |
 
 > [!NOTE]
 > The `principal_teams` table is created empty. Rows declared in Terraform (Layer 4 variable `principal_teams`, `source = terraform`) are served with it through the view `vw_principal_teams`, which is what the attribution reads. Each environment's `layer-4-governance` unit maps its workload projects to their owning teams (`principal_type = gcp_project`, from the Layer 1 project outputs). The Layer 5 `iap-egress` unit writes the catalog's verified principals (`catalog/.resolved/<env>.json` `attribution.principal_teams`, with references resolved to unit outputs) as `source = catalog` rows. It replaces only those rows, in one transaction, and only when they change. A partner Apigee app is one row with `principal_type = apigee_app`, e.g. `principal = example-partner-app`, `team = example-partner`.
@@ -189,6 +191,7 @@ The FinOps views are layered, each one built on the previous:
 | View | Role / Tag | Grain | What it does |
 | :--- | :--- | :--- | :--- |
 | **`vw_monthly_agent_chargeback`** | **`[START HERE - FinOps]`** | Month × team × agent × model | Monthly token usage, estimated USD chargeback, and context-caching savings by `billed_team`, agent, and model (below). |
+| **`vw_factory_hourly_cost`** | **`[START HERE - FinOps]`** | Hour × team × agent × owner team × model | Agent factory token usage and estimated cost per hour, by `billed_team`, agent, the team that maintains the agent and model, with unattributed units kept (below). |
 | **`vw_partner_apigee_chargeback`** | **`[START HERE - FinOps]`** | Month × partner app × caller × proxy × model × team | Partner gateway chargeback and latency decomposition by verified partner team (below): Apigee `gateway.request` rows of `vw_usage_normalized` plus legacy `esmeralda_apigee_interactions` records. |
 | **`vw_request_level_telemetry`** | **`[START HERE - Ops/FinOps]`** | One row per billable unit | Per-request cost (`request_cost_usd`), token counts (`prompt`, `completion`, `thoughts`, `cached`), session and trace IDs, plus `billed_team`, `verified`, `caller_principal` and `token_source`. |
 | **`vw_security_audit_trail`** | **`[START HERE - Security]`** | One row per audit event | SecOps compliance audit filtered from `cloudaudit_googleapis_com_activity` (below). |
@@ -266,6 +269,24 @@ Filters audit logs for security-critical methods:
 * `AccessSecretVersion`: Audits Secret Manager credential reads.
 * `ReasoningEngine`: Tracks Reasoning Engine deployments, updates, and deletions.
 
+#### 5. `vw_factory_hourly_cost` (Agent Factory Hourly Cost)
+Token usage and estimated cost of the [agent factory](../5-integrations/scion-factory.md) per hour, one row per hour, paying team (`billed_team`), agent (`agent_id`, the usage record's workload), the team that maintains the agent (`owner_team`, `owner_cost_center`, from `factory_agent_owners`), model, `verified`, `attribution` and caller service account (`caller_principal`). Columns: `llm_calls`, `billable_units`, `input_tokens`, `cached_tokens`, `output_tokens`, `reasoning_tokens`, `total_tokens` and `est_cost_usd`. It is built on `vw_usage_billable`, so attribution and the price estimate are the same as in `vw_monthly_agent_chargeback`. A unit belongs to the factory when its agent is in `factory_agent_owners` or its caller is a service account of the factory project. Units without a paying team stay in the view as `billed_team = 'unattributed'`, and `attribution` says why.
+
+```sql
+SELECT hour, billed_team, agent_id, owner_team, model, llm_calls, input_tokens, cached_tokens, output_tokens,
+  ROUND(est_cost_usd, 6) AS est_cost_usd, verified
+FROM `esm-<env>-governance-<sfx>.esmeralda_telemetry_logs_<env>.vw_factory_hourly_cost`
+WHERE hour >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 1 DAY)
+ORDER BY hour DESC, est_cost_usd DESC;
+```
+
+**Hourly budget per paying team.** `monitoring_config` in `infrastructure/live/<env>/env.yaml` sets it, in estimated USD per hour: `factory_hourly_budget_usd` (every billed team, `unattributed` included) and `factory_hourly_budget_team_usd` (per-team overrides, e.g. `{ "esmeralda-contributors" = 2 }`); `0` means no budget. With no budget at all (the prd default), nothing below is created. dev sets a small budget (`0.10`) so a factory run trips it. With a budget, Layer 4 adds:
+
+* a BigQuery scheduled query (`esmeralda-factory-hourly-spend-<env>`, Data Transfer Service, every hour) that runs as its own service account (`esmeralda-spend-<env>`: reads both governance datasets, writes only `factory_hourly_spend`). It rolls the view up per hour and billed team for the last three complete hours into `factory_hourly_spend`, so late usage records still land, then checks the hour that just ended. When a team spent more than its budget, the run fails with a message that starts with `ESMERALDA_FACTORY_BUDGET_EXCEEDED` and names the hour, each team, its spend, its budget and its call count;
+* the alert **Agent Factory Hourly Spend Over Budget** (below), a log-match condition on that failure.
+
+The check runs in BigQuery, not on a log-based metric. The gateway usage records carry tokens but not the paying team, which comes from the `principal_teams` join, and not the cost. A metric would also count both the gateway record and the workload record of the same request.
+
 ### Agent Analytics Events and Views (`modules/8_agent_analytics_views`)
 
 Agents that run the ADK BigQuery Agent Analytics plugin (today `order-ops-specialist`, set up in `apps/agents/<agent>/plugins/bq_analytics.py`) stream one row per agent event (user message, LLM request and response, tool calls, agent transfers, A2A interactions...) into `esmeralda_telemetry_logs_<env>.<agent with underscores>_events`. The agent modules set `EVENTS_PROJECT_ID`, `EVENTS_DATASET_ID` and `EVENTS_TABLE_ID`; the plugin creates the table on the agent's first start (partitioned by `timestamp`, clustered by `event_type`, `agent`, `user_id`) and writes through the Storage Write API. The agent identity only holds `roles/bigquery.dataEditor` on the governance project.
@@ -340,6 +361,7 @@ All tiles are PromQL over the usage metrics:
 | **Token Rate-of-Change Anomaly (>300% Spike)** | PromQL: input + output tokens over 5 min (all producers) > 500,000 | Email + Pub/Sub |
 | **Unattributed Usage - Records Without a Verified Caller** | Any `usage/unattributed_guarded_records` in 5 min (expected: 0): guarded workloads only (not Agent Runtime). On by default (`alert_on_unattributed_usage`) | Email + Pub/Sub |
 | **Gateway Attribution - Principal Without a Team** | Any `attribution/gateway_unattributed_decisions` in 5 min (expected: 0): an Agent Gateway decision let through a principal that has no `principal_teams` row. Created by the Layer 5 `iap-egress` unit, follows `alert_on_unattributed_usage` | Email + Pub/Sub |
+| **Agent Factory Hourly Spend Over Budget** | Log match: the hourly factory spend scheduled query failed with `ESMERALDA_FACTORY_BUDGET_EXCEEDED` (a billed team spent more than its hourly budget in the hour that just ended; at most one notification per hour). Only with a factory hourly budget (`monitoring_config`, [above](#5-vw_factory_hourly_cost-agent-factory-hourly-cost)) | Email + Pub/Sub |
 | **SecOps - Privilege Escalation & IAM Modification Alert** | Any `security/iam_privilege_changes` event | Email + Pub/Sub |
 
 > [!IMPORTANT]
