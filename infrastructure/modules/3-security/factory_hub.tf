@@ -16,6 +16,9 @@
 #
 # Least privilege compared with the upstream single-node installer (scripts/single-node-vm/deploy.sh):
 #   - logging.logWriter, monitoring.metricWriter, cloudtrace.agent: kept (hub logs, metrics, traces).
+#   - logging.viewer, monitoring.viewer (with var.factory_agent_telemetry): added, read-only and on the
+#     factory project only, so the hub UI's Logs and Metrics tabs can read back what the agents
+#     export (upstream's hub queries Cloud Logging and Monitoring with its own credentials).
 #   - artifactregistry.writer: dropped. Upstream only pushes the IAP proxy image it builds on the VM;
 #     here Cloud Build builds every image and the hub only pulls (repository-scoped reader below).
 #   - aiplatform.user: dropped. Upstream needs it for the passthrough identity mode (agents calling
@@ -32,11 +35,16 @@ locals {
     local.factory_hub_enabled && var.factory_hub_vm_sa_id != "" && var.factory_hub_vm_sa_id != var.factory_hub_sa_id
   )
 
-  factory_hub_project_roles = [
-    "roles/logging.logWriter",
-    "roles/monitoring.metricWriter",
-    "roles/cloudtrace.agent",
-  ]
+  factory_hub_project_roles = concat(
+    [
+      "roles/logging.logWriter",
+      "roles/monitoring.metricWriter",
+      "roles/cloudtrace.agent",
+    ],
+    # Read-only, for the hub UI: the Logs tab queries Cloud Logging (the agents' exported logs and
+    # the hub's own), the Metrics tab Cloud Monitoring, both in the factory project only.
+    var.factory_agent_telemetry ? ["roles/logging.viewer", "roles/monitoring.viewer"] : [],
+  )
 
   # Static keys (known at plan time); values may be unknown until the accounts exist.
   factory_hub_members = merge(

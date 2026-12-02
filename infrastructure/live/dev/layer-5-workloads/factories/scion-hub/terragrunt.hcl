@@ -19,7 +19,7 @@ locals {
   release_repo  = lookup(local.env_vars.locals, "image_repository", "dev") == "release"
   image_digests = lookup(local.env_vars.locals, "image_digests", {})
   image_ref = {
-    for k in ["harness_image", "proxy_image"] : k => (
+    for k in ["harness_image", "proxy_image", "shell_image"] : k => (
       lookup(local.image_digests, try(local.vm[k], ""), "") != ""
       ? "${try(local.vm[k], "")}@${local.image_digests[try(local.vm[k], "")]}"
       : "${try(local.vm[k], "")}:${local.env_vars.locals.container_tag}"
@@ -90,10 +90,15 @@ inputs = {
   scion_version        = try(local.vm.scion_version, "")
   scion_release_sha256 = try(local.vm.scion_sha256, "")
 
-  # Both images from this env's layer-0 repository, pinned to a digest at plan time.
+  # Images from this env's layer-0 repository, pinned to a digest at plan time: the agents' harness,
+  # the hub's IAP proxy and the shell harness's image (approvers' execution containers).
   harness_image        = "${local.release_repo ? dependency.cicd.outputs.release_repository_url : dependency.cicd.outputs.dev_repository_url}/${local.image_ref.harness_image}"
   proxy_image          = "${local.release_repo ? dependency.cicd.outputs.release_repository_url : dependency.cicd.outputs.dev_repository_url}/${local.image_ref.proxy_image}"
+  shell_image          = try(local.vm.shell_image, "") == "" ? "" : "${local.release_repo ? dependency.cicd.outputs.release_repository_url : dependency.cicd.outputs.dev_repository_url}/${local.image_ref.shell_image}"
   internal_ca_cert_pem = dependency.security.outputs.internal_ca_cert_pem
+
+  # Hub telemetry defaults (agents export to the factory project; the hub UI reads them back).
+  agent_telemetry = try(local.vm.agent_telemetry, true)
 
   # Agents put a llm-gateway model project in their Vertex AI paths (llm-gateway allowed_projects).
   model_project_id = dependency.projects.outputs.cx_agents_project_id

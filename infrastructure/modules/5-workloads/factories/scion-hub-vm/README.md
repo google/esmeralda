@@ -14,9 +14,9 @@ Deployed by the layer-5 unit `factories/scion-hub` when `env.yaml` has
 | :--- | :--- |
 | Factory project, APIs, Cloud Run service agent | layer 1 |
 | Factory subnet, `tcp:8080` firewall rule to `hub.network_tag`, subnet `networkUser` for the Cloud Run service agent | layer 2 |
-| Hub service account (`hub.service_account_id`), `serviceAccountTokenCreator` on each role account, logging / monitoring / trace writer, Artifact Registry reader (hub + Cloud Run service agent) | layer 3 (`modules/3-security/factory_hub.tf`) |
+| Hub service account (`hub.service_account_id`), `serviceAccountTokenCreator` on each role account, logging / monitoring / trace writer, logging / monitoring viewer (hub UI, with `agent_telemetry`), Artifact Registry reader (hub + Cloud Run service agent); telemetry writer roles for each agent account | layer 3 (`modules/3-security/factory_hub.tf`, `factory_identities.tf`) |
 | Hub VM, data disk, reserved internal IP, IAP proxy (Cloud Run + its service account), IAP access | this module |
-| Harness and IAP proxy images | Cloud Build (`esmeralda build scion`: `.cloudbuild/scion-gemini-cli.yaml`, `.cloudbuild/scion-hub-iap-proxy.yaml`) into the layer-0 repository |
+| Harness, shell (`scion-base`) and IAP proxy images | Cloud Build (`esmeralda build scion`: `.cloudbuild/scion-gemini-cli.yaml`, `.cloudbuild/scion-hub-iap-proxy.yaml`) into the layer-0 repository |
 
 ## What runs on the VM
 
@@ -33,20 +33,24 @@ reboot. It is idempotent and restarts the hub only when the binary, unit, `setti
    `SHA256SUMS` (anchored line, empty-file hash refused) and against `scion_release_sha256`.
 4. Writes `hub.env` (session secret generated once on the VM, never in Terraform state) and
    `settings.yaml`: `auth.mode: proxy` with the IAP audience of the proxy, `update_policy: disabled`,
-   `default_gcp_identity_mode: block`, `image_registry: localhost/scion`. `settings.yaml` is rewritten
+   `default_gcp_identity_mode: block`, `image_registry: localhost/scion` and, with `agent_telemetry`
+   (default), the telemetry defaults: GCP export to the factory project for every agent (logs,
+   metrics, traces; prompts never exported) and the hub's own logs to Cloud Logging, which the hub
+   UI's Logs and Metrics tabs read back. `settings.yaml` is rewritten
    only when its Terraform inputs change, so edits from the hub's admin page persist until then.
 5. Runs `scion server start --hosted --enable-hub --enable-web --enable-runtime-broker` under systemd.
 6. Seeds the hub-scoped env vars `GOOGLE_CLOUD_PROJECT` (an llm-gateway model project) and
    `GOOGLE_CLOUD_LOCATION` once (never overwrites an admin's edit).
-7. Pulls the harness image **by digest** from Artifact Registry, adds the internal Root CA in a local
-   layer (CI-built images never contain certificates) and tags it `localhost/scion/scion-gemini-cli`
-   `:latest` and `:<scion version>`, the names the built-in `gemini-cli` harness-config resolves to.
+7. Pulls the harness and shell images **by digest** from Artifact Registry, adds the internal Root
+   CA in a local layer (CI-built images never contain certificates) and tags them
+   `localhost/scion/scion-gemini-cli` and `localhost/scion/scion-base`, each `:latest` and
+   `:<scion version>`: the names the built-in `gemini-cli` and `shell` harness-configs resolve to.
 
 ## Differences from the upstream installer
 
 | Upstream `deploy.sh` | Here | Why |
 | :--- | :--- | :--- |
-| Hub account gets `artifactregistry.writer`, `aiplatform.user`, optionally `iam.serviceAccountAdmin` | Only logging / monitoring / trace writer, repository-scoped AR reader, `serviceAccountTokenCreator` per role account (layer 3) | Images are built by Cloud Build; agents run as role accounts (assign mode) and call models through the llm-gateway |
+| Hub account gets `artifactregistry.writer`, `aiplatform.user`, optionally `iam.serviceAccountAdmin` | Only logging / monitoring / trace writer, logging / monitoring viewer on the factory project (hub UI), repository-scoped AR reader, `serviceAccountTokenCreator` per role account (layer 3) | Images are built by Cloud Build; agents run as role accounts (assign mode) and call models through the llm-gateway |
 | Default identity mode `passthrough` | `block` | Passthrough hands every sandbox the VM's account |
 | Cloud NAT, firewall rules in a `default` network | None (layer 2 owns the subnet and the rule; the shared NAT covers every subnet) | Shared VPC |
 | Builds images and the proxy on the VM | Cloud Build, deployed by digest | Reproducible, no build tools on the hub |

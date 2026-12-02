@@ -107,5 +107,8 @@ inputs = {
   # blue/green cutover); the factory Cloud Run service agent pulls the hub's IAP proxy image.
   factory_hub_vm_sa_id      = local.factory_hub_vm ? try(local.factory_hub.vm.service_account_id, "") : ""
   factory_run_service_agent = local.factory_hub_vm ? try(dependency.projects.outputs.factory_run_service_agent, "") : ""
+  # Hub telemetry (hub.vm.agent_telemetry, default on): agent accounts write logs, metrics and traces to
+  # the factory project; the hub accounts read logs and metrics back for the hub UI.
+  factory_agent_telemetry = try(local.factory_hub.vm.agent_telemetry, true)
 }
 

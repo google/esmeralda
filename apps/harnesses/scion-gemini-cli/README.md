@@ -2,6 +2,33 @@
 
 Reusable container image wrapping the Scion Gemini CLI harness (`scion-gemini-cli`) with an auto-starting localhost auth-swap proxy (`llm_gateway_proxy.py`) that routes Gemini CLI Vertex AI calls through Esmeralda's LLM gateway.
 
+The same `Dockerfile` also builds the image of Scion's built-in `shell` harness (`--target shell`, on Scion's `scion-base`, pushed as `scion-base`). The approvers' execution containers run that image.
+
+## Toolchain
+
+Both images carry the tools a factory agent (or an approver) needs to work on this repository without installing anything at run time. Each tool is pinned in the `Dockerfile` to an exact version and the SHA-256 of its release asset, and the build fails on a mismatch:
+
+| Tool | Why |
+|---|---|
+| `uv` | `uv run --frozen ...` (the image sets `UV_FROZEN=1`) |
+| Terraform | `make test-terraform` and the `esmeralda plan` / `apply` wrappers; at least 1.12.2 (layer 2's `net-swp` module) |
+| Terragrunt | `esmeralda plan` / `apply` |
+| `gh` | pull requests and issues; replaces the real binary behind Scion's `gh` wrapper |
+
+To upgrade a tool, change its `*_VERSION` and `*_SHA256` build args together. Take the hash from the project's own published checksums for the `linux_amd64` asset.
+
+## Credentials
+
+No credential is ever in the image (the build fails if a `gh` hosts file or an ADC file is present):
+
+* **GitHub:** `gh` authenticates at run time only. When the agent's Scion project has a bound GitHub App installation, the hub injects a short-lived installation token for the project's repository as `GITHUB_TOKEN`. `sciontool` refreshes it before it expires, and Scion's wrapper at `/usr/bin/gh` (`sciontool gh-wrapper`) passes the current token to the real binary (`/usr/bin/gh.real`). Don't set `GH_TOKEN` in the image, the harness env or project env vars: the wrapper treats a caller's `GH_TOKEN` as an override and stops using the refreshed App token.
+* **Google Cloud:** agents act as the factory service account their project assigns (the hub mints tokens through its metadata server). An approver logs in inside their own execution container.
+* **Certificates:** the hub VM adds the internal Root CA at deploy time.
+
+## Telemetry
+
+Don't set `GEMINI_TELEMETRY_*` or `OTEL_*` here. When the hub's telemetry is on, Scion's gemini-cli provisioner sets them. It points gemini-cli's native telemetry at `sciontool`'s collector on `127.0.0.1:4317`, with prompt logging off. Setting any of them to another value makes the agent fail to start with a native telemetry policy conflict.
+
 ## How it works
 
 1. `sciontool init --` remains PID 1 (preserving zombie reaping, signal forwarding, and Scion capabilities).
@@ -25,10 +52,16 @@ Reusable container image wrapping the Scion Gemini CLI harness (`scion-gemini-cl
 
 ## Build
 
+`uv run --frozen esmeralda build scion` builds both images in Cloud Build (`.cloudbuild/scion-gemini-cli.yaml`). By hand:
+
 ```bash
 docker build \
   --build-arg BASE_IMAGE=localhost/scion/scion-gemini-cli:latest \
   -t localhost/scion/scion-gemini-cli-esmeralda:latest \
+  apps/harnesses/scion-gemini-cli
+docker build --target shell \
+  --build-arg BASE_IMAGE=localhost/scion/scion-base:latest \
+  -t localhost/scion/scion-base-esmeralda:latest \
   apps/harnesses/scion-gemini-cli
 ```
 
