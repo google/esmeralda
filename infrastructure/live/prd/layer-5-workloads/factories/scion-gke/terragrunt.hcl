@@ -1,8 +1,8 @@
 # infrastructure/live/prd/layer-5-workloads/factories/scion-gke/terragrunt.hcl
-# Layer 5 agent factory GKE Standard runtime (Phase 3A, env.yaml integrations.scion.gke.enabled):
-# provisions the private GKE Standard cluster, dedicated system + tainted agent pools, per-(team x
-# agent) SPIFFE/GSA identity wiring, namespace ResourceQuota/LimitRange, and rendered manifests for
-# the in-cluster Scion Kubernetes runtime broker connecting outbound to the Hub VM via IAP.
+# Layer 5 agent factory GKE Standard runtime cluster (Phase 3A, env.yaml integrations.scion.gke.enabled):
+# provisions the private GKE Standard cluster, dedicated system + tainted agent pools, Fleet
+# membership, node/broker GCP SAs, Workload Identity, Artifact Registry reader access, and Hub IAP
+# programmatic client wiring. In-cluster Kubernetes resources live in ../scion-gke-k8s.
 include "root" {
   path = find_in_parent_folders("root.hcl")
 }
@@ -16,14 +16,7 @@ locals {
     try(local.gke.enabled, false)
   )
 
-  release_repo       = lookup(local.env_vars.locals, "image_repository", "dev") == "release"
-  image_digests      = lookup(local.env_vars.locals, "image_digests", {})
-  broker_image_name  = try(local.gke.broker_image, "scion-broker")
-  broker_image_ref = (
-    lookup(local.image_digests, local.broker_image_name, "") != ""
-    ? "${local.broker_image_name}@${local.image_digests[local.broker_image_name]}"
-    : "${local.broker_image_name}:${local.env_vars.locals.container_tag}"
-  )
+  release_repo = lookup(local.env_vars.locals, "image_repository", "dev") == "release"
 
   # Optional custom OAuth 2.0 Client ID for programmatic Cloud Run IAP access by the in-cluster
   # broker (user-local env file, never hardcoded in the repository).
@@ -80,7 +73,6 @@ dependency "scion_hub" {
   config_path = "../scion-hub"
   enabled     = local.enabled && try(local.scion.hub.vm.enabled, false)
   mock_outputs = {
-    hub_url            = "https://scion-hub-mock-000000000000.us-central1.run.app"
     proxy_service_name = "scion-hub-mock-iap-proxy"
   }
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
@@ -111,19 +103,6 @@ inputs = {
 
   system_namespace  = try(local.gke.system_namespace, "scion-system")
   runtime_namespace = try(local.gke.runtime_namespace, "scion-agents")
-  agent_quotas = {
-    max_pods        = try(local.gke.quotas.max_pods, 8)
-    requests_cpu    = try(local.gke.quotas.requests_cpu, "8")
-    requests_memory = try(local.gke.quotas.requests_memory, "16Gi")
-    limits_cpu      = try(local.gke.quotas.limits_cpu, "16")
-    limits_memory   = try(local.gke.quotas.limits_memory, "32Gi")
-  }
-  agent_limit_range = {
-    default_request_cpu    = try(local.gke.quotas.default_request_cpu, "500m")
-    default_request_memory = try(local.gke.quotas.default_request_memory, "1Gi")
-    default_limit_cpu      = try(local.gke.quotas.default_limit_cpu, "2")
-    default_limit_memory   = try(local.gke.quotas.default_limit_memory, "4Gi")
-  }
 
   identity_mode = try(local.gke.identity_mode, "spiffe")
   factory_identities = {
@@ -136,14 +115,11 @@ inputs = {
     }
   }
 
-  # Digest-pinned in-cluster broker image + Artifact Registry reader grant for GKE nodes.
-  broker_image              = "${local.release_repo ? dependency.cicd.outputs.release_repository_url : dependency.cicd.outputs.dev_repository_url}/${local.broker_image_ref}"
-  agent_image_registry      = local.release_repo ? dependency.cicd.outputs.release_repository_url : dependency.cicd.outputs.dev_repository_url
+  # Artifact Registry reader grant for GKE nodes pulling broker & harness images.
   image_registry_project_id = dependency.cicd.outputs.cicd_project_id
   image_registry_repository = local.release_repo ? dependency.cicd.outputs.release_repository_id : dependency.cicd.outputs.dev_repository_id
 
-  # Stage 1 Hub VM behind Cloud Run IAP: outbound WebSocket endpoint + IAP transport auth.
-  hub_endpoint              = try(dependency.scion_hub.outputs.hub_url, "")
+  # Stage 1 Hub VM behind Cloud Run IAP: broker IAP access + programmatic OAuth client binding.
   hub_proxy_service_name    = try(dependency.scion_hub.outputs.proxy_service_name, "")
   broker_transport_mode     = try(local.gke.broker_transport_mode, "iap")
   broker_transport_audience = local.broker_iap_client_id

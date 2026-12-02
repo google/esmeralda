@@ -589,11 +589,26 @@ resource "google_project_service" "factory_gke" {
   depends_on = [google_project.factory, null_resource.factory_serviceusage_bootstrap]
 }
 
+# Shared VPC GKE requires container.googleapis.com enabled on the host project as well so GKE can
+# generate its host service agent and configure Shared VPC subnet/firewall plumbing.
+resource "google_project_service" "net_host_factory_gke" {
+  count                      = var.enable_agent_factory && var.enable_factory_gke && !var.byo_net_host_project ? 1 : 0
+  project                    = local.net_host_id
+  service                    = "container.googleapis.com"
+  disable_on_destroy         = false
+  disable_dependent_services = false
+
+  depends_on = [google_project.net_host, null_resource.serviceusage_bootstrap]
+}
+
 resource "time_sleep" "factory_gke_api_propagation" {
   count           = var.enable_agent_factory && var.enable_factory_gke ? 1 : 0
   create_duration = "30s"
 
-  depends_on = [google_project_service.factory_gke]
+  depends_on = [
+    google_project_service.factory_gke,
+    google_project_service.net_host_factory_gke,
+  ]
 }
 
 # GKE service agent (service-<number>@container-engine-robot.iam.gserviceaccount.com): layer 2

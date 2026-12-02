@@ -221,34 +221,6 @@ variable "runtime_namespace" {
   }
 }
 
-variable "agent_quotas" {
-  description = "ResourceQuota caps applied to the scion-agents namespace to bound concurrent agent Pods and compute spend (lean defaults for dev; scale up for prd)."
-  type = object({
-    max_pods        = optional(number, 8)
-    requests_cpu    = optional(string, "8")
-    requests_memory = optional(string, "16Gi")
-    limits_cpu      = optional(string, "16")
-    limits_memory   = optional(string, "32Gi")
-  })
-  default = {}
-
-  validation {
-    condition     = var.agent_quotas.max_pods >= 1
-    error_message = "agent_quotas.max_pods must be at least 1."
-  }
-}
-
-variable "agent_limit_range" {
-  description = "Default per-container LimitRange requests and limits applied in the scion-agents namespace."
-  type = object({
-    default_request_cpu    = optional(string, "500m")
-    default_request_memory = optional(string, "1Gi")
-    default_limit_cpu      = optional(string, "2")
-    default_limit_memory   = optional(string, "4Gi")
-  })
-  default = {}
-}
-
 variable "identity_mode" {
   description = "Pod identity mode for coding agents in scion-agents: \"spiffe\" (GKE Agent Identity via MutatingAdmissionPolicy, recommended target), \"gsa\" (Workload Identity KSA->GSA fallback), or \"both\" (dual mode for validation spikes)."
   type        = string
@@ -260,14 +232,8 @@ variable "identity_mode" {
   }
 }
 
-variable "enable_pod_certificates" {
-  description = "When true in spiffe/both identity_mode, MutatingAdmissionPolicy also injects iam.gke.io/inject-podcertificates=true (needed for mTLS / Phase 3C Agent Gateway; kept false in Phase 3A for unbound ID tokens)."
-  type        = bool
-  default     = false
-}
-
 variable "factory_identities" {
-  description = "Catalog-compiled map of <team>/<agent> => { team, agent, owner_team, service_account_id, gsa_email? } (matching catalog/.resolved/<env>.json factory_identities). Each entry gets a KSA in runtime_namespace, deterministic SPIFFE principal output, Scion GSA->KSA mapping, and (in gsa/both mode) a scoped roles/iam.workloadIdentityUser binding."
+  description = "Catalog-compiled map of <team>/<agent> => { team, agent, owner_team, service_account_id, gsa_email? } (matching catalog/.resolved/<env>.json factory_identities). Each entry gets a deterministic SPIFFE principal output, Scion GSA->KSA mapping, and (in gsa/both mode) a scoped roles/iam.workloadIdentityUser binding."
   type = map(object({
     team               = string
     agent              = string
@@ -287,37 +253,8 @@ variable "factory_identities" {
 }
 
 # ------------------------------------------------------------------------------
-# In-cluster Scion Kubernetes runtime broker (connects outbound to Hub)
+# Artifact Registry & Hub IAP transport IAM (GCP-side)
 # ------------------------------------------------------------------------------
-
-variable "broker_name" {
-  description = "Logical name of the in-cluster Scion runtime broker."
-  type        = string
-  default     = "scion-gke-broker"
-
-  validation {
-    condition     = can(regex("^[a-z][a-z0-9-]{0,38}[a-z0-9]$", var.broker_name))
-    error_message = "broker_name must be lowercase alphanumeric with hyphens."
-  }
-}
-
-variable "broker_id" {
-  description = "Optional stable broker UUID written to settings.yaml server.broker.broker_id (populated after `scion hub brokers join-token create` or left empty until registration)."
-  type        = string
-  default     = ""
-}
-
-variable "broker_image" {
-  description = "Artifact Registry image reference for the in-cluster Scion runtime broker container (tag or @sha256: digest; tag references are resolved to an immutable digest at plan time)."
-  type        = string
-  default     = ""
-}
-
-variable "agent_image_registry" {
-  description = "Container image registry prefix written to broker settings.yaml image_registry (e.g. us-central1-docker.pkg.dev/<cicd-project>/<repo>)."
-  type        = string
-  default     = ""
-}
 
 variable "image_registry_project_id" {
   description = "Optional GCP project ID hosting the Artifact Registry repository for agent and broker images (grants roles/artifactregistry.reader to the GKE node SA on image_registry_repository when both are set)."
@@ -327,12 +264,6 @@ variable "image_registry_project_id" {
 
 variable "image_registry_repository" {
   description = "Optional Artifact Registry repository ID holding the factory images (used with image_registry_project_id to grant scoped reader access to the GKE node SA)."
-  type        = string
-  default     = ""
-}
-
-variable "hub_endpoint" {
-  description = "URL of the Scion Hub the in-cluster broker dials outbound over WebSocket (Stage 1: scion-hub-iac Cloud Run IAP URL)."
   type        = string
   default     = ""
 }
@@ -350,7 +281,7 @@ variable "manage_hub_iap_programmatic_client" {
 }
 
 variable "broker_transport_mode" {
-  description = "Optional Scion broker transport auth mode when connecting to an IAP- or Cloud Run-protected Hub (\"\", \"iap\", or \"cloudrun_invoker\"). Sets SCION_TRANSPORT_MODE on the broker Deployment."
+  description = "Optional Scion broker transport auth mode when connecting to an IAP- or Cloud Run-protected Hub (\"\", \"iap\", or \"cloudrun_invoker\"). Controls Hub IAP programmatic client wiring when set to \"iap\"."
   type        = string
   default     = ""
 
@@ -361,33 +292,9 @@ variable "broker_transport_mode" {
 }
 
 variable "broker_transport_audience" {
-  description = "Optional OIDC audience for broker transport auth (custom OAuth2 Client ID for iap mode, or Hub URL for cloudrun_invoker mode). Sets SCION_TRANSPORT_AUDIENCE on the broker Deployment."
+  description = "Optional OIDC audience for broker transport auth (custom OAuth2 Client ID for iap mode). Registered in google_iap_settings programmatic_clients when manage_hub_iap_programmatic_client is true."
   type        = string
   default     = ""
-}
-
-variable "broker_credentials_secret_name" {
-  description = "Optional name of an out-of-band Kubernetes Secret in system_namespace containing hub-credentials JSON (mounted read-only when set). When empty, credentials written by `scion runtime-broker join` persist on the broker PVC."
-  type        = string
-  default     = ""
-}
-
-variable "broker_credentials_connection_name" {
-  description = "Filename key (without .json) inside broker_credentials_secret_name for the Hub connection file."
-  type        = string
-  default     = "hub"
-}
-
-variable "broker_state_pvc_size" {
-  description = "PersistentVolumeClaim size mounted at /home/scion/.scion in the broker Pod so join credentials and local broker state survive restarts."
-  type        = string
-  default     = "5Gi"
-}
-
-variable "broker_cloud_logging" {
-  description = "Enable SCION_CLOUD_LOGGING=true on the in-cluster broker Deployment."
-  type        = bool
-  default     = true
 }
 
 variable "labels" {

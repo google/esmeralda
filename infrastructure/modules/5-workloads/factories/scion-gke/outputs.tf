@@ -68,11 +68,6 @@ output "broker_service_account_email" {
   value       = google_service_account.broker.email
 }
 
-output "broker_image" {
-  description = "Digest-pinned container image reference rendered into the in-cluster Scion broker Deployment."
-  value       = local.broker_image_by_digest
-}
-
 output "identity_mode" {
   description = "Active Pod identity mode (spiffe, gsa, or both)."
   value       = var.identity_mode
@@ -96,14 +91,4 @@ output "factory_identity_ksas" {
 output "gsa_to_ksa_mappings" {
   description = "Map of lowercase GSA email -> KSA name for Scion's kubernetes_service_account_mappings setting."
   value       = local.gsa_to_ksa_mappings
-}
-
-output "rendered_manifests" {
-  description = "Map of ordered Kubernetes manifest filenames to their rendered YAML contents."
-  value       = local.rendered_manifests
-}
-
-output "combined_manifest" {
-  description = "Single multi-document YAML bundle combining all rendered Kubernetes manifests in apply order."
-  value       = local.combined_manifest
 }

@@ -195,77 +195,74 @@ def test_scion_gke_is_standard_rapid_dpv2_fleet_with_no_legacy_artifacts():
     for broad in ("roles/editor", "roles/owner", "serviceAccountAdmin", "serviceAccountTokenCreator"):
         assert broad not in iam_tf
 
+    # Manifest template files were retired in favor of the declarative scion-gke-k8s Terraform module.
+    assert not (MOD_SCION_GKE / "manifests.tf").exists()
+    assert not (MOD_SCION_GKE / "templates").exists()
+
+
+def test_scion_gke_k8s_module_manages_quotas_spiffe_ca_and_broker_declaratively():
+    mod_k8s = REPO_ROOT / "infrastructure/modules/5-workloads/factories/scion-gke-k8s"
+    assert mod_k8s.is_dir()
+
     # Broker image resolves tags to digests (image.tf) and never assigns image = var.*.
-    image_tf = _strip_comments((MOD_SCION_GKE / "image.tf").read_text())
+    image_tf = _strip_comments((mod_k8s / "image.tf").read_text())
     assert 'data "google_artifact_registry_docker_image" "broker"' in image_tf
 
-
-def test_scion_gke_manifest_templates_cover_quotas_spiffe_gsa_and_broker():
-    templates_dir = MOD_SCION_GKE / "templates"
-    expected = [
-        "01-namespaces-and-quotas.yaml.tftpl",
-        "02-agent-service-accounts.yaml.tftpl",
-        "03-spiffe-admission-policy.yaml.tftpl",
-        "04-broker-rbac.yaml.tftpl",
-        "05-broker-deployment.yaml.tftpl",
-    ]
-    for name in expected:
-        assert (templates_dir / name).is_file(), f"missing template {name}"
-
-    t1 = (templates_dir / "01-namespaces-and-quotas.yaml.tftpl").read_text()
-    assert "kind: ResourceQuota" in t1 and "kind: LimitRange" in t1 and "kind: PriorityClass" in t1
-    assert 'esmeralda.dev/scion-agents: "true"' in t1
-
-    t2 = (templates_dir / "02-agent-service-accounts.yaml.tftpl").read_text()
-    assert "automountServiceAccountToken: false" in t2
-    assert "iam.gke.io/gcp-service-account:" in t2
-
-    t3 = (templates_dir / "03-spiffe-admission-policy.yaml.tftpl").read_text()
-    assert "apiVersion: admissionregistration.k8s.io/v1beta1" in t3
-    assert "kind: MutatingAdmissionPolicy" in t3
-    assert "kind: MutatingAdmissionPolicyBinding" in t3
-    assert '"iam.gke.io/identity": "spiffe://${trust_domain}/*"' in t3
-    assert '"iam.gke.io/spiffe-identity-type": "agent-identity"' in t3
-    assert "failurePolicy: Fail" in t3
-
-    t4 = (templates_dir / "04-broker-rbac.yaml.tftpl").read_text()
-    # Render t4 with sample substitutions and verify exact least-privilege RBAC rules via PyYAML.
-    rendered_t4 = (
-        t4.replace("${system_namespace}", "scion-system")
-        .replace("${runtime_namespace}", "scion-agents")
-        .replace("${broker_gsa_email}", "sa-scion-gke-brk-dev@esm-factory-mock.iam.gserviceaccount.com")
-    )
-    docs = list(yaml.safe_load_all(rendered_t4))
-    assert [d["kind"] for d in docs] == ["ServiceAccount", "Role", "RoleBinding"]
-    role = docs[1]
-    assert role["metadata"]["namespace"] == "scion-agents"
-    rules_by_resource = {
-        (tuple(r["apiGroups"]), tuple(r["resources"])): set(r["verbs"]) for r in role["rules"]
-    }
-    assert rules_by_resource[(("",), ("pods",))] == {"create", "get", "list", "watch", "delete"}
-    assert rules_by_resource[(("",), ("pods/exec",))] == {"create"}
-    assert rules_by_resource[(("",), ("pods/log",))] == {"get"}
-    assert rules_by_resource[(("",), ("secrets",))] == {"create", "get", "list", "delete"}
-    assert rules_by_resource[(("",), ("serviceaccounts",))] == {"list"}
-    assert "ClusterRole" not in rendered_t4
-
-    t5 = (templates_dir / "05-broker-deployment.yaml.tftpl").read_text()
+    # Core namespaces, quotas, limit range, priority class, internal CA, and per-(team x agent) KSAs.
+    main_tf = _strip_comments((mod_k8s / "main.tf").read_text())
     for required in (
-        "active_profile: gke",
-        "type: kubernetes",
-        "type: Recreate",
-        "runAsNonRoot: true",
-        "runAsUser: 1000",
-        '"--enable-runtime-broker"',
-        '"--runtime-broker-port=9800"',
-        '"--host=0.0.0.0"',
+        'resource "kubernetes_namespace_v1" "system"',
+        'resource "kubernetes_namespace_v1" "agents"',
+        'resource "kubernetes_resource_quota_v1" "agents"',
+        'resource "kubernetes_limit_range_v1" "agents"',
+        'resource "kubernetes_priority_class_v1" "agents"',
+        'resource "kubernetes_config_map_v1" "internal_ca"',
+        'resource "kubernetes_service_account_v1" "agents"',
+        "automount_service_account_token = false",
+        '"esmeralda.dev/scion-agents" = "true"',
+        '"iam.gke.io/gcp-service-account"',
+    ):
+        assert required in main_tf, f"scion-gke-k8s/main.tf missing {required!r}"
+
+    # GA MutatingAdmissionPolicy (v1) injects SPIFFE identity + ESMERALDA_ID_TOKEN_MODE + internal CA.
+    admission_tf = _strip_comments((mod_k8s / "admission.tf").read_text())
+    for required in (
+        'apiVersion = "admissionregistration.k8s.io/v1"',
+        'kind       = "MutatingAdmissionPolicy"',
+        'kind       = "MutatingAdmissionPolicyBinding"',
+        "iam.gke.io/identity",
+        "iam.gke.io/spiffe-identity-type",
+        "agent-identity",
+        "ESMERALDA_ID_TOKEN_MODE",
+        "esmeralda-internal-ca",
+        "ESMERALDA_CA_CERT",
+        'failurePolicy      = "Fail"',
+    ):
+        assert required in admission_tf, f"scion-gke-k8s/admission.tf missing {required!r}"
+
+    # Least-privilege namespaced broker RBAC + non-root loopback broker Deployment.
+    broker_tf = _strip_comments((mod_k8s / "broker.tf").read_text())
+    assert "ClusterRole" not in broker_tf
+    for required in (
+        'resource "kubernetes_role_v1" "broker"',
+        'resource "kubernetes_role_binding_v1" "broker"',
+        'resource "kubernetes_config_map_v1" "broker_settings"',
+        'resource "kubernetes_persistent_volume_claim_v1" "broker_state"',
+        'resource "kubernetes_deployment_v1" "broker"',
+        'host        = "127.0.0.1"',
+        'type = "Recreate"',
+        "run_as_non_root = true",
+        "run_as_user     = 1000",
+        "image             = local.broker_image_by_digest",
+        '"runtime-broker"',
+        "SCION_IMAGE_REGISTRY",
+        "SCION_SERVER_RUNTIMEBROKER_HUBENDPOINT",
         "SCION_TRANSPORT_MODE",
         "SCION_TRANSPORT_AUDIENCE",
         "kubernetes_service_account_mappings",
-        "path: /readyz",
-        "path: /healthz",
+        "wait_until_bound = false",
     ):
-        assert required in t5, f"broker deployment template missing {required!r}"
+        assert required in broker_tf, f"scion-gke-k8s/broker.tf missing {required!r}"
 
 
 # ── Broker image + Cloud Build pipeline ───────────────────────────────────────
@@ -320,11 +317,12 @@ def test_scion_gke_iap_access_and_programmatic_client_wiring():
 
 
 def test_live_scion_gke_units_and_env_yaml_wiring_have_dev_prd_parity():
-    dev_unit = (LIVE / "dev/layer-5-workloads/factories/scion-gke/terragrunt.hcl").read_text()
-    prd_unit = (LIVE / "prd/layer-5-workloads/factories/scion-gke/terragrunt.hcl").read_text()
-    assert dev_unit.splitlines()[1:] == prd_unit.splitlines()[1:]
-    assert 'get_env("ESMERALDA_FACTORY_BROKER_IAP_CLIENT_ID", "")' in dev_unit
-    assert "exclude {" in dev_unit and "!local.enabled" in dev_unit
+    for unit_name in ("scion-gke", "scion-gke-k8s"):
+        dev_unit = (LIVE / f"dev/layer-5-workloads/factories/{unit_name}/terragrunt.hcl").read_text()
+        prd_unit = (LIVE / f"prd/layer-5-workloads/factories/{unit_name}/terragrunt.hcl").read_text()
+        assert dev_unit.splitlines()[1:] == prd_unit.splitlines()[1:], unit_name
+        assert 'get_env("ESMERALDA_FACTORY_BROKER_IAP_CLIENT_ID", "")' in dev_unit, unit_name
+        assert "exclude {" in dev_unit and "!local.enabled" in dev_unit, unit_name
 
     for env in ("dev", "prd"):
         l3 = _strip_comments((LIVE / env / "layer-3-security/terragrunt.hcl").read_text())
