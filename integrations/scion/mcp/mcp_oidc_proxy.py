@@ -24,7 +24,8 @@ while this proxy handles:
   fetched from the GCE/Scion metadata server and cached with JWT ``exp``-aware pre-expiry refresh
 * Run origin header injection for agent factory chargeback (``X-Esmeralda-Billed-Team``,
   ``X-Esmeralda-Cost-Center``, ``X-Esmeralda-Run``, ``X-Esmeralda-Root-Run``, ``X-Esmeralda-Origin``
-  ...), computed once at start from the Scion and ``ESMERALDA_*`` environment (see :class:`RunContext`)
+  ...), computed once at start from the Scion and ``ESMERALDA_*`` environment (see :class:`RunContext`),
+  plus a W3C ``traceparent`` with the run's trace id
 * Unbuffered SSE and Streamable HTTP chunked response passthrough
 
 Standard library only — zero third-party dependencies.
@@ -33,6 +34,7 @@ Standard library only — zero third-party dependencies.
 from __future__ import annotations
 
 import base64
+import hashlib
 import http.client
 import http.server
 import json
@@ -93,15 +95,25 @@ class TokenFetchError(RuntimeError):
     """Raised when an OIDC ID token cannot be fetched from the metadata server."""
 
 
-# ---- run origin (agent factory chargeback) -----------------------------------------------------
+# ---- BEGIN run origin (shared) -----------------------------------------------------------------
+# This block is byte-identical in integrations/scion/mcp/mcp_oidc_proxy.py (MCP calls) and
+# apps/harnesses/scion-gemini-cli/llm_gateway_proxy.py (model calls); tests/guards/
+# test_run_origin_copies.py fails when they differ. Edit one, copy it over the other.
 #
 # Every upstream request carries the run's origin, so the gateway can record who pays for it and
-# which run tree it belongs to. The gateway never trusts the payer header: it checks it against the
-# team of the verified service account (catalog principal_teams) and strips all of these headers
-# before the request reaches the MCP server (X-Esmeralda-Cost-Center excepted: the caller guard
-# reads it). See docs/src/5-integrations/scion-factory.md, "Run origin and chargeback".
+# which run tree it belongs to. The gateways never trust the payer header: they check it against the
+# team of the verified service account (catalog principal_teams) and strip the run headers before
+# the request goes further (Envoy keeps X-Esmeralda-Cost-Center: the MCP caller guard reads it).
+# Every request of a run also carries a W3C traceparent whose trace id is derived from the run id,
+# so the gateways record the same trace_id for a run's model and tool calls.
+# See docs/src/5-integrations/scion-factory.md, "Run origin and chargeback".
+
+_run_logger = logging.getLogger("esmeralda.scion.run_origin")
 
 ROOT_CONTEXT_ENV = "ESMERALDA_ROOT_CONTEXT"
+
+# W3C trace context headers: the proxy replaces the caller's with the run's trace.
+TRACE_HEADERS: frozenset[str] = frozenset({"traceparent", "tracestate"})
 
 # RunContext field -> upstream header.
 RUN_HEADERS: tuple[tuple[str, str], ...] = (
@@ -160,7 +172,7 @@ def decode_root_context(raw: str) -> dict[str, str]:
     try:
         decoded = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)).decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
-        logger.warning("Ignoring malformed %s", ROOT_CONTEXT_ENV)
+        _run_logger.warning("Ignoring malformed %s", ROOT_CONTEXT_ENV)
         return {}
     if not isinstance(decoded, dict):
         return {}
@@ -247,12 +259,54 @@ class RunContext:
         return {header: value for field, header in RUN_HEADERS if (value := getattr(self, field))}
 
     def child_context(self) -> str:
-        """``ESMERALDA_ROOT_CONTEXT`` for a child this agent starts (``scion start --env``)."""
+        """``ESMERALDA_ROOT_CONTEXT`` for a child this agent starts (passed by :meth:`child_config`)."""
         payload = {field: getattr(self, field) for field in INHERITED_FIELDS if getattr(self, field)}
         if self.agent_id:
             payload["parent_run"] = self.agent_id
         raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
         return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+    def child_config(self) -> str:
+        """A Scion inline agent config (``scion start ... --config -``) that passes :meth:`child_context`."""
+        return json.dumps({"env": {ROOT_CONTEXT_ENV: self.child_context()}}, separators=(",", ":"))
+
+    @property
+    def trace_id(self) -> str | None:
+        """The run's W3C trace id: 32 lowercase hex characters derived from the run id (``None`` outside a run)."""
+        run = self.run or self.root_run
+        if not run:
+            return None
+        return hashlib.sha256(f"esmeralda-run/{run}".encode("utf-8")).hexdigest()[:32]
+
+    def traceparent(self) -> str | None:
+        """A W3C ``traceparent`` for one upstream request: the run's trace id and a fresh parent span id."""
+        trace_id = self.trace_id
+        if trace_id is None:
+            return None
+        span_id = "0" * 16
+        while span_id == "0" * 16:
+            span_id = os.urandom(8).hex()
+        return f"00-{trace_id}-{span_id}-01"
+
+    def apply(self, headers: dict[str, str]) -> dict[str, str]:
+        """Put this run's headers on an upstream request (``headers`` is changed in place and returned).
+
+        The proxy owns ``X-Esmeralda-*``: any copy already in ``headers`` is removed first, so the agent
+        can't add or override run origin headers. Inside a run the caller's trace context is replaced
+        by the run's ``traceparent``; outside one (no run id) it is left as it is.
+        """
+        traceparent = self.traceparent()
+        for name in list(headers):
+            lower = name.lower()
+            if lower.startswith("x-esmeralda-") or (traceparent and lower in TRACE_HEADERS):
+                del headers[name]
+        headers.update(self.headers())
+        if traceparent:
+            headers["traceparent"] = traceparent
+        return headers
+
+
+# ---- END run origin (shared) -------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -666,12 +720,12 @@ class _MCPOidcProxyHandler(http.server.BaseHTTPRequestHandler):
 
         out["Host"] = self.server.config.upstream_host_header(service)
         out["Authorization"] = f"Bearer {id_token}"
-        if self.server.config.billed_team:
-            out["X-Esmeralda-Billed-Team"] = self.server.config.billed_team
-        if self.server.config.cost_center:
-            out["X-Esmeralda-Cost-Center"] = self.server.config.cost_center
         if self.server.config.run_context is not None:
-            out.update(self.server.config.run_context.headers())
+            self.server.config.run_context.apply(out)
+        if self.server.config.billed_team:
+            out.setdefault("X-Esmeralda-Billed-Team", self.server.config.billed_team)
+        if self.server.config.cost_center:
+            out.setdefault("X-Esmeralda-Cost-Center", self.server.config.cost_center)
         if body is not None:
             out["Content-Length"] = str(len(body))
         return out
@@ -779,8 +833,12 @@ def main() -> int:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     if "--print-child-context" in sys.argv[1:]:
-        # For the lead: scion start ... --env ESMERALDA_ROOT_CONTEXT=$(python3 mcp_oidc_proxy.py --print-child-context)
+        # For a parent: the ESMERALDA_ROOT_CONTEXT value of a child it starts.
         print(RunContext.from_env().child_context())
+        return 0
+    if "--print-child-config" in sys.argv[1:]:
+        # For a parent: python3 mcp_oidc_proxy.py --print-child-config | scion start ... --config -
+        print(RunContext.from_env().child_config())
         return 0
     try:
         config = ProxyConfig.from_env()

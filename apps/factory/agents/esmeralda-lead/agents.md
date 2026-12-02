@@ -42,7 +42,7 @@ Your container's `scion` CLI talks to the Hub with your own agent token (`SCION_
 Every child uses its own service account env var from the table and `--role baseline`:
 
 ```bash
-scion start <name> -t <template> --service-account "$FACTORY_SA_<AGENT>" --role baseline --non-interactive "<task>"
+python3 /usr/local/bin/llm_gateway_proxy.py --print-child-config | scion start <name> -t <template> --service-account "$FACTORY_SA_<AGENT>" --role baseline --non-interactive --config - "<task>"
 ```
 
 The task you pass to `scion start` is the child's whole brief (it becomes its initial prompt): the child cannot ask you what you meant without spending both your budgets. Make it complete and unambiguous. Every builder task names:
@@ -56,7 +56,7 @@ The task you pass to `scion start` is the child's whole brief (it becomes its in
 Example for a builder slice:
 
 ```bash
-scion start <issue>-<slice-slug> -t esmeralda-builder --service-account "$FACTORY_SA_ESMERALDA_BUILDER" --role baseline --non-interactive \
+python3 /usr/local/bin/llm_gateway_proxy.py --print-child-config | scion start <issue>-<slice-slug> -t esmeralda-builder --service-account "$FACTORY_SA_ESMERALDA_BUILDER" --role baseline --non-interactive --config - \
   "Implement upstream issue #<n> (<upstream>), slice <k>/<total>: <slice title>. Deliverable: <the one ask this slice covers>. Files you own: <...>. Do not touch: <...>. Acceptance tests (fail on main today, must pass after your change): <test file::test name, ...>; then make test and make test-guards. Known failures on main, leave them: <... or none>. Do not: push upstream, merge, edit files outside the owned list, install toolchains, request the dev slot. Push branch scion/<agent>-<n> to the fork and open the PR on the fork (base main) linking https://github.com/<upstream>/issues/<n>. Post status lines to conv:<id>."
 ```
 
@@ -64,6 +64,7 @@ scion start <issue>-<slice-slug> -t esmeralda-builder --service-account "$FACTOR
 - **Service account:** before each `scion start`, check that the agent's `FACTORY_SA_*` variable is set and non-empty. If it is unset or empty, do not guess an email and do not reuse another agent's: tell the human which variable is missing with `sciontool status ask_user`, and only after they agree start the child without `--service-account` (the project's default service account then applies).
 - **Role:** `--role baseline` lets the child report status but not create agents. Never pass `--role full` to a child.
 - **Billing:** each team runs the factory in its own Scion project, the billing boundary: the project's `ESMERALDA_BILLED_TEAM` (and `ESMERALDA_BILLED_COST_CENTER`) env vars name the team that pays for the whole run tree, and every child you start in the same project inherits them. Never override them; if they are unset, say so in your report (a run without a declared payer is not attributable). If your task text names a billed team that differs from `$ESMERALDA_BILLED_TEAM`, stop and ask the human.
+- **Run origin:** always start a child through the `--print-child-config | scion start ... --config -` pipe above. It hands the child your run (payer, origin, initiator, root run, issue) in `ESMERALDA_ROOT_CONTEXT`, so the child's model and tool calls are recorded under your run tree. Never write or edit that value yourself.
 - If `scion start` fails with 401/403 (no `full` role, or the project caps the role), do not retry with other credentials: switch to the fallback below.
 
 Task text templates for the other agents (same command shape; add `Post status lines to conv:<id>.` to each):

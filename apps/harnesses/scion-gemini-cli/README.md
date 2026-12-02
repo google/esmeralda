@@ -34,6 +34,8 @@ Don't set `GEMINI_TELEMETRY_*` or `OTEL_*` here. When the hub's telemetry is on,
 1. `sciontool init --` remains PID 1 (preserving zombie reaping, signal forwarding, and Scion capabilities).
 2. `/usr/local/bin/entrypoint-wrapper.sh` starts `/usr/local/bin/llm_gateway_proxy.py` on `127.0.0.1:8787`, waits until the port is accepting connections, sets default `GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_VERTEX_BASE_URL`, and `NODE_EXTRA_CA_CERTS`, and `exec`s the container command (`gemini`, `tmux`, etc.).
 3. `llm_gateway_proxy.py` replaces the client's OAuth2 bearer token with a cached Google OIDC ID token (`format=full`) fetched from the GCE/Scion metadata endpoint (or IAM `generateIdToken` when impersonating a service account), prefixes Vertex AI paths with the gateway base path (default `/llm`), preserves query strings (including `?alt=sse`), and streams SSE responses unbuffered (with a JSON-array-to-SSE fallback).
+4. Inside a Scion agent, every model call also carries the [run origin headers](../../../docs/src/5-integrations/scion-factory.md#run-origin-and-chargeback) (`X-Esmeralda-Billed-Team`, `X-Esmeralda-Run`, `X-Esmeralda-Root-Run`, `X-Esmeralda-Agent`, ...) and a W3C `traceparent` whose trace id is derived from the run id, so the gateways record the payer, the run and one `trace_id` per run. The code is the same block as in the MCP proxy (`integrations/scion/mcp/mcp_oidc_proxy.py`); `tests/guards/test_run_origin_copies.py` keeps the two copies identical. Headers the agent sends itself (`X-Esmeralda-*`, `traceparent`, `tracestate`) are replaced.
+5. A parent agent hands its run to a child with `python3 /usr/local/bin/llm_gateway_proxy.py --print-child-config | scion start ... --config -` (an inline agent config that sets `ESMERALDA_ROOT_CONTEXT`); `--print-child-context` prints the bare value.
 
 ## Environment variables
 
@@ -49,6 +51,7 @@ Don't set `GEMINI_TELEMETRY_*` or `OTEL_*` here. When the hub's telemetry is on,
 | `ESMERALDA_DISABLE_LLM_PROXY` | `0` | Set to `1` to bypass auto-starting the proxy |
 | `GOOGLE_CLOUD_PROJECT` | *(unset)* | Default Vertex AI project when the client omits `/projects/<p>/locations/<l>` |
 | `GOOGLE_CLOUD_LOCATION` | `global` | Default Vertex AI location when omitted |
+| `SCION_*`, `ESMERALDA_BILLED_TEAM`, `ESMERALDA_BILLED_COST_CENTER`, `ESMERALDA_AGENT`, `ESMERALDA_ORIGIN`, `ESMERALDA_ISSUE`, `ESMERALDA_ROOT_CONTEXT` | set by the hub, the project, the template and the parent | The run origin; see [Run origin and chargeback](../../../docs/src/5-integrations/scion-factory.md#run-origin-and-chargeback) |
 
 ## Build
 

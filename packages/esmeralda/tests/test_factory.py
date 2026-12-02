@@ -406,6 +406,14 @@ def test_start_request_uses_the_teams_service_account(root):
         factory.start_request(root, _ctx(), team="cx", agent="esmeralda-lead")
 
 
+def test_start_request_declares_the_run_origin_as_request_env(root):
+    """The in-container proxies send X-Esmeralda-Origin: cli and X-Esmeralda-Issue from this request env."""
+    _, lead = factory.start_request(root, _ctx(), team="garimpo", agent="esmeralda-lead", issue=42)
+    assert lead["config"] == {"env": {"ESMERALDA_ORIGIN": "cli", "ESMERALDA_ISSUE": "42"}}
+    _, builder = factory.start_request(root, _ctx(), team="garimpo", agent="esmeralda-builder", task="fix")
+    assert builder["config"] == {"env": {"ESMERALDA_ORIGIN": "cli"}}
+
+
 def test_start_dry_run_and_real_start_on_the_fake_hub(root):
     hub = FakeHub()
     dry = factory.start(root, _ctx(), _client(hub), team="cx", agent="esmeralda-lead", issue=7, dry_run=True)

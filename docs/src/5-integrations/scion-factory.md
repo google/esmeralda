@@ -116,15 +116,22 @@ A run tree (a lead and every child it starts) is billed to the team that started
 | `X-Esmeralda-Billed-Team` | `billing.team` | project env `ESMERALDA_BILLED_TEAM` (`factory sync`) | inherited |
 | `X-Esmeralda-Cost-Center` | `billing.cost_center` | `ESMERALDA_COST_CENTER`, else `ESMERALDA_BILLED_COST_CENTER` (`factory sync`); absent: the team default | inherited |
 | `X-Esmeralda-Scion-Project` | `run.scion_project` | `SCION_PROJECT_ID` (the hub project id) | own (same project) |
-| `X-Esmeralda-Origin` | `run.origin` | `trigger[:<ESMERALDA_TRIGGER_SOURCE>]` when `SCION_TRIGGER_ID` is set; `schedule` with `ESMERALDA_ORIGIN=schedule`; `api` when `SCION_CREATOR` is a service account; `cli` with `ESMERALDA_ORIGIN=cli`; else `ui` | inherited |
+| `X-Esmeralda-Origin` | `run.origin` | `trigger[:<ESMERALDA_TRIGGER_SOURCE>]` when `SCION_TRIGGER_ID` is set; `schedule` with `ESMERALDA_ORIGIN=schedule`; `api` when `SCION_CREATOR` is a service account; `cli` with `ESMERALDA_ORIGIN=cli` (`esmeralda factory start` sets it); else `ui` | inherited |
 | `X-Esmeralda-Initiated-By` | `run.initiated_by` | `SCION_CREATOR` (else `trigger:<id>` / `schedule:<ESMERALDA_SCHEDULE>`) | inherited |
 | `X-Esmeralda-Root-Run` | `run.root_run` | `SCION_AGENT_ID` | inherited |
 | `X-Esmeralda-Run` | `run.run` | `SCION_LAUNCH_ID` (else `SCION_AGENT_ID`) | own |
 | `X-Esmeralda-Parent-Run` | `run.parent_run` | — | the parent's `SCION_AGENT_ID` |
-| `X-Esmeralda-Agent` | `run.agent` | template env `ESMERALDA_AGENT` | own |
-| `X-Esmeralda-Issue` | `run.issue` | `ESMERALDA_ISSUE` (optional) | inherited |
+| `X-Esmeralda-Agent` | `run.agent` | template env `ESMERALDA_AGENT` (each `apps/factory/agents/<agent>/scion-agent.yaml`) | own |
+| `X-Esmeralda-Issue` | `run.issue` | `ESMERALDA_ISSUE` (`esmeralda factory start --issue` sets it) | inherited |
+| `traceparent` | `trace_id` | trace id derived from the run id (`run`), a new parent span id per call | own |
 
-A child inherits through one env var: the parent prints it with `python3 mcp_oidc_proxy.py --print-child-context` and starts the child with `scion start ... --env ESMERALDA_ROOT_CONTEXT=<value>` (base64url JSON of the inherited fields plus `parent_run`). Values that don't match the [usage contract](../3-agentops-and-lifecycle/05-usage-telemetry-contract.md) are dropped by the proxy, never sent. The MCP proxy (`integrations/scion/mcp/mcp_oidc_proxy.py`) sends these headers today; the model-call proxy of the harness image follows in a separate change, and until then its calls carry no run headers (the gateway flags them as `payer_missing`).
+A child inherits through one env var, `ESMERALDA_ROOT_CONTEXT` (base64url JSON of the inherited fields plus `parent_run`). The parent prints it as a Scion inline agent config and pipes it into `scion start`, which the lead's playbook does for every child:
+
+```bash
+python3 /usr/local/bin/llm_gateway_proxy.py --print-child-config | scion start <name> -t <template> ... --config - "<task>"
+```
+
+Values that don't match the [usage contract](../3-agentops-and-lifecycle/05-usage-telemetry-contract.md) are dropped by the proxy, never sent, and headers the agent sends itself (`X-Esmeralda-*`, and inside a run `traceparent` / `tracestate`) are replaced. Both proxies in the agent container send them, from one shared code block that a guard test keeps identical: the model-call proxy of the harness image (`apps/harnesses/scion-gemini-cli/llm_gateway_proxy.py`) and the MCP proxy (`integrations/scion/mcp/mcp_oidc_proxy.py`). Because the trace id comes from the run id, a run's model calls (`llm.call` at the `llm-gateway`) and tool calls (`gateway.request` at Envoy) carry the same `trace_id` in `usage_events`.
 
 **The payer can't be forged.** Everything in the container (env vars, proxies) is under the agent's control, so the gateways never take the payer from a header: `billing.team` is always the paying team of the **verified service account** (its catalog `principal_teams` row; each `fa-<team>-<agent>-<env>` account belongs to exactly one paying team). The declared values are checked against it, by the Apigee `llm-gateway` (`JS-Validate-Run-Origin`, [details](../2-workloads-and-catalog/04-apigee-partner-gateway.md#agent-factory-run-origin-headers)) for model calls and by Envoy (`usage.lua`) for MCP calls:
 
