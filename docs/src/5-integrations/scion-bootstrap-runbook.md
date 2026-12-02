@@ -182,60 +182,96 @@ Open the hub at the proxy URL (`uv run --frozen esmeralda status --env <env> --u
 
 ---
 
-## 5. Hub UI configuration
+## 5. Hub UI configuration (manual today)
 
-All in the Hub web UI (through the IAP proxy URL), signed in as the `admin_email` user.
+> **Manual today:** Terraform provisions the VM, IAM, and IAP proxy, and `esmeralda factory sync` reconciles env vars, skills, templates, and project settings from the catalog — but the steps below still have to be performed **manually in the Hub web UI** once per hub/project (through the IAP proxy URL, signed in as an `admin_email` user).
+
+| Step | Automated or manual today | Where |
+|---|---|---|
+| Experiments (`hub.conduit`, `hub.exec_containers`, `hub.command_requests`) | **Manual** | Admin → Server Config → Experiments |
+| Project creation (`<team>` slug, Git repo, Clone per agent) | **Manual** | Projects → New Project |
+| GitHub App setup + project installation binding | **Manual** | Admin → Server Config → GitHub App + Project → GitHub |
+| Registering team GCP service accounts (when using a Scion token) | **Manual** | Project Settings → Project Resources → GCP Service Accounts |
+| Project default model (`gemini-3.7-flash`) | **Manual** | Project Settings → Configuration → General |
+| Env vars, `FACTORY_SA_*`, `esmeralda-rules` skill, 7 agent templates, roles, Assign mode | **Automated** | `uv run --frozen esmeralda factory sync --env <env>` |
+| Human execution container (`dev-exec`) + ADC login | **Manual** | New Agent (`shell`, GCP Identity `Block`) + Profile → Settings + IAP SSH |
 
 ### 5.1 Experiments
 
-**Admin → Server Config → Experiments**: enable `hub.triggers`, `hub.github_triggers`, `hub.conduit`, `hub.exec_containers` and `hub.command_requests`. Keep `hub.port_view` off behind IAP.
+**Admin → Server Config → Experiments**:
+* **Required for approved commands (`esmeralda-dev-tester` + `dev-exec`):** enable `hub.conduit`, `hub.exec_containers`, and `hub.command_requests`.
+* **Optional:** `hub.triggers` and `hub.github_triggers` (only needed if you plan to schedule or trigger runs automatically; not required for manual/lead-driven issue loops).
+* **Keep off:** `hub.port_view` (does not work behind IAP).
 
-*(Done live, but in `dev` we set these directly in the hub's database rather than through the UI; the UI path is Scion's documented one and was not clicked through by us.)*
+Reload the browser page (`F5`) after saving so the front-end refreshes its feature flags (for example, the **Execution container** card in Profile Settings only appears once the browser sees `hub.exec_containers` enabled).
 
-### 5.2 Server defaults for agents
+### 5.2 Server & project defaults for agents
 
-**Admin → Server Config**, agent defaults:
-
-* **Default GCP identity mode: Block.** Never Passthrough: passthrough would hand every sandbox the hub VM's own service account.
-* **Default harness config: `gemini-cli`.**
-* **Default model:** choose **Other** and type `gemini-3.7-flash`.
+* **Admin → Server Config** (hub defaults):
+  * **Default GCP identity mode: Block.** Never Passthrough: passthrough would hand every sandbox the hub VM's own service account.
+  * **Default harness config: `gemini-cli`.**
+* **Project Settings → Configuration → General** (after creating the project in 5.3):
+  * **Default Model:** select or enter `gemini-3.7-flash` and click **Save Configuration**. Setting this at the project level survives hub restarts (unlike editing the `medium` alias in the stock `gemini-cli` harness-config).
+* **Project Settings → Configuration → Auth & Security**:
+  * **Default Agent Role:** `Baseline — Standard access`
+  * **Maximum Agent Role:** `Full — Full access (admin only)` (required so `esmeralda-lead` can dispatch child agents with `--role baseline`; `esmeralda factory sync` also enforces these).
 
 *(Done live by hand.)*
 
 ### 5.3 Project
 
-**New Project**, one per team that runs the factory, with the slug from its `team.yaml` `factory.scion_project` (`esmeralda factory status --env <env>` lists the missing ones): source **Git**, workspace **clone per agent**, the HTTPS URL of your repository (we used a fork). Leave the token empty when the GitHub App (5.5) provides installation tokens; for a quick test against a public repository, an unauthenticated clone also works. *(Done live by hand.)*
+**Projects → New Project**, one per team that runs the factory, with the slug from its `team.yaml` `factory.scion_project` (`esmeralda factory status --env <env>` lists the missing ones):
+* **Workspace Type:** `Git Repository`, with the HTTPS URL of your repository (we use a fork for the issue loop).
+* **Workspace Mode:** `Clone per agent`.
+* **GitHub Token:** leave empty when the GitHub App (5.5) provides installation tokens; for a quick test against a public repository, an unauthenticated clone also works.
+
+*(Done live by hand.)*
 
 ### 5.4 Sync the team projects (`esmeralda factory sync`)
 
-The rest of each team project comes from the catalog. Give the CLI a way in (user-local env file, see [6.1](scion-factory.md#sync-the-hub-from-the-catalog)): a Scion User Access Token in `ESMERALDA_SCION_HUB_TOKEN` (create it in the hub UI; the CLI reaches the hub through an IAP SSH tunnel to the VM), or the IAP programmatic OAuth client. Then:
+The rest of each team project comes from the catalog.
+
+1. **Register the team's GCP service accounts (required when authenticating with a Scion token):** Scion User Access Tokens (`scion_pat_...`) intentionally cannot register new GCP service accounts (`gcp_service_account:manage` is restricted to interactive admin sessions). In **Project Settings → Project Resources → GCP Service Accounts** (scroll the resource tabs right with `>` if needed), click **+ Register Existing** for each of the team's agent accounts (`fa-<team code>-<agent code>-<env>@<factory-project-id>.iam.gserviceaccount.com`, GCP project `<factory-project-id>`), then click **Verify** on each. Verification succeeds only after layer 3 has granted the hub's account `roles/iam.serviceAccountTokenCreator` on each account.
+2. **Create a short-lived Scion User Access Token** (until the IAP programmatic OAuth client is configured; see [6.1](scion-factory.md#sync-the-hub-from-the-catalog)): in **Profile → Access Tokens**, select the team project, pick a short expiration (e.g. 1–7 days), and grant:
+   * **Read scopes (for `status` and `sync --dry-run`):** `project:list`, `project:read`, `gcp_service_account:list`, `gcp_service_account:read`, `template:list`, `template:read`, `skill:list`, `skill:read`, `agent:list`, `agent:read`.
+   * **Write scopes (add for `sync`):** `project:update`, `gcp_service_account:verify`, `gcp_service_account:assign`, `template:create`, `template:update` (or `template:manage`), `skill:create`, `skill:update` (or `skill:manage`). *(Project env vars use `project:read`/`project:update`; there is no separate `env:*` scope.)*
+   * Save it in your user-local env file (`~/.config/esmeralda/env`, never in the repository) as `ESMERALDA_SCION_HUB_TOKEN=scion_pat_...`.
+3. **Preview, sync, and verify zero drift:**
 
 ```bash
-uv run --frozen esmeralda factory status --env dev
 uv run --frozen esmeralda factory sync --env dev --dry-run
 uv run --frozen esmeralda factory sync --env dev
+uv run --frozen esmeralda factory status --env dev
 ```
 
-`sync` publishes the model gateway env vars (`GOOGLE_CLOUD_PROJECT` is the layer-1 CX agents project, a `model_projects` entry of `llm-gateway`; `GOOGLE_CLOUD_LOCATION=global`), `ESMERALDA_BILLED_TEAM` / `ESMERALDA_BILLED_COST_CENTER`, `FACTORY_SA_<AGENT>`, the `esmeralda-rules` skill and one template per agent. It also registers and verifies the team's agent accounts (`fa-<team code>-<agent code>-<env>@<factory-project-id>.iam.gserviceaccount.com`) and turns on **Assign Service Account** with the team's lead account as default. Verification succeeds only after layer 3 has granted the hub's account `serviceAccountTokenCreator` on each account. A Scion token may not register GCP service accounts: in that case `sync` names the accounts it could not register. Add them in **Project Settings → Project Resources → GCP Service Accounts** and run `sync` again, which verifies them and sets Assign mode. Run `status` again after a hub restart. *(The account registration and assign mode were verified live by hand, with the first-release builder account; see section 6.)*
+`sync` publishes the model gateway env vars (`GOOGLE_CLOUD_PROJECT` is the layer-1 CX agents project, a `model_projects` entry of `llm-gateway`; `GOOGLE_CLOUD_LOCATION=global`), `ESMERALDA_BILLED_TEAM` / `ESMERALDA_BILLED_COST_CENTER`, `FACTORY_SA_<AGENT>`, the `esmeralda-rules` skill (with auto-inject), one template per agent, and turns on **Assign Service Account** with the team's lead account as default. `status` should report `0 drift item(s) — In sync.` Run `status` again after a hub restart. *(Verified live in `dev` against the Terraform-managed hub.)*
 
 ### 5.5 GitHub App
 
-1. In GitHub, create a GitHub App with the least privilege: **Contents** read and write, **Pull requests** read and write, **Issues** read and write, **Metadata** read; nothing else (no administration, no merge rights).
+1. In GitHub, create a GitHub App with the least privilege: **Contents** read and write, **Pull requests** read and write, **Metadata** read (plus **Issues** only if you target the upstream repo directly; forks disable Issues by default). Nothing else (no administration, no merge rights).
 2. **Setup URL:** `https://<hub-proxy-url>/github-app/setup`.
-3. **Webhook: leave it inactive.** GitHub cannot deliver webhooks to a hub behind IAP (it can't pass the IAP login), so event triggers do not fire in this topology. Delivering them would need a separate, non-IAP ingress that forwards only `POST /api/v1/webhooks/github` and checks the HMAC signature; see [`integrations/scion/triggers/README.md`](../../../integrations/scion/triggers/README.md).
+3. **Webhook: leave it disabled.** GitHub cannot deliver webhooks to a hub behind IAP (it can't pass the IAP login), so event triggers do not fire in this topology. Delivering them would need a separate, non-IAP ingress that forwards only `POST /api/v1/webhooks/github` and checks the HMAC signature; see [`integrations/scion/triggers/README.md`](../../../integrations/scion/triggers/README.md).
 4. Generate a private key (`.pem`).
-5. In the Hub, **Admin → Server Config → GitHub App**: enter the App ID, paste the PEM, set the public installation URL `https://github.com/apps/<app-slug>/installations/new`, save, and delete the local `.pem`.
-6. Restart the hub once so the token minter picks up the key: `sudo systemctl restart scion-hub.service` (then re-check the harness config: a restart re-syncs the stock `gemini-cli` harness-config, see Appendix A.2 step 6).
-7. Install the App on the target repository. If your organization requires an admin to approve App installs, install it on a personal fork first.
-8. Back in the Hub, **Installations → Discover from GitHub** (or follow the Setup URL redirect).
+5. In the Hub, **Admin → Server Config → GitHub App Configuration**: enter the App ID, paste the PEM, save, and delete the local `.pem`.
+6. Restart the hub once if needed so the token minter picks up the key: `sudo systemctl restart scion-hub.service`.
+7. Install the App on the target repository (or personal fork).
+8. Back in the Hub, under **Installations**, click **Discover from GitHub** and confirm the installation appears as `active`.
+9. **Bind the installation to the project:** open **Projects → `<project>` → GitHub → Connection**, click **Bind installation**, select the installation, and confirm status is **Connected / Active**. Back in **Admin → Server Config → Project Associations**, click **Refresh** and confirm the project appears with `admin_binding`, `WRITE: yes`, and `STATUS: authorized`.
 
 *(Done live by hand, on a fork; webhook delivery not available behind IAP, as described.)*
 
 ### 5.6 Approved Commands: the human's execution container
 
-For `esmeralda-dev-tester`'s human-approved commands (see [`integrations/scion/approved-commands/README.md`](../../../integrations/scion/approved-commands/README.md)), each approver starts a personal **shell** execution container, for example `dev-exec`, registers it under **Profile → Agent Executions** (`scion exec-container set dev-exec`), and logs in to Google Cloud inside it.
+For `esmeralda-dev-tester`'s human-approved commands (see [`integrations/scion/approved-commands/README.md`](../../../integrations/scion/approved-commands/README.md)), each approver starts a personal **shell** execution container (for example `dev-exec`):
 
-The Hub's web terminal is awkward for this: a `Shift`-drag selection copies tmux pane borders, and `Ctrl+V` paste drops leading characters, so pasting the login URL and code fails. Do the one-time login from a workstation terminal over IAP SSH instead. The trailing `-- -t` allocates a TTY so `docker exec -it` works:
+> **Current VM image note:** `converge.sh` pulls `localhost/scion/scion-gemini-cli` only, while the built-in `shell` harness requests `localhost/scion/scion-base:latest` (and `:<scion-version>`). Until `converge.sh` also pulls a dedicated `scion-base` digest, tag `localhost/scion/scion-gemini-cli:latest` locally on the hub VM as `localhost/scion/scion-base:latest` and `localhost/scion/scion-base:<scion-version>` before creating `dev-exec`.
+
+1. **Create the container:** **Projects → `<project>` → New Agent**:
+   * **Agent Name:** `dev-exec`
+   * **Harness Config:** choose **Other...** and enter `shell` (or select **Execution container (shell)** once the UI refreshes after enabling `hub.exec_containers`).
+   * **Additional Options → Auth & Security → GCP Identity:** change from `Assign Service Account` to **`Block`** so the container never inherits the project's default agent service account and only acts with your human ADC credentials.
+2. **Register as your execution container:** open **Profile → Settings** (`/profile/settings`), locate the **Execution container** card (reload the page with `F5` if it does not appear after enabling `hub.exec_containers`), and select `dev-exec` (or run `scion exec-container set dev-exec` from an authenticated CLI).
+3. **Log in to Google Cloud inside the container:** the Hub's web terminal is awkward for this (`Shift`-drag copies tmux pane borders, and `Ctrl+V` drops leading characters). Run the one-time login over IAP SSH instead; the trailing `-- -t` allocates a TTY so `docker exec -it` works:
 
 ```bash
 gcloud compute ssh scion-hub-<hub-name> --zone=<zone> --project=<factory-project-id> --tunnel-through-iap \
@@ -252,10 +288,10 @@ gcloud compute ssh scion-hub-<hub-name> --zone=<zone> --project=<factory-project
 
 1. **Hub health** (on the VM): `curl -s http://localhost:8080/healthz` reports healthy. Through the proxy URL, the browser shows the IAP login and then the Hub UI. *(Verified live.)*
 2. **Esmeralda still green:** `uv run --frozen esmeralda verify --env <env>` passes. *(Verified live after the layer-3, `llm-gateway` and `iap-egress` applies.)*
-3. **A governed model call returns 200.** From the VM (or a sandbox), mint an ID token for a role account with the email claim and call `llm-gateway`:
+3. **A governed model call returns 200.** From the VM (or a sandbox), mint an ID token for a team's agent account with the email claim and call `llm-gateway`:
    ```bash
    gcloud auth print-identity-token \
-     --impersonate-service-account=sa-factory-builder-<env>@<factory-project-id>.iam.gserviceaccount.com \
+     --impersonate-service-account=fa-<team-code>-bld-<env>@<factory-project-id>.iam.gserviceaccount.com \
      --audiences=https://apigee.<domain> --include-email
    ```
    ```bash
