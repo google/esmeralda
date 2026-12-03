@@ -166,6 +166,7 @@ def test_module_creates_no_network_resources_and_no_iam_on_layer3_identities():
         "google_compute_address",
         "google_compute_disk",
         "google_compute_instance",
+        "google_dns_record_set",
         "google_service_account",
         "google_service_account_iam_member",
         "google_project_service_identity",
@@ -173,6 +174,11 @@ def test_module_creates_no_network_resources_and_no_iam_on_layer3_identities():
         "google_cloud_run_v2_service_iam_member",
         "google_iap_web_cloud_run_service_iam_member",
     }, set(resources)
+    # Only an A record inside the existing Layer-2 private zone (never a VPC, subnet, firewall, or zone).
+    dns_records = {name: body for (rtype, name), body in resources.items() if rtype == "google_dns_record_set"}
+    assert set(dns_records) == {"hub_internal"}
+    assert 'type         = "A"' in dns_records["hub_internal"]
+    assert "local.internal_tls_enabled" in dns_records["hub_internal"]
     # The only SA IAM binding targets the module's own zero-privilege transport SA, never a layer-3 SA.
     sa_bindings = {name: body for (rtype, name), body in resources.items() if rtype == "google_service_account_iam_member"}
     assert set(sa_bindings) == {"hub_mint_transport_tokens"}
@@ -185,8 +191,8 @@ def test_vm_is_private_and_shielded():
     assert "access_config" not in vm, "the hub VM must not get an external IP"
     for flag in ("enable_secure_boot", "enable_vtpm", "enable_integrity_monitoring"):
         assert re.search(rf"{flag}\s*=\s*true", vm)
-    assert 'enable-oslogin         = "TRUE"' in vm
-    assert 'update-policy          = "disabled"' in vm
+    assert re.search(r'enable-oslogin\s*=\s*"TRUE"', vm)
+    assert re.search(r'update-policy\s*=\s*"disabled"', vm)
     assert 'file("${path.module}/converge.sh")' in vm
     assert 'device_name = "scion-data"' in vm
 
@@ -242,7 +248,7 @@ def test_converge_script_provides_scion_base_from_a_digest_pinned_shell_image():
     variables = {g[0]: b for g, b in _blocks((MODULE / "variables.tf").read_text(), r'variable\s+"([^"]+)"')}
     assert re.search(r'default\s*=\s*"scion-base"', variables["shell_local_image"])
     vm = _resources(_module_code())[("google_compute_instance", "hub")]
-    assert 'shell-image            = var.shell_image == "" ? "" : local.image_by_digest["shell"]' in vm
+    assert re.search(r'shell-image\s*=\s*var\.shell_image == "" \? "" : local\.image_by_digest\["shell"\]', vm)
 
 
 def test_converge_script_renders_hub_telemetry_for_the_ui():
@@ -265,7 +271,7 @@ def test_converge_script_renders_hub_telemetry_for_the_ui():
     # The hub (and its Cloud Logging/Monitoring queries) uses the factory project.
     assert "SCION_GCP_PROJECT_ID=${FACTORY_PROJECT}" in script
     vm = _resources(_module_code())[("google_compute_instance", "hub")]
-    assert 'agent-telemetry        = var.agent_telemetry ? "cloud" : "off"' in vm
+    assert re.search(r'agent-telemetry\s*=\s*var\.agent_telemetry \? "cloud" : "off"', vm)
     variables = {g[0]: b for g, b in _blocks((MODULE / "variables.tf").read_text(), r'variable\s+"([^"]+)"')}
     assert re.search(r"default\s*=\s*true", variables["agent_telemetry"])
 
@@ -326,6 +332,79 @@ def test_converge_script_renders_valid_settings_yaml(tmp_path: pathlib.Path):
         "oidc_audience": "123456-abc.apps.googleusercontent.com",
         "platform_auth_sa": "scion-hub-factory-xport@example-factory-project.iam.gserviceaccount.com",
     }
+
+    # Verify internal VPC TLS renders loopback trusted_proxies, agent_endpoint, and Docker bridge override
+    # even when TRANSPORT_AUDIENCE / TRANSPORT_SA are also present in the environment.
+    snippet.write_text(
+        "set -euo pipefail\n"
+        "ADMINS=(alice@example.com)\nDEFAULT_HARNESS=gemini-cli\nIDENTITY_MODE=block\n"
+        "HUB_NAME=factory\nUPDATE_POLICY=disabled\nINSTALL_ROOT=/opt/scion\nSCION_HOME=/home/scion\n"
+        "IAP_AUDIENCE=/projects/1/locations/r/services/s\nFACTORY_PROJECT=example-factory-project\n"
+        "AGENT_TELEMETRY=off\nPUBLIC_URL=https://hub.example.run.app\n"
+        "TRUSTED_PROXIES=10.14.0.0/24,127.0.0.1/32,::1/128\n"
+        "TRANSPORT_AUDIENCE=123456-abc.apps.googleusercontent.com\n"
+        "TRANSPORT_SA=scion-hub-factory-xport@example-factory-project.iam.gserviceaccount.com\n"
+        "INTERNAL_TLS_SECRET=projects/example-gw/secrets/esmeralda-scion-hub-tls-dev\n"
+        "INTERNAL_TLS_HOSTNAME=scion-hub.esmeralda.internal\n"
+        + script[start:end]
+        + '\nprintf "%s" "$settings"\n'
+    )
+    rendered_tls = yaml.safe_load(
+        subprocess.run(["bash", str(snippet)], check=True, capture_output=True, text=True).stdout
+    )
+    assert rendered_tls["server"]["trusted_proxies"] == ["10.14.0.0/24", "127.0.0.1/32", "::1/128"]
+    assert rendered_tls["server"]["hub"]["public_url"] == "https://hub.example.run.app"
+    assert rendered_tls["server"]["hub"]["agent_endpoint"] == "https://scion-hub.esmeralda.internal:8443"
+    assert rendered_tls["server"]["broker"]["container_hub_endpoint"] == "http://host.docker.internal:8080"
+    assert "transport" not in rendered_tls["server"]["auth"]
+
+
+def test_internal_vpc_tls_keeps_ca_and_leaf_keys_out_of_metadata_and_hardens_nginx():
+    pki = _strip_comments((SECURITY / "pki.tf").read_text())
+    pki_resources = _resources(pki)
+    assert "factory_hub_internal_tls_enabled = local.factory_hub_enabled && var.enable_factory_gke" in pki
+    for rtype, rname in (
+        ("tls_private_key", "factory_hub_tls"),
+        ("tls_cert_request", "factory_hub_tls"),
+        ("tls_locally_signed_cert", "factory_hub_tls"),
+        ("google_secret_manager_secret", "factory_hub_tls"),
+        ("google_secret_manager_secret_version", "factory_hub_tls"),
+        ("google_secret_manager_secret_iam_member", "factory_hub_tls_accessor"),
+    ):
+        assert (rtype, rname) in pki_resources
+        assert "local.factory_hub_internal_tls_enabled ? 1 : 0" in pki_resources[(rtype, rname)]
+    assert '"scion-hub.${var.internal_domain}"' in pki_resources[("tls_cert_request", "factory_hub_tls")]
+    tls_iam = pki_resources[("google_secret_manager_secret_iam_member", "factory_hub_tls_accessor")]
+    assert '"roles/secretmanager.secretAccessor"' in tls_iam
+    assert "google_service_account.factory_hub[0].email" in tls_iam
+
+    outputs = {g[0]: b for g, b in _blocks((SECURITY / "outputs.tf").read_text(), r'output\s+"([^"]+)"')}
+    assert "factory_hub_tls_secret_id" in outputs
+    assert "internal_ca_private_key" not in outputs
+    assert "private_key_pem" not in outputs["factory_hub_tls_secret_id"]
+
+    vm = _resources(_module_code())[("google_compute_instance", "hub")]
+    assert "internal-tls-secret" in vm and "internal-tls-hostname" in vm
+    assert "private_key" not in vm and "key_pem" not in vm
+    main_tf = _strip_comments((MODULE / "main.tf").read_text())
+    assert '"127.0.0.1/32"' in main_tf and '"::1/128"' in main_tf
+
+    script = (MODULE / "converge.sh").read_text()
+    for required in (
+        "listen 8443 ssl;",
+        "ssl_protocols       TLSv1.2 TLSv1.3;",
+        "client_max_body_size 0;",
+        "proxy_pass http://127.0.0.1:8080;",
+        "proxy_set_header Upgrade",
+        "proxy_set_header Connection",
+        "proxy_set_header X-Forwarded-Proto https;",
+        'proxy_set_header X-Goog-IAP-JWT-Assertion \\"\\";',
+        "proxy_read_timeout 3600s;",
+        "proxy_buffering off;",
+        "rm -f /etc/nginx/sites-enabled/default",
+        "nginx -t",
+    ):
+        assert required in script, f"converge.sh missing {required!r}"
 
 
 @pytest.mark.skipif(not shutil.which("bash"), reason="bash not available")

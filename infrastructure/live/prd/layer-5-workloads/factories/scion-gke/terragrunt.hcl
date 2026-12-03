@@ -121,6 +121,6 @@ inputs = {
 
   # Stage 1 Hub VM behind Cloud Run IAP: broker IAP access + programmatic OAuth client binding.
   hub_proxy_service_name    = try(dependency.scion_hub.outputs.proxy_service_name, "")
-  broker_transport_mode     = try(local.gke.broker_transport_mode, "iap")
+  broker_transport_mode     = try(local.gke.broker_transport_mode, "")
   broker_transport_audience = local.broker_iap_client_id
 }

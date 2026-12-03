@@ -25,6 +25,11 @@ output "hub_url" {
   value       = "https://${local.proxy_service}-${data.google_project.factory.number}.${var.region}.run.app"
 }
 
+output "internal_hub_url" {
+  description = "Internal VPC TLS URL of the hub (:8443, signed by the Esmeralda internal Root CA) for in-cluster GKE brokers and agents, or empty when internal TLS is disabled."
+  value       = local.internal_tls_enabled ? "https://${var.internal_tls_hostname}:8443" : ""
+}
+
 output "iap_audience" {
   description = "IAP audience the hub verifies (/projects/<number>/locations/<region>/services/<proxy>)."
   value       = local.iap_audience

@@ -23,8 +23,8 @@
 #      factory subnet for the factory project's GKE service agent and
 #      Google APIs service agent (cloudservices).
 #   3. Control-plane -> node and intra-cluster firewall rules scoped to
-#      the factory GKE node tag, plus Pod CIDR -> Hub VM (tcp:8080) for
-#      Stage 1 coexistence with the Hub VM.
+#      the factory GKE node tag, plus Pod CIDR -> Hub VM (tcp:8443) for
+#      Stage 1 coexistence with the Hub VM over internal VPC TLS.
 #
 # Phase 3C extension hook: dedicated Secure Web Proxy (SWP), CAS CA pool,
 # TLS inspection policy, and Agent Gateway resources will be added behind
@@ -139,7 +139,7 @@ resource "google_compute_firewall" "factory_gke_nodes_and_pods_internal" {
 }
 
 # Stage 1 coexistence: allow GKE Pods (in-cluster broker and agents) to reach the Hub VM on
-# tcp:8080 when internal VPC transport is used alongside the Cloud Run IAP proxy.
+# tcp:8443 (internal VPC TLS terminator -> loopback :8080) alongside the Cloud Run IAP proxy.
 resource "google_compute_firewall" "factory_gke_pods_to_hub" {
   count         = local.factory_gke_enabled ? 1 : 0
   project       = var.net_host_project_id
@@ -152,6 +152,6 @@ resource "google_compute_firewall" "factory_gke_pods_to_hub" {
 
   allow {
     protocol = "tcp"
-    ports    = ["8080"]
+    ports    = ["8443"]
   }
 }

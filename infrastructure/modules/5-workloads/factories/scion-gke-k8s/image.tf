@@ -12,20 +12,20 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# Resolve an Artifact Registry tag for the in-cluster Scion broker image to its immutable
-# @sha256:<digest> at plan time so the Deployment never deploys a mutable tag directly.
+# Resolve Artifact Registry tags for the in-cluster Scion broker and agent harness images to
+# immutable @sha256:<digest> references at plan time so GKE never pulls mutable tags directly.
 
 locals {
-  broker_image_parts = try(
-    regex(
-      "^([a-z0-9-]+)-docker\\.pkg\\.dev/([^/]+)/([^/]+)/([^:@]+)(?::([^@]+))?(?:@(sha256:[a-f0-9]+))?$",
-      var.broker_image,
-    ),
-    null,
-  )
-  broker_image_resolve_tag = (
-    local.broker_image_parts != null && local.broker_image_parts[5] == null
-  )
+  ar_image_regex = "^([a-z0-9-]+)-docker\\.pkg\\.dev/([^/]+)/([^/]+)/([^:@]+)(?::([^@]+))?(?:@(sha256:[a-f0-9]+))?$"
+
+  broker_image_parts       = try(regex(local.ar_image_regex, var.broker_image), null)
+  broker_image_resolve_tag = local.broker_image_parts != null && local.broker_image_parts[5] == null
+
+  agent_harness_image_parts       = var.agent_harness_image != "" ? try(regex(local.ar_image_regex, var.agent_harness_image), null) : null
+  agent_harness_image_resolve_tag = local.agent_harness_image_parts != null && local.agent_harness_image_parts[5] == null
+
+  agent_shell_image_parts       = var.agent_shell_image != "" ? try(regex(local.ar_image_regex, var.agent_shell_image), null) : null
+  agent_shell_image_resolve_tag = local.agent_shell_image_parts != null && local.agent_shell_image_parts[5] == null
 }
 
 data "google_artifact_registry_docker_image" "broker" {
@@ -36,10 +36,38 @@ data "google_artifact_registry_docker_image" "broker" {
   image_name    = "${local.broker_image_parts[3]}:${coalesce(local.broker_image_parts[4], "latest")}"
 }
 
+data "google_artifact_registry_docker_image" "agent_harness" {
+  count         = local.agent_harness_image_resolve_tag ? 1 : 0
+  location      = local.agent_harness_image_parts[0]
+  project       = local.agent_harness_image_parts[1]
+  repository_id = local.agent_harness_image_parts[2]
+  image_name    = "${local.agent_harness_image_parts[3]}:${coalesce(local.agent_harness_image_parts[4], "latest")}"
+}
+
+data "google_artifact_registry_docker_image" "agent_shell" {
+  count         = local.agent_shell_image_resolve_tag ? 1 : 0
+  location      = local.agent_shell_image_parts[0]
+  project       = local.agent_shell_image_parts[1]
+  repository_id = local.agent_shell_image_parts[2]
+  image_name    = "${local.agent_shell_image_parts[3]}:${coalesce(local.agent_shell_image_parts[4], "latest")}"
+}
+
 locals {
   broker_image_by_digest = (
     local.broker_image_resolve_tag
     ? data.google_artifact_registry_docker_image.broker[0].self_link
     : var.broker_image
+  )
+
+  agent_harness_image_by_digest = (
+    local.agent_harness_image_resolve_tag
+    ? data.google_artifact_registry_docker_image.agent_harness[0].self_link
+    : var.agent_harness_image
+  )
+
+  agent_shell_image_by_digest = (
+    local.agent_shell_image_resolve_tag
+    ? data.google_artifact_registry_docker_image.agent_shell[0].self_link
+    : var.agent_shell_image
   )
 }

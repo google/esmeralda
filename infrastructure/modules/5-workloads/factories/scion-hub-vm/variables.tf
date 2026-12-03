@@ -186,6 +186,40 @@ variable "transport_oidc_audience" {
   }
 }
 
+variable "internal_tls_secret_id" {
+  description = "Optional Secret Manager secret ID (layer-3 output factory_hub_tls_secret_id) holding the Leaf+CA PEM and private key for the hub VM's internal VPC TLS listener (:8443). Only the secret path is passed to VM metadata; the VM fetches key material at runtime."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.internal_tls_secret_id == "" || can(regex("^projects/[a-z][a-z0-9-]{4,28}[a-z0-9]/secrets/[A-Za-z0-9_-]+$", var.internal_tls_secret_id))
+    error_message = "internal_tls_secret_id must be empty or a Secret Manager secret resource ID (projects/<project>/secrets/<id>)."
+  }
+}
+
+variable "internal_tls_hostname" {
+  description = "Optional internal DNS hostname served by the hub VM's internal VPC TLS listener (e.g. scion-hub.esmeralda.internal). Must match the SAN of the certificate stored in internal_tls_secret_id."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.internal_tls_hostname == "" || can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.internal_tls_hostname))
+    error_message = "internal_tls_hostname must be empty or a valid lowercase DNS hostname."
+  }
+}
+
+variable "dns_zone_project_id" {
+  description = "Optional Shared VPC host project ID owning dns_zone_name (layer-1 output net_host_project_id). When set with dns_zone_name and internal TLS enabled, registers an A record for internal_tls_hostname pointing to the hub VM's reserved internal IP."
+  type        = string
+  default     = ""
+}
+
+variable "dns_zone_name" {
+  description = "Optional Cloud DNS private zone name (layer-2 output dns_zone_name) where internal_tls_hostname's A record is registered."
+  type        = string
+  default     = ""
+}
+
 variable "deletion_protection" {
   description = "Protects the hub VM against `terraform destroy` (the data disk is a separate resource)."
   type        = bool
