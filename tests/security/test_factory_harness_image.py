@@ -115,10 +115,23 @@ def test_stages_and_targets():
     assert 'ENTRYPOINT ["sciontool", "init", "--"]' in stages["shell"]
     assert 'ENTRYPOINT ["sciontool", "init", "--", "/usr/local/bin/entrypoint-wrapper.sh"]' in stages["harness"]
     # gemini-cli native telemetry is reserved to Scion's provisioner (GEMINI_TELEMETRY_* / OTEL_*):
-    # setting it here would fail agent start with a native telemetry policy conflict.
+    # setting either in Dockerfile ENV would fail agent start with a native telemetry policy conflict
+    # during sciontool init's ValidateNativeTelemetryEnv check. entrypoint-wrapper.sh runs after
+    # sciontool init spawns the supervised child and may only export OTEL_RESOURCE_ATTRIBUTES (for
+    # RunContext parity) and OTEL_METRICS_EXPORTER=none on GCP — never GEMINI_TELEMETRY_* or OTLP
+    # endpoint/transport/log/trace/service-name overrides.
     for reserved in ("GEMINI_TELEMETRY_", "OTEL_"):
         assert reserved not in _dockerfile()
-        assert reserved not in (HARNESS / "entrypoint-wrapper.sh").read_text()
+    wrapper_text = (HARNESS / "entrypoint-wrapper.sh").read_text()
+    for forbidden in (
+        "GEMINI_TELEMETRY_",
+        "OTEL_EXPORTER_OTLP_",
+        "OTEL_SDK_DISABLED",
+        "OTEL_LOGS_EXPORTER",
+        "OTEL_TRACES_EXPORTER",
+        "OTEL_SERVICE_NAME",
+    ):
+        assert forbidden not in wrapper_text, f"entrypoint-wrapper.sh must not set {forbidden}"
 
 
 def test_pipeline_builds_both_targets_from_the_pinned_scion_chain():
