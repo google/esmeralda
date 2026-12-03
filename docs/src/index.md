@@ -259,6 +259,11 @@ The documentation is organized into **seven numbered sections (`1.`–`7.`)**: t
 Every operation in Esmeralda is available through the `esmeralda` CLI (`uv run esmeralda --help`):
 
 ```bash
+# 0. Configure the ESMERALDA_* variables once, outside the repository (never commit the copy),
+#    then edit it: ESMERALDA_BILLING_ACCOUNT is required
+mkdir -p ~/.config/esmeralda
+cp -n infrastructure/esmeralda.env.example ~/.config/esmeralda/env && chmod 600 ~/.config/esmeralda/env
+
 # 1. Check local tools, credentials, and environment configuration
 uv run esmeralda doctor --env dev
 uv run esmeralda status --env dev

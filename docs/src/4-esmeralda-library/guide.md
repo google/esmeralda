@@ -400,27 +400,43 @@ Design rules:
 
 ### Terragrunt variables: user-local env file
 
-Every `env.yaml` reads `ESMERALDA_BILLING_ACCOUNT` (required) and `ESMERALDA_ORG_ID` (optional) from the environment, and the `layer-4-governance` units read `ESMERALDA_ALERT_EMAIL` (optional: the address of the email notification channel for the governance alerts; when it's unset, no email channel is created, and the alerts only notify the Pub/Sub channel where they have one). Instead of exporting them from an interactive shell profile, put them in a file **outside the repository**:
+Terragrunt (`get_env` in `env.yaml` and some units) and the `esmeralda` CLI read a few `ESMERALDA_*` variables from the environment. Instead of exporting them from an interactive shell profile, put them in a file **outside the repository**. The template [`infrastructure/esmeralda.env.example`](https://github.com/google/esmeralda/blob/main/infrastructure/esmeralda.env.example) is the source of truth: it lists every variable with its condition, reader and format, placeholders only.
 
 ```bash
 mkdir -p ~/.config/esmeralda
-cat > ~/.config/esmeralda/env <<'EOF'
-ESMERALDA_BILLING_ACCOUNT=<billing-account-id>
-ESMERALDA_ORG_ID=<org-id>
-ESMERALDA_ALERT_EMAIL=<alerts-address>
-EOF
+cp -n infrastructure/esmeralda.env.example ~/.config/esmeralda/env   # -n: keep an existing file
 chmod 600 ~/.config/esmeralda/env
+# edit it: set ESMERALDA_BILLING_ACCOUNT, uncomment the optional variables you need
+uv run esmeralda doctor --env dev
 ```
 
+| Variable | When you need it | Read by |
+|---|---|---|
+| `ESMERALDA_BILLING_ACCOUNT` | **Always** (billing account ID) | Every `env.yaml` (all layers), `esmeralda doctor` |
+| `ESMERALDA_ORG_ID` | Optional; recommended when `env.yaml` sets `folder_id` (numeric organization ID) | Every `env.yaml` (layers 3–5: Agent Identity trust domain) |
+| `ESMERALDA_STATE_BUCKET` | Optional: remote GCS Terraform state instead of `infrastructure/live/.local_states/` (existing bucket name) | `root.hcl` and the CLI state commands, once remote GCS state is in your checkout |
+| `ESMERALDA_ALERT_EMAIL` | Optional: email channel for the governance alerts (none when unset) | `layer-4-governance` |
+| `ESMERALDA_FACTORY_HUB_MEMBERS` | When `integrations.scion.hub.vm.enabled` (`user:`/`group:` entries, comma-separated) | `factories/scion-hub` |
+| `ESMERALDA_FACTORY_BROKER_IAP_CLIENT_ID` | Optional: custom IAP OAuth client for brokers and the CLI | `factories/scion-hub`, `scion-gke`, `scion-gke-k8s`, `esmeralda factory` |
+| `ESMERALDA_FACTORY_HUB_SA`, `ESMERALDA_FACTORY_IAP_CLIENT_ID`, `ESMERALDA_FACTORY_IAP_IMPERSONATE_SA`, `ESMERALDA_FACTORY_HUB_OAUTH_CLIENT_ID` / `_SECRET` (secret), `ESMERALDA_SCION_HUB_TOKEN` (secret) | Optional: how `esmeralda factory` reaches the hub (`--auth sa` needs none of them; see [how the CLI reaches the hub](../5-integrations/scion-factory.md#sync-the-hub-from-the-catalog)) | `esmeralda factory` |
+| `ESMERALDA_UPSTREAM_REPO` | Optional: upstream repository for `factory outcomes` (default `google/esmeralda`) | `esmeralda factory outcomes` |
+| `ESMERALDA_GITHUB_MCP_APP_ID`, `ESMERALDA_GITHUB_MCP_INSTALLATION_ID` | When `integrations.scion.github_mcp.enabled` with the `github_app` auth mode | `mcps/github-mcp` |
+| `ESMERALDA_GITHUB_MCP_WRITE_REPOS`, `ESMERALDA_GITHUB_MCP_EXTRA_READ_REPOS` | Optional: extra repository allowlists (`owner/name`, comma-separated) | `mcps/github-mcp` |
+| `ESMERALDA_UI_IAP_ACCESSORS` | When the console unit is enabled and `env.yaml` sets no `iap_accessors` (`group:` entries) | `frontends/esmeralda-ui`, once the console unit is in your checkout |
+| `ESMERALDA_BACKSTAGE_TOKEN` (secret), `ESMERALDA_PARTNER_API_KEY` (secret), `ESMERALDA_TEST_QUOTA_EXHAUSTION` | Optional: Backstage catalog source token (prefer `token_secret`), partner key override and quota probe for `verify --partner` | `esmeralda catalog`, `esmeralda verify --partner` |
+
+`ESMERALDA_ENV_FILE`, `ESMERALDA_REPO`, `ESMERALDA_SENSITIVE_PATTERNS_FILE` and `ESMERALDA_USER_TOKEN` are read from the shell environment only, not from the file. Agent containers and scheduled jobs get their own runtime `ESMERALDA_*` variables from Terraform, `agent.yaml` or the factory hub; never put those in the env file.
+
 - **Path:** `$ESMERALDA_ENV_FILE` if set, else `~/.config/esmeralda/env`.
-- **Who reads it:** every `esmeralda` command that runs Terragrunt or the repo scripts (`status`, `units`, `plan`, `apply`, `verify`, `doctor`, `mcp`), and the Makefile (`-include`), so `make` targets get the same values.
+- **Who reads it:** every `esmeralda` command that runs Terragrunt, gcloud or the repo scripts (`status`, `units`, `plan`, `apply`, `deploy`, `build`, `verify`, `doctor`, `mcp`, `factory`, `catalog`), and the Makefile (`-include`), so `make` targets get the same values.
 - **Format:** plain `KEY=VALUE` lines and `#` comments, so the CLI and make read it the same way. Only `ESMERALDA_*` keys. The CLI also tolerates `export ` and quotes, but make would keep the quotes, so `esmeralda doctor` warns about them and about other keys.
 - **Precedence:** a variable already set in the environment (or on the `make` command line) wins over the file.
-- **Privacy:** values are never printed. `esmeralda doctor` reports where each variable comes from (`env`, `env-file` or `missing`) and warns if the file is accessible by group or others.
+- **Privacy:** values are never printed. `esmeralda doctor` reports where each core variable comes from (`env`, `env-file` or `missing`), points to the template when the file or `ESMERALDA_BILLING_ACCOUNT` is missing, and warns if the file is accessible by group or others.
+- **Secrets:** prefer Secret Manager and short-lived tokens (`esmeralda factory --auth sa` needs no secret at all). The template keeps the secret-bearing variables commented out.
 - **`ESMERALDA_ORG_ID`:** the numeric organization ID (`gcloud projects get-ancestors <PROJECT_ID>` lists it). It matters when the projects sit under a folder (`folder_id` in `env.yaml`): layers 3, 4 and 5 take the Agent Identity trust domain's organization from it. When it's unset, they look up the folder's organization instead, and the identity running Terraform needs `resourcemanager.folders.get` on the parent folder chain (for example `roles/browser` or Folder Viewer on the top folder); without either, the plan fails with `the organization of that folder could not be resolved` (see [Agent Identity](../3-agentops-and-lifecycle/01-central-agent-gateway.md#32-agent-identity-spiffe)). Projects directly under the organization ignore it.
 
 > [!WARNING]
-> Never commit this file or copy it into the repository: billing account and organization ids and the alert address are environment specifics.
+> Never commit this file or copy it into the repository: billing account and organization ids, member lists, App IDs and tokens are environment specifics or secrets. When code starts reading a new `ESMERALDA_*` variable, add it to the template; `tests/guards/test_env_example.py` fails otherwise.
 
 > [!NOTE]
 > The `make` targets for plan, status and environment checks cover similar ground for humans. `esmeralda mcp` is self-contained in the package and doesn't call them, so both can evolve independently; if they converge, the tools can call the shared code.

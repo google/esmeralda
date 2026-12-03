@@ -624,7 +624,10 @@ def _env_checks() -> list[dict[str, Any]]:
                 "name": "env_file",
                 "status": "ok",
                 "required": False,
-                "detail": f"{found.path} not present (optional; ${envfile.ENV_FILE_VAR} overrides the path)",
+                "detail": (
+                    f"{found.path} not present (optional; to create it, copy {envfile.EXAMPLE_FILE} there and "
+                    f"`chmod 600` it; ${envfile.ENV_FILE_VAR} overrides the path)"
+                ),
             }
         )
     elif found.too_open:
@@ -664,8 +667,8 @@ def _env_checks() -> list[dict[str, Any]]:
             "source": origin,
             "detail": where.get(
                 origin,
-                f"missing: add ESMERALDA_BILLING_ACCOUNT=... to {found.path} (outside the repo, never commit it) "
-                "or export it before terragrunt plan/apply",
+                f"missing: add ESMERALDA_BILLING_ACCOUNT=... to {found.path} (outside the repo, never commit it; "
+                f"template: {envfile.EXAMPLE_FILE}) or export it before terragrunt plan/apply",
             ),
         }
     )
@@ -812,7 +815,7 @@ _HINTS = [
         r"ESMERALDA_BILLING_ACCOUNT",
         "ESMERALDA_BILLING_ACCOUNT is not set: add it to the user-local env file "
         "~/.config/esmeralda/env (or the file named by $ESMERALDA_ENV_FILE; outside the repo, chmod 600, "
-        "never commit it), export it, or set it in the MCP client's env",
+        f"never commit it; template: {envfile.EXAMPLE_FILE}), export it, or set it in the MCP client's env",
     ),
     (
         r"is a dependency of .* but detected no outputs",
