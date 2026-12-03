@@ -392,9 +392,11 @@ class HubClient:
         return headers
 
     def request(self, method: str, path: str, *, params: Mapping[str, Any] | None = None,
-                body: Any = None) -> Any:
+                body: Any = None, timeout: float | None = None) -> Any:
         url = f"{self.base_url}{path}"
         kwargs: dict[str, Any] = {"params": {k: v for k, v in (params or {}).items() if v not in (None, "")}}
+        if timeout is not None:
+            kwargs["timeout"] = timeout
         if body is not None:
             kwargs["content"] = json.dumps(body)
             extra = {"Content-Type": "application/json"}
@@ -498,6 +500,23 @@ class HubClient:
         data = self.request("GET", f"/api/v1/projects/{_q(project_id)}/injected-skills")
         return [e for e in data.get("entries") or [] if isinstance(e, dict)]
 
+    def list_project_providers(self, project_id: str) -> list[dict[str, Any]]:
+        """Runtime broker providers linked to a project (``GET /api/v1/projects/{id}/providers``)."""
+        data = self.request("GET", f"/api/v1/projects/{_q(project_id)}/providers")
+        if not isinstance(data, dict):
+            return []
+        raw = data.get("providers") or data.get("items") or []
+        return [p for p in raw if isinstance(p, dict)]
+
+    def list_runtime_brokers(self, project_id: str | None = None) -> list[dict[str, Any]]:
+        """Registered runtime brokers (``GET /api/v1/runtime-brokers``)."""
+        params = {"projectId": project_id} if project_id else None
+        data = self.request("GET", "/api/v1/runtime-brokers", params=params)
+        if not isinstance(data, dict):
+            return []
+        raw = data.get("brokers") or data.get("runtimeBrokers") or data.get("items") or []
+        return [b for b in raw if isinstance(b, dict)]
+
     # -- agent debugging (reads; ``agent_exec`` only ever runs a read-only capture) -----------
 
     def _agent_path(self, project_id: str, agent: str) -> str:
@@ -599,8 +618,13 @@ class HubClient:
     def inject_skill(self, project_id: str, skill_uri: str) -> None:
         self.request("POST", f"/api/v1/projects/{_q(project_id)}/injected-skills", body={"skillUri": skill_uri})
 
-    def create_agent(self, project_id: str, body: Mapping[str, Any]) -> dict[str, Any]:
-        return self.request("POST", f"/api/v1/projects/{_q(project_id)}/agents", body=dict(body))
+    def create_agent(self, project_id: str, body: Mapping[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
+        return self.request("POST", f"/api/v1/projects/{_q(project_id)}/agents", body=dict(body), timeout=timeout)
+
+    def delete_agent(self, project_id: str, agent: str) -> dict[str, Any]:
+        """Delete an agent by slug or id (``DELETE /api/v1/projects/{id}/agents/{agent}``)."""
+        data = self.request("DELETE", self._agent_path(project_id, agent))
+        return data if isinstance(data, dict) else {}
 
     def _upload_files(self, urls: list[dict[str, Any]], files: list[FileEntry]) -> None:
         by_path = {f.path: f for f in files}
