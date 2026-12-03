@@ -561,6 +561,69 @@ def test_unapplied_dependency_failure_names_the_cause_and_the_next_step():
     assert "TIP (debugging-docs)" not in message
 
 
+# Terragrunt v1 output of a failed apply that is not a permission error: the millisecond part of the first
+# timestamp is "403".
+TG_V1_TIMESTAMP_403 = "\n".join(
+    [
+        "19:45:29.403 STDOUT terraform: google_bigquery_table.usage: Refreshing state... [id=usage]",
+        "19:45:30.100 STDERR terraform: ╷",
+        "19:45:30.100 STDERR terraform: │ Error: Error waiting to create AgentConnectivityTemplate: Error code 3, "
+        "message: Config validation failed",
+        "19:45:30.100 STDERR terraform: ╵",
+        "19:45:30.215 ERROR  error occurred:",
+    ]
+)
+
+
+def test_permission_hint_ignores_403_in_terragrunt_timestamps():
+    assert repo.hint(TG_V1_TIMESTAMP_403) is None
+    result = subprocess.CompletedProcess([], 1, "", TG_V1_TIMESTAMP_403)
+    failed = str(repo.failure("terragrunt apply (layer-4-governance)", result))
+    assert "permission denied" not in failed and "Config validation failed" in failed
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "19:45:30.100 STDERR terraform: │ Error: Error creating Topic: googleapi: Error 403: Request had "
+        "insufficient authentication scopes., forbidden",
+        "ERROR: (gcloud.logging.read) PERMISSION_DENIED: Request is prohibited by organization's policy.",
+        "RuntimeError: HTTP 403 from https://x: denied",
+        "Forbidden: 403 GET https://logging.googleapis.com/v2/entries:list: Forbidden",
+    ],
+)
+def test_permission_hint_matches_real_permission_errors(text):
+    assert "permission denied" in repo.hint(f"19:45:29.403 STDOUT terraform: Refreshing state...\n{text}")
+
+
+# A provider error whose cause comes after character 300 of its line.
+_ENABLE_SERVICE_CAUSE = (
+    "Final error: failed to enable some service(s) [networkservices.googleapis.com] for project "
+    "esm-dev-gateway-<sfx>: googleapi: Error 400: Billing account for project is not found. Billing must be "
+    "enabled for activation of service(s) 'networkservices.googleapis.com' to proceed., failedPrecondition"
+)
+TG_V1_LONG_PROVIDER_ERROR = "\n".join(
+    [
+        '19:46:01.403 STDOUT terraform: google_project_service.apis["networkservices.googleapis.com"]: Creating...',
+        '19:46:02.118 STDERR terraform: │ Error: Request `Enable Project Service "networkservices.googleapis.com" '
+        'for project "esm-dev-gateway-<sfx>"` returned error: Batch request and retried single request '
+        '"Enable Project Service \\"networkservices.googleapis.com\\" for project \\"esm-dev-gateway-<sfx>\\"" '
+        f"both failed. {_ENABLE_SERVICE_CAUSE}",
+        "19:46:02.118 STDERR terraform: │ ",
+        '19:46:02.118 STDERR terraform: │   with google_project_service.apis["networkservices.googleapis.com"],',
+        "19:46:02.240 ERROR  error occurred:",
+    ]
+)
+
+
+def test_error_lines_keep_the_cause_of_a_long_provider_error():
+    error_line = next(line for line in TG_V1_LONG_PROVIDER_ERROR.splitlines() if "Error: Request" in line)
+    assert error_line.index("Final error") > 300
+    assert any(line.endswith(_ENABLE_SERVICE_CAUSE) for line in repo.error_lines(TG_V1_LONG_PROVIDER_ERROR))
+    result = subprocess.CompletedProcess([], 1, "", TG_V1_LONG_PROVIDER_ERROR)
+    assert _ENABLE_SERVICE_CAUSE in str(repo.failure("terragrunt apply (layer-1-projects)", result))
+
+
 def test_run_reports_missing_binary(checkout):
     with pytest.raises(OpsError, match="not found on PATH"):
         repo.run(["definitely-not-a-binary-xyz"], cwd=checkout, timeout=5, what="x")

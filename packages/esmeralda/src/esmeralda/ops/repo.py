@@ -821,7 +821,10 @@ _HINTS = [
         "plan layers 0-1; deploy layer by layer",
     ),
     (
-        r"permission[_ ]denied|\b403\b|does not have .*permission",
+        # A bare "403" also matches the milliseconds of a Terragrunt timestamp ("19:45:29.403 STDOUT ..."):
+        # only a status code named as one ("googleapi: Error 403", "HTTP 403", "403 Forbidden") counts.
+        r"permission[_ ]denied|\b(?:error|http|status|code|forbidden)[\s:=]+403\b|\b403 forbidden\b"
+        r"|does not have .*permission",
         "permission denied: check the active account (`gcloud auth list`) and its IAM roles on the project",
     ),
     (r"error acquiring the state lock", "state is locked by another run: wait for it, or check for a stuck lock"),
@@ -863,7 +866,8 @@ def error_lines(text: str, limit: int = 6) -> list[str]:
 
     Terragrunt v1 prints ``error occurred:`` followed by the causes as ``* ...`` bullets that carry
     no ``Error:`` marker: those bullets are kept, the generic ``TIP (...)`` lines are dropped, and
-    absolute paths up to ``infrastructure/live/`` are shortened to the unit path.
+    absolute paths up to ``infrastructure/live/`` are shortened to the unit path. Lines are kept whole:
+    provider errors put their cause at the end of a long line ("... both failed. Final error: ...").
     """
     lines = []
     for raw in text.splitlines():
@@ -880,7 +884,7 @@ def error_lines(text: str, limit: int = 6) -> list[str]:
         if re.search(r"\bError:|\bERROR:|failed", line) or (after_tg_error and line.startswith("* ")):
             errors.append(line)
     picked = errors or [line for line in lines if re.search(r"error", line, re.I)] or lines
-    return [line[:300] for line in picked[-limit:]]
+    return picked[-limit:]
 
 
 def failure(what: str, result: subprocess.CompletedProcess[str]) -> OpsError:
