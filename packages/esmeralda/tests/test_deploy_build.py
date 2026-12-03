@@ -191,7 +191,7 @@ def test_layer_and_unit_selection(checkout):
 def _record_apply(monkeypatch, *, fail: str | None = None, refuse: str | None = None) -> list[tuple]:
     calls: list[tuple] = []
 
-    def fake_apply(root, env, unit, *, allow_destroy=False, timeout=900.0, directory=None):
+    def fake_apply(root, env, unit, *, allow_destroy=False, allow_local_state=False, timeout=900.0, directory=None):
         calls.append((unit, allow_destroy, timeout, directory))
         if unit == fail:
             raise OpsError(f"terragrunt apply ({unit}) failed (exit 1): boom")

@@ -810,6 +810,10 @@ def doctor(root: Path, env: str = "dev") -> dict[str, Any]:
         }
     )
 
+    from esmeralda.ops import state
+
+    checks.append(state.doctor_check(root, env))
+
     envoy_warnings = _check_envoy_agent_hosts(root, env)
     checks.append(
         {

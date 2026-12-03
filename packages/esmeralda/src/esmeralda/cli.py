@@ -32,8 +32,9 @@ Repository & platform operations (backed by ``esmeralda.ops``):
 * ``esmeralda doctor [--env dev|prd] [--json]``
 * ``esmeralda units [--env dev|prd] [--layer 0..5] [--json]``
 * ``esmeralda plan <unit|--all> [--env dev|prd] [--json]``
-* ``esmeralda apply <unit> [--env dev|prd] [--allow-destroy] [--json]``
-* ``esmeralda deploy <unit>... | --layer N | --all [--env dev|prd] [--allow-destroy] [--dry-run] [--json]``
+* ``esmeralda apply <unit> [--env dev|prd] [--allow-destroy] [--allow-local-state] [--json]``
+* ``esmeralda deploy <unit>... | --layer N | --all [--env dev|prd] [--allow-destroy] [--allow-local-state]
+  [--dry-run] [--json]``
 * ``esmeralda destroy --env dev --confirm dev [--dry-run] [--json]``
 * ``esmeralda build <agents|services|images|package|<image>> [--tag T] [--skip-tests] [--dry-run] [--verify]``
 * ``esmeralda lock [PKG...] [--dry-run] | esmeralda lock --check``
@@ -269,6 +270,9 @@ def _format_doctor(data: dict[str, Any]) -> str:
         else f"❌ {data.get('failed', 1)} required check(s) failed."
     )
     lines.append(verdict)
+    for c in data.get("checks") or []:
+        if c.get("action"):
+            lines.append(f"👉 {c['action']}")
     return "\n".join(lines)
 
 
@@ -325,6 +329,8 @@ def _format_plan(data: dict[str, Any]) -> str:
 
 
 def _format_apply(data: dict[str, Any]) -> str:
+    if data.get("local_state_guard"):
+        return f"⛔ {data.get('reason')}"
     lines = [_format_single_plan(data)]
     if data.get("refused"):
         lines.append(f"⛔ {data.get('reason')}")
@@ -332,6 +338,11 @@ def _format_apply(data: dict[str, Any]) -> str:
         lines.append(f"✅ Applied {data.get('env')}/{data.get('unit')} ({data.get('apply_seconds', 0)}s)")
     return "\n".join(lines)
 
+
+_ALLOW_LOCAL_STATE_HELP = (
+    "apply with local Terraform state even though layer 0 already created the GCS state bucket "
+    "(otherwise units other than shared/layer-0-cicd exit 2 until `esmeralda state migrate`)"
+)
 
 _STEP_ICONS = {
     "applied": "✅", "planned": "📋", "built": "✅", "passed": "✅", "destroyed": "🧹", "dry-run": "📝",
@@ -347,7 +358,9 @@ def _format_deploy(data: dict[str, Any]) -> str:
         icon = _STEP_ICONS.get(step.get("status", ""), "•")
         label = step["step"] if step.get("kind") == "unit" else f"{step.get('kind')} {step['step']}"
         detail = ""
-        if "counts" in step or step.get("status") in ("planned", "applied", "refused"):
+        if not step.get("local_state_guard") and (
+            "counts" in step or step.get("status") in ("planned", "applied", "refused")
+        ):
             c = step.get("counts") or {}
             detail = f"+{c.get('add', 0)} ~{c.get('change', 0)} -{c.get('destroy', 0)}"
             detail += f" ±{c['replace']}" if c.get("replace") else ""
@@ -735,6 +748,7 @@ def _ops_dispatch(args: argparse.Namespace) -> int:
             )
             options = deploy.Options(
                 allow_destroy=args.allow_destroy,
+                allow_local_state=args.allow_local_state,
                 timeout=args.timeout,
                 dry_run=args.dry_run,
                 cicd_dir=args.cicd_dir,
@@ -843,13 +857,22 @@ def _ops_dispatch(args: argparse.Namespace) -> int:
             if not args.all_units and not args.unit:
                 raise OpsError("Specify a <unit> or pass --all")
             target = "--all" if args.all_units else args.unit
+            from esmeralda.ops import state
+
+            if warning := state.local_state_warning(root, args.env, None if args.all_units else args.unit):
+                print(warning, file=sys.stderr)
             data = infra.plan_unit(root, args.env, target, all_units=args.all_units)
             print(json.dumps(data, indent=2) if args.json else _format_plan(data))
             return 0
 
         if args.cmd == "apply":
             data = infra.apply_unit(
-                root, args.env, args.unit, allow_destroy=args.allow_destroy, timeout=args.timeout
+                root,
+                args.env,
+                args.unit,
+                allow_destroy=args.allow_destroy,
+                allow_local_state=args.allow_local_state,
+                timeout=args.timeout,
             )
             print(json.dumps(data, indent=2) if args.json else _format_apply(data))
             return int(data.get("exit_code", 2 if data.get("refused") else 0))
@@ -1261,7 +1284,7 @@ def _parser() -> argparse.ArgumentParser:
     doctor = sub.add_parser(
         "doctor",
         help="preflight check (make preflight): required tools and versions, billing env var, ADC token, uv.lock, "
-        "and local state readability",
+        "local state readability, and whether local state should move to the layer 0 GCS bucket",
     )
     _add_common_ops_flags(doctor, with_env=True)
 
@@ -1295,6 +1318,11 @@ def _parser() -> argparse.ArgumentParser:
         help="permit plans that destroy or replace resources (otherwise exits 2)",
     )
     apply_p.add_argument(
+        "--allow-local-state",
+        action="store_true",
+        help=_ALLOW_LOCAL_STATE_HELP,
+    )
+    apply_p.add_argument(
         "--timeout",
         type=_positive_seconds,
         default=900.0,
@@ -1322,6 +1350,7 @@ def _parser() -> argparse.ArgumentParser:
         help="layer 0 -> 1-3 -> 4 -> image builds -> layer 5 (as make deploy-all)",
     )
     deploy_p.add_argument("--allow-destroy", action="store_true", help="permit destroy/replace plans in every unit")
+    deploy_p.add_argument("--allow-local-state", action="store_true", help=_ALLOW_LOCAL_STATE_HELP)
     deploy_p.add_argument(
         "--timeout", type=_positive_seconds, default=1800.0,
         help="seconds allowed for each unit's plan and apply (default: 1800)",

@@ -142,6 +142,114 @@ def resolve_target_bucket(
 
 
 # ------------------------------------------------------------------------------------------
+# local-state guard (nudge off local state once Layer 0 has created the bucket)
+# ------------------------------------------------------------------------------------------
+
+LAYER0_LABEL = f"{LAYER0_ENV}/{LAYER0_UNIT}"
+ALLOW_LOCAL_STATE_FLAG = "--allow-local-state"
+
+
+def is_layer0(unit: str | None) -> bool:
+    """Whether ``unit`` (path or short name) is the shared Layer 0 unit, which always bootstraps locally."""
+    return (unit or "").strip().strip("/") in (LAYER0_UNIT, LAYER0_LABEL)
+
+
+def migrate_command(bucket: str) -> str:
+    return f"esmeralda state migrate --bucket {bucket} --write-env"
+
+
+def pending_migration_bucket(root: Path, env: str, *, environ: dict[str, str] | None = None) -> str | None:
+    """Layer 0's ``tfstate_bucket_name`` when ``env`` still uses the local backend, else ``None``.
+
+    Cheap and offline: reads ``ESMERALDA_STATE_BUCKET`` / ``env.yaml`` and the local Layer 0 state
+    file only (no Terragrunt call). Anything unreadable returns ``None`` so callers never block on it.
+    """
+    try:
+        configured, _ = repo.state_bucket(root, env, environ=environ)
+        if configured:
+            return None
+        return layer0_tfstate_bucket(root)
+    except (OpsError, OSError, ValueError):
+        return None
+
+
+def local_state_refusal(root: Path, env: str, unit: str) -> dict[str, Any] | None:
+    """The refusal ``apply`` returns for ``unit`` while local state is still in use, or ``None``.
+
+    Layer 0 is exempt: it is applied locally to create the bucket in the first place.
+    """
+    if is_layer0(unit):
+        return None
+    bucket = pending_migration_bucket(root, env)
+    if not bucket:
+        return None
+    return {
+        "env": env,
+        "unit": unit,
+        "applied": False,
+        "refused": True,
+        "exit_code": 2,
+        "local_state_guard": True,
+        "state_bucket": bucket,
+        "migrate_command": migrate_command(bucket),
+        "reason": (
+            f"Refusing to apply {env}/{unit} with local Terraform state: Layer 0 already created the GCS state "
+            f"bucket {bucket}. Move the state there first: `{migrate_command(bucket)}` (preview with --dry-run, "
+            f"then run it with --yes). Pass {ALLOW_LOCAL_STATE_FLAG} to apply with local state anyway."
+        ),
+    }
+
+
+def local_state_warning(root: Path, env: str, unit: str | None = None) -> str | None:
+    """One-line warning for read-only commands (``plan``, ``deploy --dry-run``), or ``None``."""
+    if unit is not None and is_layer0(unit):
+        return None
+    bucket = pending_migration_bucket(root, env)
+    if not bucket:
+        return None
+    return (
+        f"⚠️  {env} uses local Terraform state although Layer 0 created the GCS state bucket {bucket}: run "
+        f"`{migrate_command(bucket)}` before applying (apply/deploy refuse without {ALLOW_LOCAL_STATE_FLAG})."
+    )
+
+
+def doctor_check(root: Path, env: str) -> dict[str, Any]:
+    """``esmeralda doctor`` row for the state backend: warns while Layer 0's bucket is unused."""
+    try:
+        configured, source = repo.state_bucket(root, env)
+    except (OpsError, OSError, ValueError):
+        configured, source = "", "none"
+    if configured:
+        return {
+            "name": "state_backend",
+            "status": "ok",
+            "required": False,
+            "detail": f"remote GCS backend gs://{configured} (from {source})",
+        }
+    bucket = pending_migration_bucket(root, env)
+    if bucket:
+        return {
+            "name": "state_backend",
+            "status": "warn",
+            "required": False,
+            "detail": (
+                f"local backend, but Layer 0 created the GCS state bucket {bucket}: apply/deploy refuse "
+                f"units other than {LAYER0_LABEL} until the state is migrated"
+            ),
+            "action": f"Move Terraform state to GCS: {migrate_command(bucket)} (preview with --dry-run, then --yes)",
+        }
+    return {
+        "name": "state_backend",
+        "status": "ok",
+        "required": False,
+        "detail": (
+            f"local backend ({repo.LIVE}/.local_states); no Layer 0 {LAYER0_BUCKET_OUTPUT} in this checkout's "
+            f"local state yet (after applying {LAYER0_LABEL}, run `esmeralda state migrate`)"
+        ),
+    }
+
+
+# ------------------------------------------------------------------------------------------
 # unit discovery and ordering
 # ------------------------------------------------------------------------------------------
 

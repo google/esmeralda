@@ -234,6 +234,14 @@ uv run esmeralda state migrate --yes --write-env
 uv run esmeralda plan --all --env dev
 ```
 
+Once Layer 0 exports `tfstate_bucket_name`, the CLI nudges you off local state so the other layers never land in `.local_states/` by accident:
+
+* `esmeralda doctor` warns (`state_backend`) and prints the exact `esmeralda state migrate --bucket <bucket> --write-env` command for your bucket.
+* `esmeralda plan` (and `deploy --dry-run`) still runs, with a one-line warning on stderr.
+* `esmeralda apply` and `esmeralda deploy` refuse every unit other than `shared/layer-0-cicd` with exit code `2`, before any Terragrunt call, until `ESMERALDA_STATE_BUCKET` (or `env.yaml` `state_bucket`) is set. `--allow-local-state` (Make: `ALLOW_LOCAL_STATE=1`) overrides it for a deliberate local-only environment. Layer 0 itself always applies locally, since it creates the bucket.
+
+The check only reads the local Layer 0 state file: when it is missing or unreadable (for example in a git worktree), nothing is blocked. `esmeralda destroy` is not affected.
+
 ### Flow B: Bring Your Own (BYO) Corporate State Bucket
 
 If your landing zone already provides a governed GCS state bucket, skip creating state in the Layer 0 bucket and point `esmeralda state migrate` directly at your corporate bucket:
