@@ -50,7 +50,8 @@ AGENTS_DIR = Path("apps/factory/agents")
 SKILL_NAME = "esmeralda-rules"
 SKILL_DIR = AGENTS_DIR / "_shared" / "skills" / SKILL_NAME
 SKILL_URI = f"skill://project/{SKILL_NAME}"
-SKILL_VERSION = "1.2.0"
+SKILL_VERSION = "1.3.1"
+START_TIMEOUT = 180.0
 TEMPLATE_EXCLUDED_DIRS = ("tests",)
 HARNESS = "gemini-cli"
 LEAD_AGENT = "esmeralda-lead"
@@ -63,6 +64,7 @@ DEFAULT_VERTEX_LOCATION = "global"
 DEFAULT_EXTRA_CA_CERTS = "/etc/esmeralda/internal-ca.pem"
 ENV_KEY_RE = re.compile(r"[^A-Z0-9]")
 NAME_RE = re.compile(r"[^a-z0-9-]+")
+TASK_SHELL_METACHAR_TOKENS: tuple[str, ...] = ("`", "$(", "${")
 
 # Drift kinds. "manual" findings need a person in the hub UI; the rest `sync` fixes.
 MANUAL_KINDS = {"project-missing", "skill-version-reused", "secret-present"}
@@ -696,8 +698,22 @@ def run_name(agent: dict[str, Any], name: str, issue: int | None, now: float | N
     return NAME_RE.sub("-", f"{short}-{suffix}".lower()).strip("-")
 
 
+def validate_task_text(task: str | None, *, allow_shell_metachars: bool = False) -> None:
+    """Defense in depth: reject shell expansion metacharacters in task text by default."""
+    if not task or allow_shell_metachars:
+        return
+    found = [tok for tok in TASK_SHELL_METACHAR_TOKENS if tok in task]
+    if found:
+        listed = ", ".join(repr(tok) for tok in found)
+        raise OpsError(
+            f"--task contains shell expansion metacharacter(s) ({listed}); rewrite in plain prose or quotes, "
+            "or pass --allow-shell-metachars explicitly (human operators only)"
+        )
+
+
 def start_request(root: Path, ctx: Context, *, team: str, agent: str, issue: int | None = None,
-                  task: str | None = None, role: str | None = None, now: float | None = None) -> tuple[str, dict]:
+                  task: str | None = None, role: str | None = None, now: float | None = None,
+                  allow_shell_metachars: bool = False) -> tuple[str, dict]:
     """``(project slug, CreateAgentRequest body without projectId)`` for one run."""
     agents = load_factory_agents(root, ctx.env)
     if agent not in agents:
@@ -709,6 +725,7 @@ def start_request(root: Path, ctx: Context, *, team: str, agent: str, issue: int
         raise OpsError(f"team {entry['team']!r} may not pay for {agent} (catalog allowed_payers)")
     if not (task or issue):
         raise OpsError("pass --task and/or --issue")
+    validate_task_text(task, allow_shell_metachars=allow_shell_metachars)
     ctx.require("factory_project")
     text = task or ""
     if issue:
@@ -736,8 +753,12 @@ def start_request(root: Path, ctx: Context, *, team: str, agent: str, issue: int
 
 
 def start(root: Path, ctx: Context, client: HubClient | None, *, team: str, agent: str, issue: int | None = None,
-          task: str | None = None, role: str | None = None, dry_run: bool = False) -> dict[str, Any]:
-    slug, body = start_request(root, ctx, team=team, agent=agent, issue=issue, task=task, role=role)
+          task: str | None = None, role: str | None = None, dry_run: bool = False,
+          timeout: float = START_TIMEOUT, allow_shell_metachars: bool = False) -> dict[str, Any]:
+    slug, body = start_request(
+        root, ctx, team=team, agent=agent, issue=issue, task=task, role=role,
+        allow_shell_metachars=allow_shell_metachars,
+    )
     if dry_run or client is None:
         return {"env": ctx.env, "project": slug, "dry_run": True, "request": body}
     project = client.find_project(slug)
@@ -745,15 +766,40 @@ def start(root: Path, ctx: Context, client: HubClient | None, *, team: str, agen
         raise OpsError(f"project '{slug}' does not exist on the hub: create it, then `esmeralda factory sync`")
     if client.find_template(project["id"], agent) is None:
         raise OpsError(f"template {agent} is not on project '{slug}': run `esmeralda factory sync --env {ctx.env}`")
-    response = client.create_agent(project["id"], {**body, "projectId": project["id"]})
-    created = response.get("agent") if isinstance(response.get("agent"), dict) else response
+    recovered_after_timeout = False
+    warnings: list[str] = []
+    try:
+        response = client.create_agent(project["id"], {**body, "projectId": project["id"]}, timeout=timeout)
+        created = response.get("agent") if isinstance(response.get("agent"), dict) else response
+        warnings = list(response.get("warnings") or [])
+        missing_env = sorted(((response.get("envGather") or {}).get("required") or []))
+    except HubError as exc:
+        # On cold GKE agent-pool node scale-up + image pull, POST /agents can time out on the
+        # client (status=0 ReadTimeout) or at the hub's 3m broker wait (HTTP 504) after the hub
+        # already created and dispatched the agent record. Recover it instead of failing late.
+        is_timeout = (exc.status == 0 and "Timeout" in str(exc)) or exc.status == 504
+        if not is_timeout:
+            raise
+        try:
+            created = client.get_agent(project["id"], body["name"])
+        except HubError:
+            raise exc from None
+        recovered_after_timeout = True
+        reason = f"HTTP {exc.status}" if exc.status == 504 else f"read timeout after {timeout:g}s"
+        warnings = [
+            f"POST /agents returned {reason} during cold broker/node startup; "
+            f"recovered created agent '{body['name']}' from the hub."
+        ]
+        missing_env = []
     agent_id = created.get("id") or ""
     return {
         "env": ctx.env, "project": slug, "dry_run": False,
-        "agent": {"id": agent_id, "name": created.get("name") or body["name"], "phase": created.get("phase") or "",
+        "recovered_after_timeout": recovered_after_timeout,
+        "agent": {"id": agent_id, "name": created.get("name") or created.get("slug") or body["name"],
+                  "phase": created.get("phase") or "",
                   "url": f"{ctx.hub_url.rstrip('/')}/agents/{agent_id}" if agent_id and ctx.hub_url else ""},
-        "warnings": response.get("warnings") or [],
-        "missing_env": sorted(((response.get("envGather") or {}).get("required") or [])),
+        "warnings": warnings,
+        "missing_env": missing_env,
     }
 
 

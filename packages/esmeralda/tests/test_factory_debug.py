@@ -80,6 +80,7 @@ class FakeHub:
         self.requests: list[httpx.Request] = []
         self.screen: dict | None = None
         self.exec_exit = 0
+        self.exec_commands: list[list[str]] = []
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handle)
@@ -113,7 +114,10 @@ class FakeHub:
                 if agent["phase"] != "running":
                     return ok({"error": {"code": "agent_not_running", "message": "agent is not running"}}, 409)
                 body = json.loads(request.content)
-                assert body["command"][:2] == ["tmux", "capture-pane"]
+                self.exec_commands.append(list(body["command"]))
+                assert body["command"][:2] in (["tmux", "capture-pane"], ["tmux", "send-keys"])
+                if body["command"][:2] == ["tmux", "send-keys"]:
+                    return ok({"output": "", "exitCode": self.exec_exit})
                 return ok({"output": "> working on slice 1\n", "exitCode": self.exec_exit})
             if parts[7] == "screen":
                 return ok(self.screen) if self.screen else ok({"error": {"message": "no saved screen"}}, 404)
@@ -137,8 +141,10 @@ class FakeHub:
         return ok({"error": {"message": f"no route {method} {path}"}}, 404)
 
     def writes(self) -> list[str]:
-        return [f"{r.method} {r.url.path}" for r in self.requests
-                if r.method != "GET" and not r.url.path.endswith("/exec")]
+        bad = [f"{r.method} {r.url.path}" for r in self.requests
+               if r.method != "GET" and not r.url.path.endswith("/exec")]
+        bad.extend(" ".join(cmd) for cmd in self.exec_commands if cmd[:2] != ["tmux", "capture-pane"])
+        return bad
 
 
 def _client(hub: FakeHub) -> HubClient:
@@ -413,5 +419,65 @@ def test_cli_debug_commands_json_and_exit_codes(root, monkeypatch, capsys, tmp_p
 
 def test_cli_help_lists_the_debug_commands():
     help_text = cli._parser()._subparsers._group_actions[0].choices["factory"].format_help()
-    for cmd in ("logs", "look", "conversations", "inspect"):
+    for cmd in ("logs", "look", "keys", "conversations", "inspect"):
         assert cmd in help_text
+
+
+def test_keys_rejects_disallowed_key_and_stopped_agent():
+    hub = FakeHub()
+    with pytest.raises(OpsError, match="unsupported key"):
+        factory_debug.keys_command("rm -rf /")
+    with pytest.raises(OpsError, match="not running"):
+        factory_debug.preview_key(_client(hub), SLUGS, "lead-42", key="Enter")
+    assert hub.exec_commands == []
+
+
+def test_cli_keys_preview_non_tty_refusal_cancel_and_confirmed_send(root, monkeypatch, capsys):
+    hub = FakeHub()
+    monkeypatch.setattr(factory, "load_context", lambda *a, **k: _ctx())
+
+    @contextlib.contextmanager
+    def fake_connect(ctx, auth="auto"):
+        yield _client(hub)
+
+    monkeypatch.setattr(factory, "connect", fake_connect)
+    base = ["--env", "dev", "--repo", str(root)]
+
+    # 1. Without --confirm: preview only, never sends tmux send-keys.
+    assert cli.main(["factory", "keys", "bld-42", "--json", *base]) == 0
+    preview = json.loads(capsys.readouterr().out)
+    assert preview["sent"] is False and "working on slice 1" in preview["output"]
+    assert hub.writes() == []
+
+    # 2. With --confirm on non-TTY stdin: refuses (no unattended auto-approval).
+    class _FakeStdin:
+        def __init__(self, tty: bool) -> None:
+            self._tty = tty
+
+        def isatty(self) -> bool:
+            return self._tty
+
+    monkeypatch.setattr("sys.stdin", _FakeStdin(False))
+    assert cli.main(["factory", "keys", "bld-42", "--confirm", "--json", *base]) == 2
+    err = json.loads(capsys.readouterr().out)
+    assert err["ok"] is False and "interactive terminal" in err["error"]
+    assert hub.writes() == []
+
+    # 3. With --confirm on TTY answering 'n': cancels without sending.
+    monkeypatch.setattr("sys.stdin", _FakeStdin(True))
+    monkeypatch.setattr("builtins.input", lambda _prompt: "n")
+    assert cli.main(["factory", "keys", "bld-42", "--confirm", *base]) == 1
+    out = capsys.readouterr().out
+    assert "working on slice 1" in out and "Cancelled" in out
+    assert hub.writes() == []
+
+    # 4. With --confirm on TTY answering 'y': captures pane FIRST, then sends Enter.
+    hub.exec_commands.clear()
+    monkeypatch.setattr("builtins.input", lambda _prompt: "y")
+    assert cli.main(["factory", "keys", "bld-42", "--confirm", "--key", "Enter", *base]) == 0
+    out = capsys.readouterr().out
+    assert "working on slice 1" in out and "Sent key 'Enter'" in out
+    assert hub.exec_commands == [
+        ["tmux", "capture-pane", "-p", "-S", "-40", "-t", "scion"],
+        ["tmux", "send-keys", "-t", "scion", "Enter"],
+    ]

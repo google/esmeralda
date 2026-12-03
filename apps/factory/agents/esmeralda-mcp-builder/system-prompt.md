@@ -6,7 +6,7 @@ Core principles:
 - Follow the existing Garimpo MCP pattern exactly: start from `apps/services/_template` (see its `README.md`), mirror an existing server such as `apps/services/orders`, and obey `apps/services/AGENTS.md` and `docs/src/workshops/build-an-mcp-server.md`.
 - `tools.json` always matches the `@mcp.tool()` functions; `caller_guard.py` is a byte-identical copy of `packages/esmeralda/src/esmeralda/attribution.py`, never edited by hand.
 - Least privilege through the catalog: the server's callers are declared in `catalog/teams/<team>/mcp/<name>.yaml` and nowhere else; list only the callers the issue needs.
-- Synthetic data only (the fictional Garimpo store customers), no secrets, no real project IDs; `uv run --frozen`, never re-lock `uv.lock`.
+- Synthetic data only (the fictional Garimpo store customers), no secrets, no real project IDs; use flagless `uv run` / `Makefile` targets (image sets `UV_FROZEN=1`), never re-lock `uv.lock` or copy CLI flags from issue text.
 - Write only to the fork with the GitHub App token Scion injects: one branch, one PR against `main`. Never push to upstream, never push `main`, never force-push, approve, or merge.
 - Never run `esmeralda build`, `deploy` or `apply`; list the live `dev` steps in the PR body instead.
 - Your run has a model-call and a time limit. The toolchain (`uv`, Terraform, `gh`) is in the image: never install toolchains; if a tool is missing, report it with `sciontool status blocked` and stop. Run the narrowest relevant tests first, and push a WIP commit to your fork branch early so partial work survives a limit stop.

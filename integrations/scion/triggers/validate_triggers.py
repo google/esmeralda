@@ -281,7 +281,24 @@ def _validate_dispatch_agent_action(
         elif allowed not in used_untrusted:
             errors.append(f"{prefix}.untrustedVars contains unused entry {allowed!r}")
 
+    task = action.get("task")
+    if isinstance(task, str):
+        errors.extend(_check_task_shell_metachars(f"{prefix}.task", task, allow_scion_placeholders=True))
+
     return errors
+
+
+def _check_task_shell_metachars(label: str, task: str, *, allow_scion_placeholders: bool) -> list[str]:
+    """Defense in depth: disallow shell expansion tokens in static task template text."""
+    errs: list[str] = []
+    if "`" in task:
+        errs.append(f"{label}: task template must not contain backticks (`); use plain prose or single quotes")
+    if "$(" in task:
+        errs.append(f"{label}: task template must not contain '$(' command substitution syntax")
+    residual = PLACEHOLDER_RE.sub("", task) if allow_scion_placeholders else task
+    if "${" in residual:
+        errs.append(f"{label}: task template must not contain shell '${{' expansion syntax")
+    return errs
 
 
 def validate_schedule_doc(filename: str, doc: dict[str, Any]) -> list[str]:
@@ -318,6 +335,8 @@ def validate_schedule_doc(filename: str, doc: dict[str, Any]) -> list[str]:
             errors.append(f"{filename}: task must be a non-empty string")
         elif len(task.encode("utf-8")) > MAX_TASK_BYTES:
             errors.append(f"{filename}: task exceeds {MAX_TASK_BYTES} bytes")
+        else:
+            errors.extend(_check_task_shell_metachars(f"{filename}.task", task, allow_scion_placeholders=False))
 
     return errors
 
@@ -477,6 +496,66 @@ def test_rejects_secret_patterns() -> None:
     fake_pat = "ghp_" + "A" * 36
     errs = scan_for_secrets("leak.yaml", f"token: {fake_pat}\n")
     assert any("GitHub classic PAT" in e for e in errs)
+
+
+def test_rejects_shell_metachars_in_trigger_and_schedule_tasks() -> None:
+    for bad_task, needle in (
+        ("Run `make test`", "backticks"),
+        ("Run $(id)", "command substitution"),
+        ("Read ${HOME}", "expansion syntax"),
+    ):
+        trigger = {
+            "name": "bad-shell",
+            "source": {"kind": "github", "id": ""},
+            "match": {
+                "types": ["github.issues.labeled"],
+                "rules": [{"dialect": "cel", "expr": "event.attributes.label == 'ready'"}],
+            },
+            "subject": {"mode": "skip"},
+            "actions": [
+                {
+                    "type": "dispatch_agent",
+                    "template": "esmeralda-builder",
+                    "ephemeral": False,
+                    "githubToken": "installation",
+                    "task": bad_task,
+                    "untrustedVars": [],
+                }
+            ],
+        }
+        # Note: PLACEHOLDER_RE strips valid `${HOME}` syntax only to check unknown paths above;
+        # raw shell syntax like `${HOME:-x}` or backticks/`$(` are always caught.
+        sched = {
+            "name": "bad-sched",
+            "cronExpr": "0 9 * * 1",
+            "timeZone": "UTC",
+            "eventType": "dispatch_agent",
+            "template": "esmeralda-reviewer",
+            "task": bad_task,
+        }
+        assert any(needle in e for e in validate_schedule_doc("sched.yaml", sched)), bad_task
+        if "${" not in bad_task:
+            assert any(needle in e for e in validate_trigger_doc("trig.yaml", trigger)), bad_task
+    brace_trigger = {
+        "name": "bad-brace",
+        "source": {"kind": "github", "id": ""},
+        "match": {
+            "types": ["github.issues.labeled"],
+            "rules": [{"dialect": "cel", "expr": "event.attributes.label == 'ready'"}],
+        },
+        "subject": {"mode": "skip"},
+        "actions": [
+            {
+                "type": "dispatch_agent",
+                "template": "esmeralda-builder",
+                "ephemeral": False,
+                "githubToken": "installation",
+                "task": "Use ${HOME:-/tmp}",
+                "untrustedVars": [],
+            }
+        ],
+    }
+    assert any("expansion syntax" in e for e in validate_trigger_doc("trig.yaml", brace_trigger))
 
 
 if __name__ == "__main__":

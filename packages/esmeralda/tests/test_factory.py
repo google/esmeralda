@@ -425,6 +425,96 @@ def test_start_dry_run_and_real_start_on_the_fake_hub(root):
     assert data["agent"]["url"] == f"{PUBLIC}/agents/{data['agent']['id']}"
     assert hub.agents[0]["projectId"] == "pid-cx-factory" and hub.agents[0]["template"] == "esmeralda-lead"
     assert "Started" in factory.format_start(data)
+    assert data["recovered_after_timeout"] is False
+
+
+def test_start_recovers_agent_created_before_read_timeout(root):
+    hub = FakeHub()
+    factory.sync(root, _ctx(), _client(hub), team="cx")
+    client = _client(hub)
+    seen_timeouts: list[float | None] = []
+
+    def slow_create(pid, body, *, timeout=None):
+        seen_timeouts.append(timeout)
+        raise scion_hub.HubError("Hub POST /agents: ReadTimeout: The read operation timed out")
+
+    client.create_agent = slow_create  # type: ignore[method-assign]
+    client.get_agent = lambda pid, slug: {"id": "ag-cold-1", "slug": slug, "phase": "provisioning"}  # type: ignore[method-assign]
+    data = factory.start(root, _ctx(), client, team="cx", agent="esmeralda-lead", issue=270)
+    assert seen_timeouts == [factory.START_TIMEOUT]
+    assert data["recovered_after_timeout"] is True
+    assert data["agent"] == {
+        "id": "ag-cold-1",
+        "name": "lead-270",
+        "phase": "provisioning",
+        "url": f"{PUBLIC}/agents/ag-cold-1",
+    }
+    assert any("read timeout" in w for w in data["warnings"])
+
+    # Also recover when the hub itself returns HTTP 504 after waiting 3m on cold node startup.
+    def hub_504(pid, body, *, timeout=None):
+        seen_timeouts.append(timeout)
+        raise scion_hub.HubError("Hub POST /agents failed (HTTP 504): runtime broker did not answer", status=504)
+
+    client.create_agent = hub_504  # type: ignore[method-assign]
+    data_504 = factory.start(root, _ctx(), client, team="cx", agent="esmeralda-lead", issue=270)
+    assert data_504["recovered_after_timeout"] is True
+    assert any("HTTP 504" in w for w in data_504["warnings"])
+
+    # If the agent was NOT created on the hub, re-raise the original timeout error.
+    client.create_agent = slow_create  # type: ignore[method-assign]
+    def missing_agent(pid, slug):
+        raise scion_hub.HubError("not found", status=404)
+
+    client.get_agent = missing_agent  # type: ignore[method-assign]
+    with pytest.raises(scion_hub.HubError, match="ReadTimeout"):
+        factory.start(root, _ctx(), client, team="cx", agent="esmeralda-lead", issue=270, timeout=240.0)
+    assert seen_timeouts[-1] == 240.0
+
+
+def test_hub_upload_upgrades_same_host_http_and_rejects_redirects():
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path == "/api/v1/redirect":
+            return httpx.Response(302, headers={"location": "https://other.example/x"}, text="Redirecting")
+        return httpx.Response(200)
+
+    client = HubClient(PUBLIC, scion_hub.UatAuth(TOKEN), public_url=PUBLIC, transport=httpx.MockTransport(handler))
+    # Hub behind an IAP proxy with an HTTP backend hop emits http://<same-host>/...
+    http_url = PUBLIC.replace("https://", "http://") + "/api/v1/skills/s1/files/SKILL.md?version=1.3.0"
+    client.upload(http_url, "PUT", {"Content-Type": "application/octet-stream"}, b"hello")
+    assert len(seen) == 1
+    assert str(seen[0].url) == f"{PUBLIC}/api/v1/skills/s1/files/SKILL.md?version=1.3.0"
+    assert seen[0].headers.get("authorization") == f"Bearer {TOKEN}"
+
+    # External signed URL keeps its host and never receives hub credentials.
+    client.upload("http://storage.example/signed", "PUT", {}, b"data")
+    assert str(seen[1].url) == "http://storage.example/signed"
+    assert "authorization" not in seen[1].headers
+
+    # 3xx redirect fails loudly instead of silently succeeding before /finalize.
+    with pytest.raises(scion_hub.HubError, match="HTTP 302"):
+        client.upload(f"{PUBLIC}/api/v1/redirect", "PUT", {}, b"data")
+
+
+@pytest.mark.parametrize("bad_task", ["Run `make test`", "Check $(date)", "Read ${HOME}"])
+def test_start_rejects_shell_metachars_by_default(root, monkeypatch, bad_task):
+    with pytest.raises(OpsError, match="shell expansion metacharacter"):
+        factory.start_request(root, _ctx(), team="cx", agent="esmeralda-lead", issue=270, task=bad_task)
+    # Explicit override permits the task (human-only flag).
+    _, body = factory.start_request(
+        root, _ctx(), team="cx", agent="esmeralda-lead", issue=270, task=bad_task, allow_shell_metachars=True
+    )
+    assert bad_task in body["task"]
+
+    # CLI exits 2 on rejected task text and 0 with --allow-shell-metachars --dry-run.
+    monkeypatch.setattr(factory, "load_context", lambda *a, **k: _ctx())
+    base = ["factory", "start", "--env", "dev", "--repo", str(root), "--team", "cx",
+            "--agent", "esmeralda-lead", "--issue", "270", "--dry-run", "--task", bad_task]
+    assert cli.main(base) == 2
+    assert cli.main([*base, "--allow-shell-metachars"]) == 0
 
 
 # ------------------------------------------------------------------------------------------

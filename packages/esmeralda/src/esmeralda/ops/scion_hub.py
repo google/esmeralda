@@ -537,8 +537,20 @@ class HubClient:
             raise HubError(f"Hub {method} {path}: response is not JSON (is the URL the hub's?)") from exc
 
     def upload(self, url: str, method: str, headers: Mapping[str, str] | None, content: bytes) -> None:
+        parsed_url = urllib.parse.urlparse(url)
+        parsed_pub = urllib.parse.urlparse(self.public_url)
         if url.startswith(self.public_url):
             url = self.base_url + url[len(self.public_url):]
+        elif (
+            parsed_url.scheme == "http"
+            and parsed_pub.scheme == "https"
+            and parsed_url.netloc
+            and parsed_url.netloc == parsed_pub.netloc
+        ):
+            # Reverse proxies whose internal backend hop is plain HTTP (such as the Cloud Run IAP
+            # proxy -> GKE ILB :8080) can cause the hub to emit http:// upload URLs for its own host.
+            tail = parsed_url.path + (f"?{parsed_url.query}" if parsed_url.query else "")
+            url = self.base_url + tail
         elif not url.startswith(("http://", "https://")):
             url = self.base_url + url
         same_origin = url.startswith(self.base_url)
@@ -549,7 +561,7 @@ class HubClient:
             response = self._http.request(method or "PUT", url, headers=sent, content=content)
         except httpx.HTTPError as exc:
             raise HubError(f"upload {method} failed: {type(exc).__name__}") from exc
-        if response.status_code >= 400:
+        if response.status_code >= 300:
             where = urllib.parse.urlparse(url).path
             raise HubError(f"upload {method} {where} failed (HTTP {response.status_code}): {_detail(response)}",
                            status=response.status_code)
@@ -698,7 +710,7 @@ class HubClient:
         raw = data.get("brokers") or data.get("runtimeBrokers") or data.get("items") or []
         return [b for b in raw if isinstance(b, dict)]
 
-    # -- agent debugging (reads; ``agent_exec`` only ever runs a read-only capture) -----------
+    # -- agent debugging (``agent_exec`` runs ``tmux capture-pane`` or operator-confirmed ``tmux send-keys``)
 
     def _agent_path(self, project_id: str, agent: str) -> str:
         return f"/api/v1/projects/{_q(project_id)}/agents/{_q(agent)}"
@@ -728,7 +740,7 @@ class HubClient:
         return str(data.get("logs") or "") if isinstance(data, dict) else str(data)
 
     def agent_exec(self, project_id: str, agent: str, command: list[str], timeout: int = 10) -> dict[str, Any]:
-        """``POST .../exec``: used only for ``tmux capture-pane`` (what ``scion look`` runs)."""
+        """``POST .../exec``: used for ``tmux capture-pane`` (``look``) and confirmed ``tmux send-keys`` (``keys``)."""
         return self.request("POST", self._agent_path(project_id, agent) + "/exec",
                             body={"command": command, "timeout": timeout})
 

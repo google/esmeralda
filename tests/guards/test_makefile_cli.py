@@ -76,6 +76,7 @@ CLI_ALIASES = {
     "verify",
     "logs",
     "guard",
+    "guard-staged",
     "test-partner",
     "test-gateway",
     "serve",
