@@ -73,7 +73,8 @@ def _base_repo(tmp_path: Path) -> Path:
     (root / "contracts").mkdir()
     for name in ("catalog.schema.json", "catalog-snapshot.schema.json"):
         shutil.copy(REPO / "contracts" / name, root / "contracts")
-    (root / "infrastructure/live").mkdir(parents=True)
+    (root / "infrastructure/live/dev").mkdir(parents=True)
+    (root / "infrastructure/live/dev/env.yaml").write_text("locals {}\n", encoding="utf-8")
     (root / "infrastructure/live/root.hcl").write_text("")
     return root
 

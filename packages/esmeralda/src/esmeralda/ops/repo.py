@@ -116,7 +116,7 @@ def unit_dir(root: Path, env: str, unit: str) -> Path:
 
 
 def env_locals(root: Path, env: str) -> str:
-    return (env_dir(root, env) / "env.yaml").read_text()
+    return (env_dir(root, env) / "env.yaml").read_text(encoding="utf-8")
 
 
 def _hcl_string(text: str, key: str) -> str:

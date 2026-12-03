@@ -213,7 +213,16 @@ def test_run_gateway_probes_builds_the_vm_inputs(checkout, monkeypatch):
     assert result.stdout.splitlines()[-1] == "✅ Every route answered through the entry point."
     parsed = runtime.parse_gateway_output(result.stdout)
     assert parsed["entry_point"] == {"ip": "10.0.1.3", "domain": "example.internal"}
-    assert parsed["hosts"] == [{"host": "knowledge-base.example.internal", "probe": "mcp", "ok": True, "http": 200}]
+    assert parsed["hosts"] == [
+        {
+            "host": "knowledge-base.example.internal",
+            "probe": "mcp",
+            "ok": True,
+            "http": 200,
+            "token": "id",
+            "backend": "direct",
+        }
+    ]
 
 
 def test_run_gateway_probes_defaults_without_attribution(checkout, monkeypatch):

@@ -109,7 +109,7 @@ async def query_agent(
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _HOST = re.compile(
     r"^\s*(?P<mark>✅|❌)\s+(?P<host>\S+)\s+(?P<probe>\S+)"
-    r"(?:\s+(?P<token>\S+)\s+(?P<backend>\S+))?\s+HTTP\s+(?P<code>\d{3})"
+    r"(?:\s+(?P<token>id|access|null)\s+(?P<backend>\S+))?\s+HTTP\s+(?P<code>\d{3})"
     r"(?:\s+\(DNS still resolves to (?P<dns>[^)]+)\))?\s*(?P<rest>.*)$"
 )
 _PROBING = re.compile(r"Probing (?P<n>\d+) host\(s\) through the entry point (?P<ip>\S+) \(\*\.(?P<domain>[^)]+)\)")
@@ -135,6 +135,9 @@ def parse_gateway_output(text: str) -> dict[str, Any]:
             "ok": match["mark"] == "✅",
             "http": int(match["code"]),
         }
+        for field in ("backend", "token"):
+            if match[field] not in (None, "null"):
+                host[field] = match[field]
         if match["dns"]:
             host["dns_stale"] = match["dns"]
         if not host["ok"] and match["rest"].strip():
@@ -566,6 +569,24 @@ def verify_catalog_drift(root: Path, env: str, *, strict: bool = False, live: bo
     return report
 
 
+def _gateway_hops(root: Path, env: str, gateway: dict[str, Any], registry: dict[str, Any] | None) -> dict[str, Any]:
+    governance = repo.governance_block(root, env)
+    apigee_enabled = governance.get("apigee", {}).get("enabled", False)
+    capabilities = governance.get("capabilities", {})
+    egress_status = "not_checked"
+    if registry is not None:
+        egress_status = "passed" if registry["passed"] else "failed"
+    hops = {
+        "entry_point": {"status": "passed" if gateway["passed"] else "failed", "hosts": gateway["hosts"]},
+        "egress": {"backend": "agent_gateway", "status": egress_status},
+    }
+    for hop, capability in (("model", "model_gateway"), ("partner", "partner_access")):
+        configured = apigee_enabled and capabilities.get(capability) == "apigee"
+        backend, status = ("apigee", "configured") if configured else ("none", "disabled")
+        hops[hop] = {"backend": backend, "status": status}
+    return hops
+
+
 async def verify(
     root: Path,
     env: str,
@@ -725,6 +746,7 @@ async def verify(
         "probe": probe,
         "steps": steps,
         "gateway": gw,
+        "gateway_hops": _gateway_hops(root, env, gw, registry),
         **({"registry_egress": registry} if registry is not None else {}),
         **({"catalog_drift": catalog_drift} if catalog_drift is not None else {}),
         "queries": queries,
