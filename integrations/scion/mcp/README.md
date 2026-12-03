@@ -49,8 +49,10 @@ python3 integrations/scion/mcp/mcp_oidc_proxy.py
 |---|---|---|
 | `ESMERALDA_MCP_PROXY_PORT` | `8788` | Localhost port on `127.0.0.1`. |
 | `ESMERALDA_INTERNAL_DOMAIN` | `esmeralda.internal` | Internal DNS zone for `<service>.<domain>`. |
-| `ESMERALDA_CA_CERT_PATH` | *(system trust store)* | Path to Esmeralda's internal Root CA PEM bundle. |
-| `GCE_METADATA_HOST` / `ESMERALDA_METADATA_HOST` | `metadata.google.internal` | GCE/Scion metadata server host for OIDC ID token minting. |
+| `ESMERALDA_CA_CERT_PATH` (or `ESMERALDA_CA_CERT`) | *(system trust store)* | Path to Esmeralda's internal Root CA PEM bundle. |
+| `GCE_METADATA_HOST` / `GCE_METADATA_ROOT` / `ESMERALDA_METADATA_HOST` | `metadata.google.internal` | GCE/Scion/GKE metadata server host for OIDC ID token minting. |
+| `ESMERALDA_ID_TOKEN_MODE` | `metadata` | `metadata` (VM GSA OIDC token, optional `ESMERALDA_IMPERSONATE_SA`) or `agent-identity` (GKE unbound SPIFFE Agent Identity JWT verified fail-closed; rejects `ESMERALDA_IMPERSONATE_SA`). |
+| `ESMERALDA_IMPERSONATE_SA` | *(unset)* | Optional service account email to impersonate via IAM Credentials `generateIdToken` (`metadata` mode only). |
 | `ESMERALDA_TOKEN_REFRESH_MARGIN_SECONDS` | `300` | Seconds before JWT `exp` to proactively refresh a cached per-audience token. |
 | `ESMERALDA_BILLED_TEAM` | *(unset)* | Optional team name injected as `X-Esmeralda-Billed-Team`. |
 | `ESMERALDA_COST_CENTER` (or `ESMERALDA_BILLED_COST_CENTER`) | *(unset)* | Optional cost center injected as `X-Esmeralda-Cost-Center` (checked by `CallerGuard`). |

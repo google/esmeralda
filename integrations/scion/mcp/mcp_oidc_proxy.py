@@ -19,9 +19,12 @@ such as Gemini CLI can connect to Esmeralda's internal MCP servers over plain lo
 while this proxy handles:
 
 * Per-service routing: ``/<service>/mcp`` -> ``https://<service>.<domain>/mcp``
-* Internal CA verification via ``ESMERALDA_CA_CERT_PATH``
-* Per-target-audience Google OIDC ID tokens (``format=full``, ``aud = https://<service>.<domain>``)
-  fetched from the GCE/Scion metadata server and cached with JWT ``exp``-aware pre-expiry refresh
+* Internal CA verification via ``ESMERALDA_CA_CERT_PATH`` (or ``ESMERALDA_CA_CERT``)
+* Per-target-audience OIDC ID tokens (``format=full``, ``aud = https://<service>.<domain>``)
+  fetched from the GCE/Scion/GKE metadata server and cached with JWT ``exp``-aware pre-expiry
+  refresh, supporting both ``ESMERALDA_ID_TOKEN_MODE=metadata`` (default; VM GSA tokens, optional
+  ``ESMERALDA_IMPERSONATE_SA``) and ``ESMERALDA_ID_TOKEN_MODE=agent-identity`` (GKE Agent Identity
+  unbound SPIFFE JWTs verified fail-closed)
 * Run origin header injection for agent factory chargeback (``X-Esmeralda-Billed-Team``,
   ``X-Esmeralda-Cost-Center``, ``X-Esmeralda-Run``, ``X-Esmeralda-Root-Run``, ``X-Esmeralda-Origin``
   ...), computed once at start from the Scion and ``ESMERALDA_*`` environment (see :class:`RunContext`),
@@ -66,6 +69,20 @@ DEFAULT_FALLBACK_TTL_SECONDS = 60
 DEFAULT_METADATA_TIMEOUT_SECONDS = 5.0
 DEFAULT_UPSTREAM_TIMEOUT_SECONDS = 300.0
 DEFAULT_STREAM_CHUNK_SIZE = 8192
+
+ID_TOKEN_MODE_METADATA = "metadata"
+ID_TOKEN_MODE_AGENT_IDENTITY = "agent-identity"
+VALID_ID_TOKEN_MODES = frozenset({ID_TOKEN_MODE_METADATA, ID_TOKEN_MODE_AGENT_IDENTITY})
+
+_AGENT_IDENTITY_SPIFFE_RE = re.compile(
+    r"^spiffe://(agents\.global\.(org|proj)-([0-9]+)\.system\.id\.goog)/.+$"
+)
+_AGENT_IDENTITY_ISSUER_RE = re.compile(
+    r"^https://sts\.googleapis\.com/v1/(organizations|projects)/([0-9]+)/locations/global/workloadIdentityPools/"
+    r"(agents\.global\.(org|proj)-([0-9]+)\.system\.id\.goog)$"
+)
+
+_DIRECT_METADATA_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 # Strict RFC 1123 DNS label: lowercase alphanumeric and internal hyphens, 1..63 chars.
 SERVICE_NAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
@@ -323,6 +340,8 @@ class ProxyConfig:
     metadata_timeout: float = DEFAULT_METADATA_TIMEOUT_SECONDS
     upstream_timeout: float = DEFAULT_UPSTREAM_TIMEOUT_SECONDS
     refresh_margin_seconds: int = DEFAULT_REFRESH_MARGIN_SECONDS
+    id_token_mode: str = ID_TOKEN_MODE_METADATA
+    impersonate_sa: str = ""
     billed_team: str | None = None
     cost_center: str | None = None
     allowed_services: frozenset[str] | None = None
@@ -345,12 +364,29 @@ class ProxyConfig:
         up_port_raw = env.get("ESMERALDA_UPSTREAM_PORT", "").strip()
         upstream_port = int(up_port_raw) if up_port_raw else (443 if scheme == "https" else 80)
 
-        ca_cert_path = env.get("ESMERALDA_CA_CERT_PATH", "").strip() or None
+        ca_cert_path = (
+            env.get("ESMERALDA_CA_CERT_PATH", "").strip()
+            or env.get("ESMERALDA_CA_CERT", "").strip()
+            or None
+        )
         metadata_host = (
             env.get("ESMERALDA_METADATA_HOST", "").strip()
             or env.get("GCE_METADATA_HOST", "").strip()
+            or env.get("GCE_METADATA_ROOT", "").strip()
             or DEFAULT_METADATA_HOST
         )
+
+        id_token_mode = env.get("ESMERALDA_ID_TOKEN_MODE", "").strip().lower() or ID_TOKEN_MODE_METADATA
+        if id_token_mode not in VALID_ID_TOKEN_MODES:
+            raise ProxyConfigError(
+                f"Invalid ESMERALDA_ID_TOKEN_MODE {id_token_mode!r}; expected one of {sorted(VALID_ID_TOKEN_MODES)}"
+            )
+        impersonate_sa = env.get("ESMERALDA_IMPERSONATE_SA", "").strip()
+        if id_token_mode == ID_TOKEN_MODE_AGENT_IDENTITY and impersonate_sa:
+            raise ProxyConfigError(
+                "ESMERALDA_IMPERSONATE_SA cannot be used with ESMERALDA_ID_TOKEN_MODE=agent-identity "
+                "(Agent Identity tokens are non-impersonable)."
+            )
 
         margin_raw = env.get("ESMERALDA_TOKEN_REFRESH_MARGIN_SECONDS", "").strip()
         refresh_margin = int(margin_raw) if margin_raw else DEFAULT_REFRESH_MARGIN_SECONDS
@@ -388,6 +424,8 @@ class ProxyConfig:
             metadata_host=metadata_host,
             upstream_timeout=upstream_timeout,
             refresh_margin_seconds=refresh_margin,
+            id_token_mode=id_token_mode,
+            impersonate_sa=impersonate_sa,
             billed_team=billed_team,
             cost_center=cost_center,
             allowed_services=allowed_services,
@@ -453,6 +491,19 @@ def parse_mcp_route(raw_path: str) -> tuple[str, str]:
     return service, upstream_path
 
 
+def decode_jwt_payload(token: str) -> dict[str, Any] | None:
+    """Decode an unverified JWT payload object, or return ``None`` if malformed."""
+    parts = token.split(".")
+    if len(parts) != 3 or not all(parts):
+        return None
+    try:
+        padded = parts[1] + "=" * (-len(parts[1]) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+    except Exception:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
 def extract_jwt_exp(token: str) -> float | None:
     """Extract numeric ``exp`` claim from a JWT without verifying the signature.
 
@@ -474,13 +525,63 @@ def extract_jwt_exp(token: str) -> float | None:
     return None
 
 
-def build_metadata_identity_url(metadata_host: str, audience: str) -> str:
-    """Build the GCE/Scion metadata server URL for a full-format OIDC ID token."""
+def validate_agent_identity_token(token: str) -> None:
+    """Fail-closed sanity check that a fetched ID token is an unbound SPIFFE Agent Identity JWT.
+
+    Cryptographic signature and audience verification happen upstream in Cloud Run IAM on Envoy
+    and the target MCP service; this check catches misconfigured Pods (for example, missing
+    ``MutatingAdmissionPolicy`` annotations causing GKE metadata to return a plain GSA token, or
+    an unexpected certificate-bound token that TLS-terminating gateways would reject with 401).
+    """
+    payload = decode_jwt_payload(token)
+    if payload is None:
+        raise TokenFetchError("Agent Identity ID token is not a valid JWT.")
+
+    sub = payload.get("sub")
+    sub_match = _AGENT_IDENTITY_SPIFFE_RE.fullmatch(sub) if isinstance(sub, str) else None
+    if sub_match is None:
+        raise TokenFetchError(
+            "Expected SPIFFE Agent Identity ID token "
+            "(sub=spiffe://agents.global.<org|proj>-<id>.system.id.goog/...), "
+            f"got sub={sub!r} (iss={payload.get('iss')!r}); "
+            "check MutatingAdmissionPolicy and iam.gke.io/identity annotations."
+        )
+
+    iss = payload.get("iss")
+    iss_match = _AGENT_IDENTITY_ISSUER_RE.fullmatch(iss) if isinstance(iss, str) else None
+    if iss_match is None:
+        raise TokenFetchError(
+            f"Expected Agent Identity STS issuer (https://sts.googleapis.com/v1/.../workloadIdentityPools/...), "
+            f"got iss={iss!r}."
+        )
+
+    sub_td, sub_scope, sub_num = sub_match.group(1), sub_match.group(2), sub_match.group(3)
+    iss_scope_word, iss_num, iss_td = iss_match.group(1), iss_match.group(2), iss_match.group(3)
+    expected_scope_word = "organizations" if sub_scope == "org" else "projects"
+    if iss_td != sub_td or iss_scope_word != expected_scope_word or iss_num != sub_num:
+        raise TokenFetchError(
+            f"Agent Identity JWT issuer/subject trust-domain mismatch: iss={iss!r}, sub={sub!r}."
+        )
+
+    cnf = payload.get("cnf")
+    if isinstance(cnf, dict) and cnf.get("x5t#S256"):
+        raise TokenFetchError(
+            "Agent Identity ID token is certificate-bound (cnf.x5t#S256); "
+            "unbound ID tokens are required behind TLS-terminating gateways."
+        )
+
+
+def _metadata_service_account_base(metadata_host: str) -> str:
     base = metadata_host.strip().rstrip("/")
     if not base.startswith(("http://", "https://")):
         base = f"http://{base}"
+    return f"{base}/computeMetadata/v1/instance/service-accounts/default"
+
+
+def build_metadata_identity_url(metadata_host: str, audience: str) -> str:
+    """Build the GCE/Scion/GKE metadata server URL for a full-format OIDC ID token."""
     query = urllib.parse.urlencode({"audience": audience, "format": "full"})
-    return f"{base}/computeMetadata/v1/instance/service-accounts/default/identity?{query}"
+    return f"{_metadata_service_account_base(metadata_host)}/identity?{query}"
 
 
 def fetch_metadata_id_token(
@@ -488,17 +589,50 @@ def fetch_metadata_id_token(
     *,
     metadata_host: str = DEFAULT_METADATA_HOST,
     timeout: float = DEFAULT_METADATA_TIMEOUT_SECONDS,
+    impersonate_sa: str = "",
 ) -> str:
     """Fetch a Google OIDC ID token (``format=full``) from the metadata server.
 
     Bypasses environment ``HTTP_PROXY`` settings because the metadata server is always
-    link-local or loopback.
+    link-local or loopback. When ``impersonate_sa`` is set (``metadata`` mode only),
+    exchanges a metadata access token via IAM Credentials ``generateIdToken``.
     """
+    if impersonate_sa:
+        token_url = f"{_metadata_service_account_base(metadata_host)}/token"
+        token_req = urllib.request.Request(token_url, headers={"Metadata-Flavor": "Google"}, method="GET")
+        try:
+            with _DIRECT_METADATA_OPENER.open(token_req, timeout=timeout) as resp:
+                access_token = json.loads(resp.read().decode("utf-8"))["access_token"]
+            iam_url = (
+                f"https://iamcredentials.googleapis.com/v1/projects/-/"
+                f"serviceAccounts/{urllib.parse.quote(impersonate_sa, safe='@.-_')}:generateIdToken"
+            )
+            body = json.dumps({"audience": audience, "includeEmail": True}).encode("utf-8")
+            iam_req = urllib.request.Request(
+                iam_url,
+                data=body,
+                headers={
+                    "Authorization": f"Bearer {access_token}",
+                    "Content-Type": "application/json",
+                },
+                method="POST",
+            )
+            with urllib.request.urlopen(iam_req, timeout=max(timeout, 15.0)) as resp:
+                token = json.loads(resp.read().decode("utf-8"))["token"].strip()
+        except urllib.error.HTTPError as exc:
+            raise TokenFetchError(
+                f"IAM generateIdToken returned HTTP {exc.code} for audience {audience}"
+            ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError, KeyError, ValueError) as exc:
+            raise TokenFetchError(f"Failed to impersonate {impersonate_sa} for audience {audience}: {exc}") from exc
+        if not token:
+            raise TokenFetchError(f"Empty impersonated ID token for audience {audience}")
+        return token
+
     url = build_metadata_identity_url(metadata_host, audience)
     req = urllib.request.Request(url, headers={"Metadata-Flavor": "Google"}, method="GET")
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with opener.open(req, timeout=timeout) as resp:
+        with _DIRECT_METADATA_OPENER.open(req, timeout=timeout) as resp:
             status = getattr(resp, "status", 200)
             body = resp.read().decode("utf-8").strip()
     except urllib.error.HTTPError as exc:
@@ -509,6 +643,31 @@ def fetch_metadata_id_token(
     if status != 200 or not body:
         raise TokenFetchError(f"Empty or invalid metadata token response (status={status})")
     return body
+
+
+def fetch_agent_identity_id_token(
+    audience: str,
+    *,
+    metadata_host: str = DEFAULT_METADATA_HOST,
+    timeout: float = DEFAULT_METADATA_TIMEOUT_SECONDS,
+    impersonate_sa: str = "",
+) -> str:
+    """Fetch an unbound GKE Agent Identity (SPIFFE) OIDC ID token from the GKE metadata server.
+
+    Issues a plain ``GET`` bypassing ``HTTP_PROXY`` (never a ``POST`` with a ``certificate_chain``
+    body), matching ``google-auth`` ``fetch_id_token_credentials(audience, bind_id_token=False)``
+    so GKE returns an unbound JWT suitable for calls traversing Envoy and Cloud Run MCP servers.
+    """
+    if impersonate_sa:
+        raise ProxyConfigError("impersonate_sa is not supported in agent-identity mode.")
+
+    token = fetch_metadata_id_token(
+        audience,
+        metadata_host=metadata_host,
+        timeout=timeout,
+    )
+    validate_agent_identity_token(token)
+    return token
 
 
 @dataclass(frozen=True)
@@ -624,14 +783,28 @@ class MCPOidcProxyServer(http.server.ThreadingHTTPServer):
         connection_factory: Callable[[str, int, float, ssl.SSLContext | None], http.client.HTTPConnection] | None = None,
     ) -> None:
         self.config = config
-        self.token_cache = token_cache or OidcTokenCache(
-            lambda aud: fetch_metadata_id_token(
-                aud,
-                metadata_host=config.metadata_host,
-                timeout=config.metadata_timeout,
-            ),
-            refresh_margin_seconds=config.refresh_margin_seconds,
-        )
+        if token_cache is not None:
+            self.token_cache = token_cache
+        elif config.id_token_mode == ID_TOKEN_MODE_AGENT_IDENTITY:
+            self.token_cache = OidcTokenCache(
+                lambda aud: fetch_agent_identity_id_token(
+                    aud,
+                    metadata_host=config.metadata_host,
+                    timeout=config.metadata_timeout,
+                    impersonate_sa=config.impersonate_sa,
+                ),
+                refresh_margin_seconds=config.refresh_margin_seconds,
+            )
+        else:
+            self.token_cache = OidcTokenCache(
+                lambda aud: fetch_metadata_id_token(
+                    aud,
+                    metadata_host=config.metadata_host,
+                    timeout=config.metadata_timeout,
+                    impersonate_sa=config.impersonate_sa,
+                ),
+                refresh_margin_seconds=config.refresh_margin_seconds,
+            )
         if ssl_context is not None:
             self.ssl_context: ssl.SSLContext | None = ssl_context
         elif config.upstream_scheme == "https":

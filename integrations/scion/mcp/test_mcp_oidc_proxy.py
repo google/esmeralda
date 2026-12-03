@@ -789,3 +789,331 @@ def test_outside_a_run_the_callers_trace_passes_through() -> None:
     caller = "00-" + "a" * 32 + "-" + "b" * 16 + "-01"
     headers = ctx.apply({"traceparent": caller, "X-Esmeralda-Run": "forged"})
     assert headers == {"traceparent": caller, "X-Esmeralda-Billed-Team": "platform"}
+
+
+# ---------------------------------------------------------------------------
+# ID token modes: metadata (default) vs agent-identity (GKE SPIFFE unbound)
+# ---------------------------------------------------------------------------
+
+
+def _org_spiffe_jwt(
+    exp: float,
+    *,
+    org: str = "1234567890",
+    sa: str = "fa-ec-bld-dev",
+    aud: str = "https://knowledge-base.esmeralda.internal",
+    extra: dict[str, Any] | None = None,
+) -> str:
+    td = f"agents.global.org-{org}.system.id.goog"
+    claims: dict[str, Any] = {
+        "iss": f"https://sts.googleapis.com/v1/organizations/{org}/locations/global/workloadIdentityPools/{td}",
+        "sub": f"spiffe://{td}/resources/container/projects/999999/locations/us-central1-c/clusters/gke-scion-factory/ns/scion-agents/sa/{sa}",
+        "aud": aud,
+        "exp": exp,
+    }
+    if extra:
+        claims.update(extra)
+    return _make_jwt(claims)
+
+
+def _proj_spiffe_jwt(
+    exp: float,
+    *,
+    proj: str = "999999",
+    sa: str = "fa-ec-bld-dev",
+    aud: str = "https://knowledge-base.esmeralda.internal",
+) -> str:
+    td = f"agents.global.proj-{proj}.system.id.goog"
+    return _make_jwt(
+        {
+            "iss": f"https://sts.googleapis.com/v1/projects/{proj}/locations/global/workloadIdentityPools/{td}",
+            "sub": f"spiffe://{td}/resources/container/projects/{proj}/locations/us-central1-c/clusters/gke-scion-factory/ns/scion-agents/sa/{sa}",
+            "aud": aud,
+            "exp": exp,
+        }
+    )
+
+
+def test_config_id_token_mode_defaults_to_metadata_and_validates(tmp_path: Path) -> None:
+    default_cfg = proxy.ProxyConfig.from_env({})
+    assert default_cfg.id_token_mode == "metadata"
+    assert default_cfg.impersonate_sa == ""
+
+    ca_file = tmp_path / "internal-ca.pem"
+    ca_file.write_text("dummy")
+    ai_cfg = proxy.ProxyConfig.from_env(
+        {
+            "ESMERALDA_ID_TOKEN_MODE": "agent-identity",
+            "GCE_METADATA_ROOT": "127.0.0.1:8088",
+            "ESMERALDA_CA_CERT": str(ca_file),
+        }
+    )
+    assert ai_cfg.id_token_mode == "agent-identity"
+    assert ai_cfg.metadata_host == "127.0.0.1:8088"
+    assert ai_cfg.ca_cert_path == str(ca_file)
+
+    with pytest.raises(proxy.ProxyConfigError, match="Invalid ESMERALDA_ID_TOKEN_MODE"):
+        proxy.ProxyConfig.from_env({"ESMERALDA_ID_TOKEN_MODE": "bogus"})
+
+    with pytest.raises(proxy.ProxyConfigError, match="ESMERALDA_IMPERSONATE_SA cannot be used"):
+        proxy.ProxyConfig.from_env(
+            {
+                "ESMERALDA_ID_TOKEN_MODE": "agent-identity",
+                "ESMERALDA_IMPERSONATE_SA": "fa-ec-bld-dev@example.iam.gserviceaccount.com",
+            }
+        )
+
+
+def test_fetch_agent_identity_id_token_bypasses_http_proxy_and_accepts_org_and_proj(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Poison HTTP_PROXY to confirm metadata fetches bypass proxy settings (ProxyHandler({})).
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
+
+    tokens = [_org_spiffe_jwt(exp=time.time() + 3600), _proj_spiffe_jwt(exp=time.time() + 3600)]
+    captured: list[dict[str, Any]] = []
+
+    class FakeGkeMetadataHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            pass
+
+        def do_GET(self) -> None:  # noqa: N802
+            captured.append(
+                {
+                    "method": self.command,
+                    "path": self.path,
+                    "flavor": self.headers.get("Metadata-Flavor"),
+                }
+            )
+            body = tokens.pop(0).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    mds = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeGkeMetadataHandler)
+    threading.Thread(target=mds.serve_forever, daemon=True).start()
+    try:
+        host = f"127.0.0.1:{mds.server_port}"
+        org_tok = proxy.fetch_agent_identity_id_token(
+            "https://knowledge-base.esmeralda.internal",
+            metadata_host=host,
+        )
+        proj_tok = proxy.fetch_agent_identity_id_token(
+            "https://knowledge-base.esmeralda.internal",
+            metadata_host=host,
+        )
+    finally:
+        mds.shutdown()
+        mds.server_close()
+
+    org_payload = proxy.decode_jwt_payload(org_tok)
+    proj_payload = proxy.decode_jwt_payload(proj_tok)
+    assert org_payload is not None and str(org_payload["sub"]).startswith("spiffe://agents.global.org-1234567890.system.id.goog/")
+    assert proj_payload is not None and str(proj_payload["sub"]).startswith("spiffe://agents.global.proj-999999.system.id.goog/")
+    assert len(captured) == 2
+    for req in captured:
+        assert req["method"] == "GET"
+        assert req["flavor"] == "Google"
+        assert "format=full" in req["path"]
+        assert "audience=https%3A%2F%2Fknowledge-base.esmeralda.internal" in req["path"]
+
+    with pytest.raises(proxy.ProxyConfigError, match="impersonate_sa is not supported"):
+        proxy.fetch_agent_identity_id_token(
+            "https://knowledge-base.esmeralda.internal",
+            impersonate_sa="fa-ec-bld-dev@example.iam.gserviceaccount.com",
+        )
+
+
+@pytest.mark.parametrize(
+    ("bad_token", "error_fragment"),
+    [
+        ("not-a-jwt", "not a valid JWT"),
+        (
+            _make_jwt(
+                {
+                    "iss": "https://accounts.google.com",
+                    "sub": "1144556677889900",
+                    "email": "fa-ec-bld-dev@example.iam.gserviceaccount.com",
+                    "email_verified": True,
+                    "exp": 5000,
+                }
+            ),
+            "Expected SPIFFE Agent Identity ID token",
+        ),
+        (
+            _make_jwt(
+                {
+                    "iss": "https://accounts.google.com",
+                    "sub": "spiffe://agents.global.org-123.system.id.goog/resources/container/projects/1/locations/us-central1/clusters/c/ns/scion-agents/sa/fa-ec-bld-dev",
+                    "exp": 5000,
+                }
+            ),
+            "Expected Agent Identity STS issuer",
+        ),
+        (
+            _make_jwt(
+                {
+                    "iss": "https://sts.googleapis.com/v1/organizations/999/locations/global/workloadIdentityPools/agents.global.org-999.system.id.goog",
+                    "sub": "spiffe://agents.global.org-123.system.id.goog/resources/container/projects/1/locations/us-central1/clusters/c/ns/scion-agents/sa/fa-ec-bld-dev",
+                    "exp": 5000,
+                }
+            ),
+            "trust-domain mismatch",
+        ),
+        (
+            _org_spiffe_jwt(exp=5000, extra={"cnf": {"x5t#S256": "abc123fingerprint"}}),
+            "certificate-bound",
+        ),
+    ],
+    ids=["malformed", "gsa-fallback-token", "wrong-issuer", "trust-domain-mismatch", "bound-token"],
+)
+def test_validate_agent_identity_token_fails_closed(bad_token: str, error_fragment: str) -> None:
+    with pytest.raises(proxy.TokenFetchError, match=error_fragment):
+        proxy.validate_agent_identity_token(bad_token)
+
+
+def test_agent_identity_mode_caches_per_service_and_forwards_run_context() -> None:
+    now = [1000.0]
+    mds_calls: list[str] = []
+    upstream_received: list[dict[str, Any]] = []
+
+    class FakeGkeMetadataHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            pass
+
+        def do_GET(self) -> None:  # noqa: N802
+            qs = proxy.urllib.parse.parse_qs(proxy.urllib.parse.urlsplit(self.path).query)
+            aud = qs["audience"][0]
+            mds_calls.append(aud)
+            tok = _org_spiffe_jwt(exp=now[0] + 3600, aud=aud, sa=f"fa-ec-bld-dev-{len(mds_calls)}").encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(tok)))
+            self.end_headers()
+            self.wfile.write(tok)
+
+    class FakeEnvoyHandler(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            pass
+
+        def do_POST(self) -> None:  # noqa: N802
+            self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            upstream_received.append({k.lower(): v for k, v in self.headers.items()})
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+    mds = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeGkeMetadataHandler)
+    upstream = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FakeEnvoyHandler)
+    threading.Thread(target=mds.serve_forever, daemon=True).start()
+    threading.Thread(target=upstream.serve_forever, daemon=True).start()
+
+    cfg = proxy.ProxyConfig.from_env(
+        {
+            **ROOT_ENV,
+            "ESMERALDA_MCP_PROXY_PORT": "0",
+            "ESMERALDA_UPSTREAM_SCHEME": "http",
+            "ESMERALDA_ID_TOKEN_MODE": "agent-identity",
+            "GCE_METADATA_HOST": f"127.0.0.1:{mds.server_port}",
+        }
+    )
+    cache = proxy.OidcTokenCache(
+        lambda aud: proxy.fetch_agent_identity_id_token(aud, metadata_host=cfg.metadata_host),
+        refresh_margin_seconds=300,
+        clock=lambda: now[0],
+    )
+    proxy_srv = proxy.MCPOidcProxyServer(
+        cfg,
+        token_cache=cache,
+        connection_factory=lambda _h, _p, timeout, _ctx: http.client.HTTPConnection(
+            "127.0.0.1", port=upstream.server_port, timeout=timeout
+        ),
+    )
+    threading.Thread(target=proxy_srv.serve_forever, daemon=True).start()
+    try:
+        for step_time, path in (
+            (1000.0, "/knowledge-base/mcp"),
+            (4299.0, "/knowledge-base/mcp"),
+            (4300.0, "/knowledge-base/mcp"),
+            (4300.0, "/orders/mcp"),
+        ):
+            now[0] = step_time
+            conn = http.client.HTTPConnection("127.0.0.1", proxy_srv.server_port, timeout=5)
+            conn.request("POST", path, body=b"{}", headers={"Content-Type": "application/json"})
+            assert conn.getresponse().status == 200
+            conn.close()
+    finally:
+        proxy_srv.shutdown()
+        proxy_srv.server_close()
+        mds.shutdown()
+        mds.server_close()
+        upstream.shutdown()
+        upstream.server_close()
+
+    assert mds_calls == [
+        "http://knowledge-base.esmeralda.internal",
+        "http://knowledge-base.esmeralda.internal",
+        "http://orders.esmeralda.internal",
+    ]
+    assert upstream_received[0]["authorization"] == upstream_received[1]["authorization"]
+    assert upstream_received[2]["authorization"] != upstream_received[0]["authorization"]
+    assert upstream_received[0]["x-esmeralda-billed-team"] == "esmeralda-contributors"
+    assert upstream_received[0]["x-esmeralda-root-run"] == AGENT_ID
+    assert upstream_received[0]["x-esmeralda-run"] == LAUNCH_ID
+    assert upstream_received[0]["traceparent"].split("-")[1] == proxy.RunContext.from_env(ROOT_ENV).trace_id
+
+
+def test_agent_identity_mode_returns_502_when_metadata_returns_gsa_or_bound_token() -> None:
+    bad_tokens = [
+        _make_jwt(
+            {
+                "iss": "https://accounts.google.com",
+                "sub": "1144556677889900",
+                "email": "fa-ec-bld-dev@example.iam.gserviceaccount.com",
+                "email_verified": True,
+                "exp": time.time() + 3600,
+            }
+        ),
+        _org_spiffe_jwt(exp=time.time() + 3600, extra={"cnf": {"x5t#S256": "bound-fp"}}),
+    ]
+
+    class BadMetadataHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            pass
+
+        def do_GET(self) -> None:  # noqa: N802
+            body = bad_tokens.pop(0).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    mds = http.server.ThreadingHTTPServer(("127.0.0.1", 0), BadMetadataHandler)
+    threading.Thread(target=mds.serve_forever, daemon=True).start()
+    cfg = proxy.ProxyConfig.from_env(
+        {
+            "ESMERALDA_MCP_PROXY_PORT": "0",
+            "ESMERALDA_UPSTREAM_SCHEME": "http",
+            "ESMERALDA_ID_TOKEN_MODE": "agent-identity",
+            "GCE_METADATA_HOST": f"127.0.0.1:{mds.server_port}",
+        }
+    )
+    proxy_srv = proxy.MCPOidcProxyServer(cfg)
+    threading.Thread(target=proxy_srv.serve_forever, daemon=True).start()
+    try:
+        for _ in range(2):
+            conn = http.client.HTTPConnection("127.0.0.1", proxy_srv.server_port, timeout=5)
+            conn.request("POST", "/orders/mcp", body=b"{}")
+            resp = conn.getresponse()
+            assert resp.status == 502
+            assert json.loads(resp.read()) == {"error": "token_fetch_failed", "service": "orders"}
+            conn.close()
+    finally:
+        proxy_srv.shutdown()
+        proxy_srv.server_close()
+        mds.shutdown()
+        mds.server_close()
