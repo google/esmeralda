@@ -28,6 +28,7 @@ terraform {
 ```
 
 - Inputs come from `local.env_vars.locals.*` and `dependency.<x>.outputs.*`. Never hardcode project IDs, SA emails or URLs.
+- Operator-specific values (billing account, org ID, allowlisted members, App IDs) come from `get_env("ESMERALDA_<NAME>", "")`, filled from the user-local env file, never from the repo. Every new `get_env("ESMERALDA_...")` must be documented in `infrastructure/esmeralda.env.example` (required / required when which `env.yaml` toggle / optional, reader, format, placeholder value only); `tests/guards/test_env_example.py` fails otherwise. Before running Terragrunt, run `uv run esmeralda doctor --env <env>` to check the variables are set.
 - Paths to repo files use `get_repo_root()` (e.g. `tools_spec_path`, `agent_config_path`).
 - Optional units use an `exclude { if = ..., actions = ["all"] }` block driven by `env.yaml` (see `gateways/envoy`).
 

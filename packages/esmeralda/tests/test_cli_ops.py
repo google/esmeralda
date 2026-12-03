@@ -444,6 +444,11 @@ def test_cli_doctor_warns_on_missing_billing_and_passes_when_required_ok(ops_che
     by_name = {c["name"]: c for c in data["checks"]}
     assert by_name["env:ESMERALDA_BILLING_ACCOUNT"]["status"] == "warn"
     assert by_name["env:ESMERALDA_BILLING_ACCOUNT"]["required"] is False
+    # Missing variable and missing env file both point to the template.
+    assert envfile.EXAMPLE_FILE in by_name["env:ESMERALDA_BILLING_ACCOUNT"]["detail"]
+    assert by_name["env_file"]["status"] == "ok"
+    assert envfile.EXAMPLE_FILE in by_name["env_file"]["detail"]
+    assert "chmod 600" in by_name["env_file"]["detail"]
 
     assert cli.main(["doctor", "--env", "dev"]) == 0
     assert "All required checks passed" in capsys.readouterr().out

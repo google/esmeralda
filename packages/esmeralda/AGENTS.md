@@ -35,6 +35,7 @@ The top-level `esmeralda` namespace exports only `prepare`, `finalize`, `create_
 - Keep it generic: no agent-, team- or environment-specific values (project IDs, hostnames other than defaults documented as examples).
 - Dependencies are declared in `pyproject.toml`; any change needs `make lock` and a committed `uv.lock`. The wheel is built into each agent image by `esmeralda build <agent>` (`make build-<agent>`) and installed with `--no-deps`, so every runtime dependency must also be in the agents' locked set.
 - Python ≥ 3.12, ruff settings from the root `pyproject.toml` (line length 120).
+- Every `ESMERALDA_*` operator setting the CLI (`cli.py`, `ops/`, `catalog/`) reads must be listed in `infrastructure/esmeralda.env.example` (`envfile.EXAMPLE_FILE`); `tests/guards/test_env_example.py` fails otherwise. Read them through `repo.tool_env()` (environment first, then the user-local env file). Runtime variables set by Terraform on jobs or by the factory on runs go into that test's `NOT_OPERATOR_VARS` instead.
 
 ## Tests
 
