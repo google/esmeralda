@@ -474,11 +474,75 @@ def test_iap_gcloud_auth_sends_proxy_authorization_only():
     assert jwt not in repr(auth)
 
 
+def test_iap_gcloud_auth_impersonate_service_account():
+    jwt = _fake_jwt()
+    seen_cmds: list[list[str]] = []
+    admin_sa = f"sa-factory-admin-dev@{FACTORY_PROJECT}.iam.gserviceaccount.com"
+
+    def fake_run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        seen_cmds.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout=jwt + "\n", stderr="")
+
+    auth = scion_hub.IapGcloudAuth(IAP_CLIENT_ID, impersonate_service_account=admin_sa, runner=fake_run)
+    headers = auth.headers()
+    assert headers == {"Proxy-Authorization": f"Bearer {jwt}"}
+    assert "Authorization" not in headers
+    assert seen_cmds == [[
+        "gcloud", "auth", "print-identity-token",
+        f"--audiences={IAP_CLIENT_ID}",
+        f"--impersonate-service-account={admin_sa}",
+    ]]
+
+
 def test_iap_gcloud_auth_error_handling():
     failing = lambda cmd: subprocess.CompletedProcess(cmd, 1, stdout="", stderr="ERROR: not logged in")  # noqa: E731
     auth = scion_hub.IapGcloudAuth(IAP_CLIENT_ID, runner=failing)
     with pytest.raises(HubError, match="gcloud auth login"):
         auth.headers()
+
+    user_acct = lambda cmd: subprocess.CompletedProcess(  # noqa: E731
+        cmd,
+        1,
+        stdout="",
+        stderr="ERROR: (gcloud.auth.print-identity-token) Invalid account type for `--audiences`. "
+        "Requires valid service account.",
+    )
+    auth_user = scion_hub.IapGcloudAuth(IAP_CLIENT_ID, runner=user_acct)
+    with pytest.raises(HubError) as exc:
+        auth_user.headers()
+    msg = str(exc.value)
+    assert scion_hub.OAUTH_CLIENT_ID_VAR in msg and scion_hub.OAUTH_CLIENT_SECRET_VAR in msg
+    assert "--auth sa" in msg and "--impersonate-sa" in msg and scion_hub.IAP_IMPERSONATE_SA_VAR in msg
+
+
+def test_connect_iap_reads_impersonate_sa_from_env_and_flag(root: Path):
+    hub = BootstrapFakeHub(projects=("cx-factory",))
+    jwt = _fake_jwt()
+    seen_cmds: list[list[str]] = []
+    admin_sa = f"sa-factory-admin-dev@{FACTORY_PROJECT}.iam.gserviceaccount.com"
+
+    def fake_run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        seen_cmds.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout=jwt + "\n", stderr="")
+
+    with factory.connect(
+        _ctx(),
+        "iap",
+        transport=hub.transport(),
+        environ={
+            scion_hub.IAP_CLIENT_ID_VAR: IAP_CLIENT_ID,
+            scion_hub.IAP_IMPERSONATE_SA_VAR: admin_sa,
+        },
+        gcloud_runner=fake_run,
+    ) as client:
+        client.me()
+    assert seen_cmds[-1] == [
+        "gcloud", "auth", "print-identity-token",
+        f"--audiences={IAP_CLIENT_ID}",
+        f"--impersonate-service-account={admin_sa}",
+    ]
+    assert hub.requests[-1].headers.get("proxy-authorization") == f"Bearer {jwt}"
+    assert "authorization" not in hub.requests[-1].headers
 
 
 def test_resolve_iap_audience_and_choose_auth_backwards_compat():
@@ -709,23 +773,31 @@ def test_cli_bootstrap_and_iap_audience_wiring(
         github_installations={"cx-factory": 777},
     )
     monkeypatch.setattr(factory, "load_context", lambda *a, **k: _ctx())
-    seen_connect: list[tuple[str, str | None]] = []
+    seen_connect: list[tuple[str, str | None, str | None]] = []
 
     @contextlib.contextmanager
-    def fake_connect(ctx: factory.Context, auth: str = "auto", *, iap_audience: str | None = None):
-        seen_connect.append((auth, iap_audience))
+    def fake_connect(
+        ctx: factory.Context,
+        auth: str = "auto",
+        *,
+        iap_audience: str | None = None,
+        impersonate_sa: str | None = None,
+    ):
+        seen_connect.append((auth, iap_audience, impersonate_sa))
         yield _iap_client(hub, audience=iap_audience or IAP_CLIENT_ID)
 
     monkeypatch.setattr(factory, "connect", fake_connect)
 
     # Dry-run JSON
+    admin_sa = f"sa-factory-admin-dev@{FACTORY_PROJECT}.iam.gserviceaccount.com"
     rc = cli.main([
         "factory", "bootstrap", "--env", "dev", "--repo", str(root),
         "--team", "cx", "--auth", "iap", "--iap-audience", IAP_CLIENT_ID,
+        "--impersonate-sa", admin_sa,
         "--broker", "scion-gke-broker", "--set-default-broker", "--dry-run", "--json",
     ])
     assert rc == 0
-    assert seen_connect[-1] == ("iap", IAP_CLIENT_ID)
+    assert seen_connect[-1] == ("iap", IAP_CLIENT_ID, admin_sa)
     dry_out = json.loads(capsys.readouterr().out)
     assert dry_out["dry_run"] is True and dry_out["ok"] is True
     assert hub.writes == []

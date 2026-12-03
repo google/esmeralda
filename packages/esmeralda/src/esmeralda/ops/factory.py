@@ -515,6 +515,7 @@ def connect(
     auth: str = "auto",
     *,
     iap_audience: str | None = None,
+    impersonate_sa: str | None = None,
     transport: Any = None,
     environ: dict[str, str] | None = None,
     tunnel: Callable[..., Any] | None = None,
@@ -532,12 +533,15 @@ def connect(
         oauth_id = environ.get(scion_hub.OAUTH_CLIENT_ID_VAR, "").strip()
         oauth_secret = environ.get(scion_hub.OAUTH_CLIENT_SECRET_VAR, "").strip()
         explicit_aud = (iap_audience or "").strip()
+        impersonate = (impersonate_sa or environ.get(scion_hub.IAP_IMPERSONATE_SA_VAR) or "").strip()
         if explicit_aud:
-            if oauth_id == explicit_aud and oauth_secret:
+            if oauth_id == explicit_aud and oauth_secret and not impersonate:
                 credentials = scion_hub.IapUserAuth(oauth_id, oauth_secret)
             else:
-                credentials = scion_hub.IapGcloudAuth(explicit_aud, env=environ, runner=gcloud_runner)
-        elif oauth_id and oauth_secret:
+                credentials = scion_hub.IapGcloudAuth(
+                    explicit_aud, impersonate_service_account=impersonate, env=environ, runner=gcloud_runner
+                )
+        elif oauth_id and oauth_secret and not impersonate:
             credentials = scion_hub.IapUserAuth(oauth_id, oauth_secret)
         else:
             audience = scion_hub.resolve_iap_audience(environ)
@@ -547,7 +551,9 @@ def connect(
                     f"{scion_hub.BROKER_IAP_CLIENT_ID_VAR}, or "
                     f"{scion_hub.OAUTH_CLIENT_ID_VAR} + {scion_hub.OAUTH_CLIENT_SECRET_VAR}"
                 )
-            credentials = scion_hub.IapGcloudAuth(audience, env=environ, runner=gcloud_runner)
+            credentials = scion_hub.IapGcloudAuth(
+                audience, impersonate_service_account=impersonate, env=environ, runner=gcloud_runner
+            )
     elif mode == "sa":
         account = environ.get(scion_hub.SA_VAR, "")
         if not account:

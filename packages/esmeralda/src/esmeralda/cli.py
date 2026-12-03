@@ -1049,8 +1049,12 @@ def _factory_outcomes(args: argparse.Namespace) -> int:
 def _factory_connect(ctx: Any, args: argparse.Namespace) -> Any:
     from esmeralda.ops import factory
 
-    iap_aud = getattr(args, "iap_audience", None)
-    return factory.connect(ctx, args.auth, iap_audience=iap_aud) if iap_aud else factory.connect(ctx, args.auth)
+    kw: dict[str, Any] = {}
+    if getattr(args, "iap_audience", None):
+        kw["iap_audience"] = args.iap_audience
+    if getattr(args, "impersonate_sa", None):
+        kw["impersonate_sa"] = args.impersonate_sa
+    return factory.connect(ctx, args.auth, **kw)
 
 
 def _factory(args: argparse.Namespace) -> int:
@@ -1675,6 +1679,11 @@ def _parser() -> argparse.ArgumentParser:
             help="programmatic IAP OAuth Client ID audience for --auth iap (default: ESMERALDA_FACTORY_IAP_CLIENT_ID "
             "or ESMERALDA_FACTORY_BROKER_IAP_CLIENT_ID)",
         )
+        f_p.add_argument(
+            "--impersonate-sa",
+            help="service account to impersonate for --auth iap with gcloud print-identity-token "
+            "(default: ESMERALDA_FACTORY_IAP_IMPERSONATE_SA)",
+        )
         f_p.add_argument("--hub-url", help="hub URL (default: factories/scion-hub output hub_url)")
         f_p.add_argument(
             "--state-repo", help="checkout holding the Terraform state (default: this one, else the main checkout)"
@@ -1760,6 +1769,11 @@ def _parser() -> argparse.ArgumentParser:
                 "--iap-audience",
                 help="programmatic IAP OAuth Client ID audience for --auth iap "
                 "(default: ESMERALDA_FACTORY_IAP_CLIENT_ID or ESMERALDA_FACTORY_BROKER_IAP_CLIENT_ID)",
+            )
+            f_p.add_argument(
+                "--impersonate-sa",
+                help="service account to impersonate for --auth iap with gcloud print-identity-token "
+                "(default: ESMERALDA_FACTORY_IAP_IMPERSONATE_SA)",
             )
             f_p.add_argument("--hub-url", help="hub URL (default: factories/scion-hub output hub_url)")
         f_p.add_argument(

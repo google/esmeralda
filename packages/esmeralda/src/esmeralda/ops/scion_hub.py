@@ -69,6 +69,7 @@ TOKEN_VAR = "ESMERALDA_SCION_HUB_TOKEN"
 SA_VAR = "ESMERALDA_FACTORY_HUB_SA"
 IAP_CLIENT_ID_VAR = "ESMERALDA_FACTORY_IAP_CLIENT_ID"
 BROKER_IAP_CLIENT_ID_VAR = "ESMERALDA_FACTORY_BROKER_IAP_CLIENT_ID"
+IAP_IMPERSONATE_SA_VAR = "ESMERALDA_FACTORY_IAP_IMPERSONATE_SA"
 OAUTH_CLIENT_ID_VAR = "ESMERALDA_FACTORY_HUB_OAUTH_CLIENT_ID"
 OAUTH_CLIENT_SECRET_VAR = "ESMERALDA_FACTORY_HUB_OAUTH_CLIENT_SECRET"
 OAUTH_CACHE = Path("~/.config/esmeralda/factory-hub-oauth.json")
@@ -274,9 +275,14 @@ class IapGcloudAuth:
     so Cloud Run IAP verifies it, strips ``Proxy-Authorization``, and forwards
     ``X-Goog-IAP-JWT-Assertion`` to Scion Hub, which authenticates the caller as an interactive
     web session (full admin privileges, no Scion UAT restrictions).
+
+    Note: ``gcloud auth print-identity-token --audiences=...`` requires a service account (active
+    gcloud SA or ``--impersonate-service-account``); human operators should use Desktop OAuth PKCE
+    (:class:`IapUserAuth`) or headless ``--auth sa`` (:class:`ServiceAccountIapAuth`).
     """
 
     audience: str
+    impersonate_service_account: str = ""
     env: Mapping[str, str] | None = None
     runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None
     _id_token: str = field(default="", repr=False)
@@ -289,6 +295,8 @@ class IapGcloudAuth:
         if self._id_token and time.time() < self._expires - 120:
             return self._id_token
         cmd = ["gcloud", "auth", "print-identity-token", f"--audiences={self.audience}"]
+        if self.impersonate_service_account:
+            cmd.append(f"--impersonate-service-account={self.impersonate_service_account}")
         try:
             if self.runner is not None:
                 proc = self.runner(cmd)
@@ -309,11 +317,21 @@ class IapGcloudAuth:
         except subprocess.TimeoutExpired as exc:
             raise HubError("gcloud auth print-identity-token timed out after 30s") from exc
         if proc.returncode != 0:
-            detail = " ".join((proc.stderr or "").strip().splitlines()[-2:])[:240]
+            stderr_text = (proc.stderr or "").strip()
+            detail = " ".join(stderr_text.splitlines()[-2:])[:240]
+            lower = stderr_text.lower()
+            if "invalid account type" in lower or "requires valid service account" in lower:
+                raise HubError(
+                    "gcloud auth print-identity-token --audiences requires a service account (user accounts are "
+                    "rejected by gcloud). For human operators, configure Desktop OAuth PKCE "
+                    f"({OAUTH_CLIENT_ID_VAR} + {OAUTH_CLIENT_SECRET_VAR} in ~/.config/esmeralda/env); for "
+                    f"headless automation/CI, use --auth sa ({SA_VAR}, signJwt with no OAuth client) or "
+                    f"--auth iap --impersonate-sa <SA> ({IAP_IMPERSONATE_SA_VAR})."
+                )
             raise HubError(
                 f"gcloud auth print-identity-token failed (exit {proc.returncode}): {detail} "
-                f"(run `gcloud auth login`, or set {OAUTH_CLIENT_ID_VAR} + {OAUTH_CLIENT_SECRET_VAR} "
-                "for desktop OAuth PKCE)"
+                f"(run `gcloud auth login`, use --impersonate-sa <SA>, or set "
+                f"{OAUTH_CLIENT_ID_VAR} + {OAUTH_CLIENT_SECRET_VAR} for desktop OAuth PKCE)"
             )
         token = (proc.stdout or "").strip()
         if not token:
