@@ -545,6 +545,91 @@ def test_connect_iap_reads_impersonate_sa_from_env_and_flag(root: Path):
     assert "authorization" not in hub.requests[-1].headers
 
 
+def test_auth_sa_auto_resolves_factory_admin_sa_and_runs_headless_end_to_end(root: Path):
+    """``--auth sa`` resolves ``factory_admin_sa_email`` from Terraform outputs with zero OAuth client,
+    zero browser, and zero Scion token, sending ``Proxy-Authorization: Bearer <signedJwt>`` (never
+    ``Authorization``) and supporting bootstrap, status, sync, and ``start --role full``."""
+    admin_sa = f"scion-hub-test-admin@{FACTORY_PROJECT}.iam.gserviceaccount.com"
+    hub = BootstrapFakeHub(
+        projects=(),
+        default_scratchpad=True,
+        users=[{"id": "uid-reconciler", "email": RECONCILER_SA, "role": "user"}],
+        brokers=[{"id": "brk-gke-1", "name": "scion-gke-broker", "slug": "scion-gke-broker", "status": "online"}],
+        github_installations={"cx-factory": 1001},
+        enforce_iap_for_admin=True,
+    )
+    signed_jwt = _fake_jwt()
+    sign_calls: list[httpx.Request] = []
+
+    def fake_sign_jwt(request: httpx.Request) -> httpx.Response:
+        sign_calls.append(request)
+        payload = json.loads(json.loads(request.content)["payload"])
+        assert payload["iss"] == admin_sa and payload["sub"] == admin_sa
+        assert payload["aud"] == f"{PUBLIC}/*"
+        return httpx.Response(200, json={"signedJwt": signed_jwt})
+
+    class FakeCreds:
+        valid = True
+        token = "synthetic-adc-access-token"
+        quota_project_id = FACTORY_PROJECT
+
+    ctx = _ctx(factory_admin_sa=admin_sa)
+    # Auto mode falls back to sa when no token / OAuth client is configured
+    assert factory.choose_auth("auto", {}, default_sa=admin_sa) == "sa"
+    # Explicit --sa flag selects sa in auto mode even when a Scion token is set
+    assert factory.choose_auth("auto", {scion_hub.TOKEN_VAR: TOKEN}, sa_email=admin_sa) == "sa"
+
+    sa_http = httpx.Client(transport=httpx.MockTransport(fake_sign_jwt))
+    with factory.connect(
+        ctx,
+        "sa",
+        transport=hub.transport(),
+        environ={},  # no ESMERALDA_FACTORY_HUB_SA: auto-resolved from ctx.factory_admin_sa!
+        sa_credentials=FakeCreds(),
+        sa_http=sa_http,
+    ) as client:
+        boot = factory_bootstrap.bootstrap(
+            root, ctx, client, team="cx", broker="scion-gke-broker", set_default_broker=True
+        )
+        assert boot["ok"] and boot["failed"] == 0
+        st = factory.status(root, ctx, client, team="cx")
+        assert st["in_sync"]
+        sy = factory.sync(root, ctx, client, team="cx")
+        assert sy["failed"] == 0
+        started = factory.start(root, ctx, client, team="cx", agent="esmeralda-lead", issue=270, role="full")
+        assert started["agent"]["name"] == "lead-270"
+
+    # signJwt called once (cached) with workstation ADC quota-project header
+    assert len(sign_calls) == 1
+    assert sign_calls[0].headers.get("x-goog-user-project") == FACTORY_PROJECT
+    assert admin_sa in str(sign_calls[0].url)
+    # Every Hub request carried Proxy-Authorization only (never Authorization)
+    assert hub.requests
+    assert all(r.headers.get("proxy-authorization") == f"Bearer {signed_jwt}" for r in hub.requests)
+    assert all("authorization" not in r.headers for r in hub.requests)
+    assert hub.agents[0]["agentRole"] == "full"
+
+
+def test_auth_sa_precedence_and_missing_error():
+    admin_sa = f"scion-hub-test-admin@{FACTORY_PROJECT}.iam.gserviceaccount.com"
+    override_sa = f"override-admin@{FACTORY_PROJECT}.iam.gserviceaccount.com"
+    env_sa = f"env-admin@{FACTORY_PROJECT}.iam.gserviceaccount.com"
+    with pytest.raises(OpsError, match="factory_admin_sa_email"):
+        with factory.connect(_ctx(factory_admin_sa=""), "sa", environ={}):
+            pass
+    # --sa overrides ESMERALDA_FACTORY_HUB_SA which overrides ctx.factory_admin_sa
+    with factory.connect(
+        _ctx(factory_admin_sa=admin_sa), "sa", sa_email=override_sa, environ={scion_hub.SA_VAR: env_sa}
+    ) as client:
+        assert client._auth.service_account == override_sa
+    with factory.connect(
+        _ctx(factory_admin_sa=admin_sa), "sa", environ={scion_hub.SA_VAR: env_sa}
+    ) as client:
+        assert client._auth.service_account == env_sa
+    with factory.connect(_ctx(factory_admin_sa=admin_sa), "sa", environ={}) as client:
+        assert client._auth.service_account == admin_sa
+
+
 def test_resolve_iap_audience_and_choose_auth_backwards_compat():
     assert scion_hub.resolve_iap_audience(
         {scion_hub.IAP_CLIENT_ID_VAR: "a", scion_hub.BROKER_IAP_CLIENT_ID_VAR: "b"}, "explicit"

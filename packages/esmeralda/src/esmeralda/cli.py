@@ -1054,6 +1054,8 @@ def _factory_connect(ctx: Any, args: argparse.Namespace) -> Any:
         kw["iap_audience"] = args.iap_audience
     if getattr(args, "impersonate_sa", None):
         kw["impersonate_sa"] = args.impersonate_sa
+    if getattr(args, "sa", None):
+        kw["sa_email"] = args.sa
     return factory.connect(ctx, args.auth, **kw)
 
 
@@ -1684,6 +1686,11 @@ def _parser() -> argparse.ArgumentParser:
             help="service account to impersonate for --auth iap with gcloud print-identity-token "
             "(default: ESMERALDA_FACTORY_IAP_IMPERSONATE_SA)",
         )
+        f_p.add_argument(
+            "--sa",
+            help="service account email for --auth sa (default: ESMERALDA_FACTORY_HUB_SA, else "
+            "factories/scion-hub output factory_admin_sa_email)",
+        )
         f_p.add_argument("--hub-url", help="hub URL (default: factories/scion-hub output hub_url)")
         f_p.add_argument(
             "--state-repo", help="checkout holding the Terraform state (default: this one, else the main checkout)"
@@ -1762,7 +1769,7 @@ def _parser() -> argparse.ArgumentParser:
         f_p.add_argument("--team", help="team name or Scion project slug (default: every team project in the catalog)")
         if f_p is not f_inspect:
             f_p.add_argument(
-                "--auth", choices=["auto", "iap", "tunnel", "token"], default="auto",
+                "--auth", choices=["auto", "iap", "tunnel", "token", "sa"], default="auto",
                 help="how to reach the hub, as for `factory status` (default: auto)",
             )
             f_p.add_argument(
@@ -1774,6 +1781,11 @@ def _parser() -> argparse.ArgumentParser:
                 "--impersonate-sa",
                 help="service account to impersonate for --auth iap with gcloud print-identity-token "
                 "(default: ESMERALDA_FACTORY_IAP_IMPERSONATE_SA)",
+            )
+            f_p.add_argument(
+                "--sa",
+                help="service account email for --auth sa (default: ESMERALDA_FACTORY_HUB_SA, else "
+                "factories/scion-hub output factory_admin_sa_email)",
             )
             f_p.add_argument("--hub-url", help="hub URL (default: factories/scion-hub output hub_url)")
         f_p.add_argument(

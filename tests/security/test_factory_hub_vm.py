@@ -179,11 +179,36 @@ def test_module_creates_no_network_resources_and_no_iam_on_layer3_identities():
     assert set(dns_records) == {"hub_internal"}
     assert 'type         = "A"' in dns_records["hub_internal"]
     assert "local.internal_tls_enabled" in dns_records["hub_internal"]
-    # The only SA IAM binding targets the module's own zero-privilege transport SA, never a layer-3 SA.
+    # SA IAM bindings target only the module's own zero-privilege SAs (transport, bootstrap_admin), never layer 3.
     sa_bindings = {name: body for (rtype, name), body in resources.items() if rtype == "google_service_account_iam_member"}
-    assert set(sa_bindings) == {"hub_mint_transport_tokens"}
+    assert set(sa_bindings) == {
+        "hub_mint_transport_tokens",
+        "bootstrap_admin_token_creators",
+        "bootstrap_admin_self_sign",
+    }
     assert "google_service_account.transport[0].name" in sa_bindings["hub_mint_transport_tokens"]
     assert '"roles/iam.serviceAccountOpenIdTokenCreator"' in sa_bindings["hub_mint_transport_tokens"]
+    assert "google_service_account.bootstrap_admin.name" in sa_bindings["bootstrap_admin_token_creators"]
+    assert '"roles/iam.serviceAccountTokenCreator"' in sa_bindings["bootstrap_admin_token_creators"]
+    assert "toset(var.iap_members)" in sa_bindings["bootstrap_admin_token_creators"]
+    assert "google_service_account.bootstrap_admin.name" in sa_bindings["bootstrap_admin_self_sign"]
+    assert '"roles/iam.serviceAccountTokenCreator"' in sa_bindings["bootstrap_admin_self_sign"]
+    assert "google_service_account.bootstrap_admin.email" in sa_bindings["bootstrap_admin_self_sign"]
+
+
+def test_bootstrap_admin_sa_is_zero_gcp_privilege_and_auto_provisioned_as_hub_admin():
+    code = _module_code()
+    resources = _resources(code)
+    assert ("google_service_account", "bootstrap_admin") in resources
+    assert "google_project_iam_member" not in {rtype for rtype, _ in resources}
+    iap_access = resources[("google_iap_web_cloud_run_service_iam_member", "bootstrap_admin_access")]
+    assert '"roles/iap.httpsResourceAccessor"' in iap_access
+    assert "google_service_account.bootstrap_admin.email" in iap_access
+    main_tf = _strip_comments((MODULE / "main.tf").read_text())
+    assert "google_service_account.bootstrap_admin.email" in main_tf
+    outputs = {g[0]: b for g, b in _blocks((MODULE / "outputs.tf").read_text(), r'output\s+"([^"]+)"')}
+    assert "factory_admin_sa_email" in outputs
+    assert "google_service_account.bootstrap_admin.email" in outputs["factory_admin_sa_email"]
 
 
 def test_vm_is_private_and_shielded():

@@ -150,6 +150,7 @@ class Context:
     factory_project: str = ""
     vertex_project: str = ""
     governance_project: str = ""
+    factory_admin_sa: str = ""
     reconciler_sa: str = ""
     reconcile_job: str = ""
     region: str = ""
@@ -203,6 +204,7 @@ def load_context(root: Path, env: str, *, state_repo: str | None = None, **overr
     except (OpsError, OSError):
         pass
     governance_project = str(projects.get("governance_project_id") or "")
+    factory_admin_sa = str(hub.get("factory_admin_sa_email") or hub.get("bootstrap_admin_sa_email") or "")
     reconciler_sa = str(reconcile.get("service_account_email") or "")
     if not reconciler_sa and reconcile_enabled and governance_project:
         reconciler_sa = f"sa-factory-reconcile-{env}@{governance_project}.iam.gserviceaccount.com"
@@ -216,6 +218,7 @@ def load_context(root: Path, env: str, *, state_repo: str | None = None, **overr
         # The llm-gateway allows agent projects as model projects; the hub VM uses the CX one.
         vertex_project=str(projects.get("cx_agents_project_id") or ""),
         governance_project=governance_project,
+        factory_admin_sa=factory_admin_sa,
         reconciler_sa=reconciler_sa,
         reconcile_job=reconcile_job,
         region=region,
@@ -483,13 +486,23 @@ def _sync_template(client: HubClient, desired: Desired, pid: str, name: str, fil
 # ------------------------------------------------------------------------------------------
 
 
-def choose_auth(mode: str, environ: dict[str, str], *, iap_audience: str | None = None) -> str:
+def choose_auth(
+    mode: str,
+    environ: dict[str, str],
+    *,
+    iap_audience: str | None = None,
+    sa_email: str | None = None,
+    default_sa: str = "",
+) -> str:
     """``auto``: ``iap`` when an explicit IAP audience, desktop OAuth client, or ``ESMERALDA_FACTORY_IAP_CLIENT_ID``
-    is configured, else ``tunnel`` when a Scion token is, else ``iap`` when the broker IAP client is, else ``sa``."""
+    is configured; ``sa`` when ``--sa`` is passed; else ``tunnel`` when a Scion token is; else ``iap`` when the
+    broker IAP client is; else ``sa`` when ``ESMERALDA_FACTORY_HUB_SA`` or ``factory_admin_sa_email`` is present."""
     if mode != "auto":
         return mode
     if (iap_audience or "").strip():
         return "iap"
+    if (sa_email or "").strip():
+        return "sa"
     if environ.get(scion_hub.OAUTH_CLIENT_ID_VAR) and environ.get(scion_hub.OAUTH_CLIENT_SECRET_VAR):
         return "iap"
     if environ.get(scion_hub.IAP_CLIENT_ID_VAR):
@@ -498,14 +511,14 @@ def choose_auth(mode: str, environ: dict[str, str], *, iap_audience: str | None 
         return "tunnel"
     if environ.get(scion_hub.BROKER_IAP_CLIENT_ID_VAR):
         return "iap"
-    if environ.get(scion_hub.SA_VAR):
+    if environ.get(scion_hub.SA_VAR) or default_sa.strip():
         return "sa"
     raise OpsError(
-        "no way to reach the factory hub: set either "
-        f"{scion_hub.IAP_CLIENT_ID_VAR} (or pass --iap-audience; IAP as you via gcloud), "
-        f"{scion_hub.OAUTH_CLIENT_ID_VAR} + {scion_hub.OAUTH_CLIENT_SECRET_VAR} (IAP as you via desktop OAuth), "
-        f"or {scion_hub.TOKEN_VAR} (a Scion User Access Token, used through an IAP SSH tunnel) "
-        "in the user-local env file ~/.config/esmeralda/env"
+        "no way to reach the factory hub: use --auth sa (headless signJwt via the hub's "
+        "factory_admin_sa_email output or ESMERALDA_FACTORY_HUB_SA), or set "
+        f"{scion_hub.OAUTH_CLIENT_ID_VAR} + {scion_hub.OAUTH_CLIENT_SECRET_VAR} (IAP Desktop OAuth), "
+        f"{scion_hub.IAP_CLIENT_ID_VAR} (with --impersonate-sa), or {scion_hub.TOKEN_VAR} "
+        "(a Scion User Access Token over an IAP SSH tunnel) in ~/.config/esmeralda/env"
     )
 
 
@@ -516,14 +529,18 @@ def connect(
     *,
     iap_audience: str | None = None,
     impersonate_sa: str | None = None,
+    sa_email: str | None = None,
     transport: Any = None,
     environ: dict[str, str] | None = None,
     tunnel: Callable[..., Any] | None = None,
     gcloud_runner: Callable[..., Any] | None = None,
+    sa_credentials: Any = None,
+    sa_http: Any = None,
 ) -> Iterator[HubClient]:
-    """A ``HubClient`` for the chosen ``--auth`` (``transport`` / ``tunnel`` / ``gcloud_runner`` are test seams)."""
+    """A ``HubClient`` for the chosen ``--auth`` (``transport`` / ``tunnel`` / ``gcloud_runner`` /
+    ``sa_credentials`` / ``sa_http`` are test seams)."""
     environ = repo.tool_env() if environ is None else environ
-    mode = choose_auth(auth, environ, iap_audience=iap_audience)
+    mode = choose_auth(auth, environ, iap_audience=iap_audience, sa_email=sa_email, default_sa=ctx.factory_admin_sa)
     if mode in ("tunnel", "token"):
         token = environ.get(scion_hub.TOKEN_VAR, "")
         if not token:
@@ -555,11 +572,19 @@ def connect(
                 audience, impersonate_service_account=impersonate, env=environ, runner=gcloud_runner
             )
     elif mode == "sa":
-        account = environ.get(scion_hub.SA_VAR, "")
+        account = (sa_email or environ.get(scion_hub.SA_VAR) or ctx.factory_admin_sa or "").strip()
         if not account:
-            raise OpsError(f"--auth sa needs {scion_hub.SA_VAR} (the service account the IAP JWT is signed for)")
+            raise OpsError(
+                f"--auth sa needs --sa, {scion_hub.SA_VAR}, or the factories/scion-hub output "
+                "factory_admin_sa_email (deploy factories/scion-hub or pass --state-repo)"
+            )
         ctx.require("hub_url")
-        credentials = scion_hub.ServiceAccountIapAuth(account, scion_hub.iap_jwt_audience(ctx.hub_url))
+        credentials = scion_hub.ServiceAccountIapAuth(
+            account,
+            scion_hub.iap_jwt_audience(ctx.hub_url),
+            credentials=sa_credentials,
+            http=sa_http,
+        )
     else:
         raise OpsError(f"unknown --auth {mode!r} (one of {', '.join(scion_hub.AUTH_MODES)})")
 

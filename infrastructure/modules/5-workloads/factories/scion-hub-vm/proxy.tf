@@ -108,3 +108,36 @@ resource "google_service_account_iam_member" "hub_mint_transport_tokens" {
   role               = "roles/iam.serviceAccountOpenIdTokenCreator"
   member             = "serviceAccount:${var.hub_service_account_email}"
 }
+
+# Dedicated zero-GCP-privilege headless admin SA for `esmeralda factory --auth sa` (bootstrap,
+# status, sync, and `start --role full` with zero browser, OAuth client secret, or Scion token).
+# Included in `server.hub.admin_emails` so Scion auto-provisions it as super-admin on its first
+# IAP request. Holds NO GCP project role — only IAP access on this proxy; only human/group
+# `iap_members` (never agent SAs) plus self-sign (for CI/Cloud Run jobs) may sign JWTs for it.
+resource "google_service_account" "bootstrap_admin" {
+  project      = var.project_id
+  account_id   = local.admin_sa_id
+  display_name = "Scion hub headless admin (${var.hub_name})"
+  description  = "Zero-GCP-privilege headless admin SA for ${local.instance_name} (esmeralda factory --auth sa); holds no GCP project role."
+}
+
+resource "google_iap_web_cloud_run_service_iam_member" "bootstrap_admin_access" {
+  project                = var.project_id
+  location               = var.region
+  cloud_run_service_name = google_cloud_run_v2_service.proxy.name
+  role                   = "roles/iap.httpsResourceAccessor"
+  member                 = "serviceAccount:${google_service_account.bootstrap_admin.email}"
+}
+
+resource "google_service_account_iam_member" "bootstrap_admin_token_creators" {
+  for_each           = toset(var.iap_members)
+  service_account_id = google_service_account.bootstrap_admin.name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = each.value
+}
+
+resource "google_service_account_iam_member" "bootstrap_admin_self_sign" {
+  service_account_id = google_service_account.bootstrap_admin.name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = "serviceAccount:${google_service_account.bootstrap_admin.email}"
+}

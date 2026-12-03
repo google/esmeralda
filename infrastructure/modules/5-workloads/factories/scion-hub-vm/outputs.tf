@@ -44,3 +44,8 @@ output "proxy_image" {
   description = "IAP proxy image digest deployed on Cloud Run."
   value       = local.image_by_digest["proxy"]
 }
+
+output "factory_admin_sa_email" {
+  description = "Zero-GCP-privilege headless admin service account for `esmeralda factory --auth sa` (auto-provisioned as Hub admin via admin_emails)."
+  value       = google_service_account.bootstrap_admin.email
+}

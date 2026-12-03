@@ -374,9 +374,12 @@ class ServiceAccountIapAuth:
         url = ("https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/"
                f"{urllib.parse.quote(self.service_account, safe='@.')}:signJwt")
         client = self.http or httpx.Client(timeout=30)
+        req_headers = {"Authorization": f"Bearer {self._access_token()}"}
+        quota_project = getattr(self.credentials, "quota_project_id", None)
+        if quota_project:
+            req_headers["x-goog-user-project"] = str(quota_project)
         try:
-            response = client.post(url, json={"payload": json.dumps(claims)},
-                                   headers={"Authorization": f"Bearer {self._access_token()}"})
+            response = client.post(url, json={"payload": json.dumps(claims)}, headers=req_headers)
         except httpx.HTTPError as exc:
             raise HubError(f"signJwt for {self.service_account} failed: {type(exc).__name__}") from exc
         if response.status_code != 200:
