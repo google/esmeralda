@@ -47,3 +47,18 @@ output "factory_budget_marker" {
   value       = local.factory_budget_marker
   description = "Text the hourly spend scheduled query puts in its error message when a billed team is over budget (the alert matches it)"
 }
+
+output "factory_issue_outcomes_table_id" {
+  value       = google_bigquery_table.factory_issue_outcomes.table_id
+  description = "BigQuery table of GitHub issue outcomes synced by esmeralda factory outcomes"
+}
+
+output "factory_cost_per_issue_view_id" {
+  value       = google_bigquery_table.vw_factory_cost_per_issue.table_id
+  description = "BigQuery view of agent factory cost per issue across all attempts, role split, cache hit ratio, and resolution outcome"
+}
+
+output "factory_cost_per_issue_monthly_view_id" {
+  value       = google_bigquery_table.vw_factory_cost_per_issue_monthly.table_id
+  description = "BigQuery view of monthly agent factory cost per issue summary (median, p90, effective cost per resolved issue) by billing_team and owner_team"
+}
