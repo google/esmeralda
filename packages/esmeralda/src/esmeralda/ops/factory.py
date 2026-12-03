@@ -55,6 +55,7 @@ TEMPLATE_EXCLUDED_DIRS = ("tests",)
 HARNESS = "gemini-cli"
 LEAD_AGENT = "esmeralda-lead"
 HUB_UNIT = "layer-5-workloads/factories/scion-hub"
+HUB_GKE_UNIT = "layer-5-workloads/factories/scion-hub-gke"
 RECONCILE_UNIT = "layer-5-workloads/factories/scion-reconcile"
 PROJECTS_UNIT = "layer-1-projects"
 DEFAULT_VERTEX_BASE_URL = "http://127.0.0.1:8787"
@@ -160,15 +161,23 @@ class Context:
     vertex_base_url: str = DEFAULT_VERTEX_BASE_URL
     extra_ca_certs: str = DEFAULT_EXTRA_CA_CERTS
     state_repo: str = ""
+    hub_unit: str = HUB_UNIT
 
     def require(self, *names: str) -> None:
         missing = [n for n in names if not getattr(self, n)]
         if missing:
             raise OpsError(
-                f"missing {', '.join(missing)} for {self.env}: deploy {HUB_UNIT} and {PROJECTS_UNIT} (their outputs "
+                f"missing {', '.join(missing)} for {self.env}: deploy {self.hub_unit} and {PROJECTS_UNIT} (their outputs "
                 "are read from the local state, or from the main checkout's for a worktree), or point --state-repo "
                 "at the checkout that holds the state"
             )
+
+
+def _select_hub_unit(integ: dict[str, Any]) -> str:
+    """Use ``factories/scion-hub-gke`` once ``hub.gke.enabled`` is true and ``hub.vm.enabled`` is false."""
+    if bool(integ.get("scion_hub_gke")) and not bool(integ.get("scion_hub_vm")):
+        return HUB_GKE_UNIT
+    return HUB_UNIT
 
 
 def _outputs(root: Path, env: str, unit: str) -> tuple[dict[str, Any], Path]:
@@ -187,12 +196,10 @@ def _outputs(root: Path, env: str, unit: str) -> tuple[dict[str, Any], Path]:
 
 
 def load_context(root: Path, env: str, *, state_repo: str | None = None, **overrides: Any) -> Context:
-    """Context from the ``factories/scion-hub``, ``factories/scion-reconcile`` and ``layer-1-projects``
-    outputs plus ``env.yaml``, then flag overrides."""
+    """Context from the active hub unit (``factories/scion-hub`` or ``factories/scion-hub-gke``),
+    ``factories/scion-reconcile`` and ``layer-1-projects`` outputs plus ``env.yaml``, then flag overrides."""
     source = Path(state_repo).expanduser().resolve() if state_repo else root
-    hub, used = _outputs(source, env, HUB_UNIT)
-    projects, _ = _outputs(source, env, PROJECTS_UNIT)
-    reconcile, _ = _outputs(source, env, RECONCILE_UNIT)
+    integ: dict[str, Any] = {}
     gke_enabled = False
     reconcile_enabled = False
     region = ""
@@ -203,6 +210,10 @@ def load_context(root: Path, env: str, *, state_repo: str | None = None, **overr
         region = repo._hcl_string(repo.env_locals(root, env), "region")
     except (OpsError, OSError):
         pass
+    hub_unit = _select_hub_unit(integ)
+    hub, used = _outputs(source, env, hub_unit)
+    projects, _ = _outputs(source, env, PROJECTS_UNIT)
+    reconcile, _ = _outputs(source, env, RECONCILE_UNIT)
     governance_project = str(projects.get("governance_project_id") or "")
     factory_admin_sa = str(hub.get("factory_admin_sa_email") or hub.get("bootstrap_admin_sa_email") or "")
     reconciler_sa = str(reconcile.get("service_account_email") or "")
@@ -225,6 +236,7 @@ def load_context(root: Path, env: str, *, state_repo: str | None = None, **overr
         gke_enabled=gke_enabled,
         reconcile_enabled=reconcile_enabled,
         state_repo=str(used) if used != root else "",
+        hub_unit=hub_unit,
     )
     for key, value in overrides.items():
         if value not in (None, ""):
@@ -575,8 +587,8 @@ def connect(
         account = (sa_email or environ.get(scion_hub.SA_VAR) or ctx.factory_admin_sa or "").strip()
         if not account:
             raise OpsError(
-                f"--auth sa needs --sa, {scion_hub.SA_VAR}, or the factories/scion-hub output "
-                "factory_admin_sa_email (deploy factories/scion-hub or pass --state-repo)"
+                f"--auth sa needs --sa, {scion_hub.SA_VAR}, or the {ctx.hub_unit} output "
+                f"factory_admin_sa_email (deploy {ctx.hub_unit} or pass --state-repo)"
             )
         ctx.require("hub_url")
         credentials = scion_hub.ServiceAccountIapAuth(

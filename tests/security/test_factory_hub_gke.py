@@ -226,8 +226,81 @@ def test_iap_exposure_is_private_ilb_plus_cloud_run_iap_and_isolated_webhook_rou
     assert 'value = "/api/v1/webhooks/github"' in wh
 
     outputs = (MOD_HUB_GKE / "outputs.tf").read_text()
-    for out_name in ("hub_url", "internal_hub_url", "hub_service_name", "hub_proxy_service_name"):
+    for out_name in (
+        "hub_url",
+        "internal_hub_url",
+        "hub_service_name",
+        "hub_proxy_service_name",
+        "factory_admin_sa_email",
+    ):
         assert f'output "{out_name}"' in outputs, out_name
+
+
+def test_bootstrap_admin_sa_is_zero_gcp_privilege_and_auto_provisioned_as_hub_admin():
+    """Phase 1b (#334) parity: zero-GCP-role headless admin SA for `esmeralda factory --auth sa`."""
+    resources = _resources(MOD_HUB_GKE)
+    rtypes = {rtype for rtype, _ in resources}
+    for forbidden_project_iam in (
+        "google_project_iam_member",
+        "google_project_iam_binding",
+        "google_project_iam_policy",
+    ):
+        assert forbidden_project_iam not in rtypes, forbidden_project_iam
+
+    admin_sa = resources[("google_service_account", "bootstrap_admin")]
+    assert "account_id   = local.admin_sa_id" in admin_sa
+
+    iap_access = resources[("google_iap_web_cloud_run_service_iam_member", "bootstrap_admin_access")]
+    assert "cloud_run_service_name = google_cloud_run_v2_service.proxy.name" in iap_access
+    assert 'role                   = "roles/iap.httpsResourceAccessor"' in iap_access
+    assert '"serviceAccount:${google_service_account.bootstrap_admin.email}"' in iap_access
+
+    # Exact set of SA IAM bindings in the module: WI user, optional transport, and bootstrap_admin only.
+    sa_bindings = {name: body for (rtype, name), body in resources.items() if rtype == "google_service_account_iam_member"}
+    assert set(sa_bindings) == {
+        "hub_workload_identity_user",
+        "hub_mint_transport_tokens",
+        "bootstrap_admin_token_creators",
+        "bootstrap_admin_self_sign",
+    }
+    creators = sa_bindings["bootstrap_admin_token_creators"]
+    assert "for_each           = toset(var.iap_members)" in creators
+    assert "service_account_id = google_service_account.bootstrap_admin.name" in creators
+    assert 'role               = "roles/iam.serviceAccountTokenCreator"' in creators
+    assert "member             = each.value" in creators
+
+    self_sign = sa_bindings["bootstrap_admin_self_sign"]
+    assert "service_account_id = google_service_account.bootstrap_admin.name" in self_sign
+    assert 'role               = "roles/iam.serviceAccountTokenCreator"' in self_sign
+    assert '"serviceAccount:${google_service_account.bootstrap_admin.email}"' in self_sign
+
+    # 30-character GCP SA limit guard and auto-provisioning via server.hub.admin_emails.
+    main_tf = _strip_comments((MOD_HUB_GKE / "main.tf").read_text())
+    assert 'length("${local.instance_name}-admin") <= 30' in main_tf
+    assert "google_service_account.bootstrap_admin.email" in main_tf
+    assert re.search(
+        r"admin_emails\s*=\s*distinct\(concat\([\s\S]*?google_service_account\.bootstrap_admin\.email",
+        main_tf,
+    )
+
+    outputs = {g[0]: b for g, b in _tf_blocks((MOD_HUB_GKE / "outputs.tf").read_text(), r'output\s+"([^"]+)"')}
+    assert "factory_admin_sa_email" in outputs
+    assert "google_service_account.bootstrap_admin.email" in outputs["factory_admin_sa_email"]
+
+
+def test_trusted_proxies_excludes_gke_pods_cidr_and_documents_tls_policy():
+    """Never trust GKE Pods CIDR (prevents agent Pods from forging X-Forwarded-Proto: https on :8080)."""
+    for env in ENVS:
+        code = _strip_comments((LIVE / env / UNIT).read_text())
+        assert "pods_cidr" not in code, f"{env}: trusted_proxies must not include gke.pods_cidr"
+        assert "local.scion.subnet_cidr" in code
+
+    readme = (MOD_HUB_GKE / "README.md").read_text()
+    for token in ("transport_not_confidential", "CheckHubTransport", "checkAgentHubEndpoint", ":8443"):
+        assert token in readme, f"README.md missing v0.4.0-preview.5 TLS finding {token!r}"
+
+    variables = _variables(MOD_HUB_GKE)
+    assert "^https?://" in variables["agent_endpoint_override"]
 
 
 # ── Module: zero secrets in manifests, ConfigMaps, or Terraform state ─────────

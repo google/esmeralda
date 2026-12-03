@@ -242,7 +242,7 @@ variable "iap_programmatic_clients" {
 }
 
 variable "trusted_proxies" {
-  description = "CIDR ranges or IP addresses trusted for X-Forwarded-* headers (typically the factory subnet CIDR for the Cloud Run IAP proxy and the GKE Pods CIDR)."
+  description = "CIDR ranges or IP addresses trusted for X-Forwarded-* headers (the factory subnet CIDR for the Cloud Run IAP proxy, plus loopback 127.0.0.1/32 and ::1/128 when an in-pod TLS terminator is added). Never include the GKE Pods CIDR so untrusted agent Pods cannot forge X-Forwarded-Proto: https."
   type        = list(string)
   default     = []
 
@@ -253,7 +253,7 @@ variable "trusted_proxies" {
 }
 
 variable "agent_endpoint_override" {
-  description = "Optional explicit server.hub.agent_endpoint URL. When empty, defaults to the in-cluster Service URL http://scion-hub.<system_namespace>.svc.cluster.local:<hub_port> so GKE agent Pods talk directly to the Hub without an IAP hop."
+  description = "Optional explicit server.hub.agent_endpoint URL (set to an https:// URL such as https://scion-hub.<system_namespace>.svc.cluster.local:8443 once fronted by an internal TLS terminator; Scion v0.4.0-preview.5 rejects plaintext non-loopback endpoints on the kubernetes runtime). Defaults to local.internal_hub_url when empty."
   type        = string
   default     = ""
 

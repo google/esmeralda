@@ -39,6 +39,11 @@ locals {
     ? "${local.instance_name}-xport"
     : "scion-hub-${substr(var.hub_name, 0, 9)}-${substr(sha256(var.hub_name), 0, 4)}-xport"
   )
+  admin_sa_id = (
+    length("${local.instance_name}-admin") <= 30
+    ? "${local.instance_name}-admin"
+    : "scion-hub-${substr(var.hub_name, 0, 9)}-${substr(sha256(var.hub_name), 0, 4)}-admin"
+  )
 
   # Deterministic Cloud Run IAP audience and public HTTPS URL (no two-step bootstrap).
   iap_audience     = "/projects/${data.google_project.factory.number}/locations/${var.region}/services/${local.proxy_service}"
@@ -46,7 +51,10 @@ locals {
   internal_hub_url = "http://scion-hub.${var.system_namespace}.svc.cluster.local:${var.hub_port}"
   agent_endpoint   = var.agent_endpoint_override != "" ? var.agent_endpoint_override : local.internal_hub_url
 
-  admin_emails = [for m in var.iap_members : trimprefix(m, "user:") if startswith(m, "user:")]
+  admin_emails = distinct(concat(
+    [for m in var.iap_members : trimprefix(m, "user:") if startswith(m, "user:")],
+    [google_service_account.bootstrap_admin.email],
+  ))
 
   is_cloudsql        = var.hub_storage_mode == "cloudsql"
   effective_replicas = local.is_cloudsql ? var.hub_replicas : 1

@@ -18,7 +18,7 @@ output "hub_url" {
 }
 
 output "internal_hub_url" {
-  description = "In-cluster ClusterIP URL for scion-broker and GKE agent Pod callbacks (zero IAP hop)."
+  description = "In-cluster ClusterIP HTTP URL of the Scion Hub (plain :8080; note Scion v0.4.0-preview.5 requires an HTTPS TLS terminator for remote broker register/join/control-channel/conduit and Kubernetes agent callbacks)."
   value       = local.internal_hub_url
 }
 
@@ -75,4 +75,9 @@ output "proxy_image" {
 output "webhook_route_name" {
   description = "Name of the optional isolated POST /api/v1/webhooks/github HTTPRoute (empty when disabled)."
   value       = var.webhook_gateway_name != "" ? "scion-hub-github-webhook" : ""
+}
+
+output "factory_admin_sa_email" {
+  description = "Zero-GCP-privilege headless admin service account for `esmeralda factory --auth sa` (auto-provisioned as Hub admin via admin_emails)."
+  value       = google_service_account.bootstrap_admin.email
 }

@@ -37,9 +37,11 @@ locals {
   broker_iap_client_id = trimspace(get_env("ESMERALDA_FACTORY_BROKER_IAP_CLIENT_ID", ""))
   programmatic_clients = distinct(compact([local.hub_oauth_client_id, local.broker_iap_client_id]))
 
+  # Trust X-Forwarded-* only from the factory subnet (Cloud Run IAP proxy Direct VPC egress /
+  # GKE node SNAT). Never include local.gke.pods_cidr so untrusted agent Pods cannot spoof
+  # X-Forwarded-Proto: https on the plaintext :8080 listener.
   trusted_proxies = compact([
     try(local.scion.subnet_cidr, ""),
-    try(local.gke.pods_cidr, ""),
   ])
 }
 
