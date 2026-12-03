@@ -76,6 +76,24 @@ locals {
     } : {},
   )
 
+  # Broker-level telemetry defaults matching scion-hub-vm/converge.sh: agents export to Cloud
+  # Logging, Monitoring, and Trace in the factory project with prompts excluded. Billing remains
+  # exclusively gateway-emitted (esmeralda.usage in BigQuery).
+  broker_telemetry = {
+    enabled = true
+    cloud = {
+      enabled        = true
+      provider       = "gcp"
+      gcp_project_id = var.project_id
+      cloud_logging  = var.broker_cloud_logging
+    }
+    filter = {
+      events = {
+        exclude = ["agent.user.prompt"]
+      }
+    }
+  }
+
   broker_settings = merge(
     {
       schema_version = "1"
@@ -92,6 +110,7 @@ locals {
         remote = local.broker_profile_gke
       }
     },
+    var.agent_telemetry ? { telemetry = local.broker_telemetry } : {},
     var.agent_image_registry != "" ? { image_registry = var.agent_image_registry } : {},
   )
 
@@ -120,10 +139,8 @@ locals {
     var.agent_image_registry != "" ? [{ name = "SCION_IMAGE_REGISTRY", value = var.agent_image_registry }] : [],
     var.hub_endpoint != "" ? [{ name = "SCION_SERVER_RUNTIMEBROKER_HUBENDPOINT", value = var.hub_endpoint }] : [],
     local.has_internal_ca ? [{ name = "SSL_CERT_DIR", value = "/etc/ssl/certs:/etc/esmeralda" }] : [],
-    var.broker_cloud_logging ? [
-      { name = "SCION_CLOUD_LOGGING", value = "true" },
-      { name = "SCION_GCP_PROJECT_ID", value = var.project_id },
-    ] : [],
+    var.broker_cloud_logging ? [{ name = "SCION_CLOUD_LOGGING", value = "true" }] : [],
+    var.broker_cloud_logging || var.agent_telemetry ? [{ name = "SCION_GCP_PROJECT_ID", value = var.project_id }] : [],
     var.broker_transport_mode != "" ? [{ name = "SCION_TRANSPORT_MODE", value = var.broker_transport_mode }] : [],
     var.broker_transport_audience != "" ? [{ name = "SCION_TRANSPORT_AUDIENCE", value = var.broker_transport_audience }] : [],
   )

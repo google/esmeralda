@@ -173,6 +173,14 @@ uv run --frozen esmeralda factory outcomes --env dev --repo google/esmeralda --d
 uv run --frozen esmeralda factory outcomes --env dev --repo google/esmeralda --fork-repo <owner>/esmeralda
 ```
 
+### Scion telemetry and OTel attribute parity
+
+**Chargeback vs. observability.** The gateways (`llm-gateway` and Envoy) remain the sole authoritative emitters of billing records (`esmeralda.usage` in BigQuery). Scion's built-in telemetry pipeline (`sciontool` forwarding OTLP to Cloud Logging, Cloud Monitoring, and Cloud Trace in the factory project, powering the Hub UI's **Logs** and **Metrics** tabs) is for operational observability and debugging only, never billing.
+
+Both runtimes configure identical GCP telemetry defaults in `settings.yaml` when `agent_telemetry` is enabled (the default): `scion-hub-vm` (`converge.sh`) for VM agents and `scion-gke-k8s` (`broker.tf`) for GKE broker-managed agents both enable `telemetry.cloud.provider = gcp` targeting the factory project (`SCION_GCP_PROJECT_ID`) while excluding `agent.user.prompt` so prompts are never exported.
+
+Inside the harness container, [`apps/harnesses/scion-gemini-cli/entrypoint-wrapper.sh`](../../../apps/harnesses/scion-gemini-cli/entrypoint-wrapper.sh) exports validated, non-empty `RunContext` fields (including fields inherited through `ESMERALDA_ROOT_CONTEXT` on child runs) into `OTEL_RESOURCE_ATTRIBUTES` before `exec`ing the harness: `esmeralda.agent`, `esmeralda.billed_team`, `esmeralda.run_id`, `esmeralda.root_run_id`, `esmeralda.parent_run_id`, `esmeralda.origin`, and `esmeralda.issue`. Values are percent-encoded per the OTel specification and merged with any pre-existing `OTEL_RESOURCE_ATTRIBUTES`. High-cardinality user identifiers (`initiated_by`), Scion-owned identity keys (`scion.*`), and keys containing forbidden Cloud Monitoring dimension substrings (such as `conversation`; `esmeralda.run_id` already carries the run/conversation id) are intentionally omitted. When `SCION_TELEMETRY_CLOUD_PROVIDER=gcp` and `OTEL_METRICS_EXPORTER` is unset, the wrapper also sets `OTEL_METRICS_EXPORTER=none` so harness-native metrics (whose default Node.js host/process resource dimensions sit outside Scion's Cloud Monitoring allowlist) do not interfere while `sciontool` continues deriving canonical `gen_ai.api.calls` and `scion.usage.tokens` from OTLP log events.
+
 ### Turning the integration on (`integrations` in `env.yaml`)
 
 One switch per environment, shaped like `gateways.enabled`: the integration is on when `"scion"` is listed in `integrations.enabled` in `infrastructure/live/<env>/env.yaml` (`prd` ships with `enabled = []`). The `scion` block keeps the same shape in every environment:
@@ -339,7 +347,7 @@ All Scion integration components ship with offline unit tests that require no li
 uv run --frozen pytest apps/harnesses/scion-gemini-cli/test_llm_gateway_proxy.py
 uv run --frozen pytest integrations/scion/mcp/test_mcp_oidc_proxy.py
 uv run --frozen pytest integrations/scion/triggers/validate_triggers.py
-uv run --frozen --package esmeralda --extra dev pytest tests/security/test_factory_identities.py tests/security/test_factory_reconcile_unit.py tests/security/test_factory_gke.py tests/security/test_factory_envoy_mcp.py
+uv run --frozen --package esmeralda --extra dev pytest tests/security/test_factory_identities.py tests/security/test_factory_reconcile_unit.py tests/security/test_factory_gke.py tests/security/test_factory_envoy_mcp.py tests/security/test_factory_telemetry.py
 uv run --frozen --package esmeralda --extra dev pytest packages/esmeralda/tests/test_factory.py packages/esmeralda/tests/test_factory_bootstrap.py packages/esmeralda/tests/test_verify_factory.py
 uv run --frozen --package esmeralda --extra dev pytest packages/esmeralda/tests/test_factory_reconcile.py packages/esmeralda/tests/test_factory_reconcile_scheduled.py packages/esmeralda/tests/test_factory_outcomes.py
 uv run --frozen --package esmeralda --extra dev pytest tests/governance/test_factory_hourly_cost.py tests/governance/test_factory_cost_per_issue.py

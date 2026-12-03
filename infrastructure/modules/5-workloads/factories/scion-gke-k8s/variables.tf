@@ -231,3 +231,9 @@ variable "broker_cloud_logging" {
   type        = bool
   default     = true
 }
+
+variable "agent_telemetry" {
+  description = "Enable broker-level GCP telemetry defaults in settings.yaml (Cloud Logging, Monitoring, and Trace in var.project_id, excluding agent.user.prompt) for parity with the VM hub."
+  type        = bool
+  default     = true
+}

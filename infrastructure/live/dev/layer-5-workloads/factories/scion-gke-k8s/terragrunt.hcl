@@ -155,4 +155,5 @@ inputs = {
   )
   broker_transport_mode     = try(local.gke.broker_transport_mode, "")
   broker_transport_audience = try(local.gke.broker_transport_mode, "") != "" ? local.broker_iap_client_id : ""
+  agent_telemetry           = try(local.gke.agent_telemetry, try(local.scion.hub.vm.agent_telemetry, true))
 }
