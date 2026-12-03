@@ -504,11 +504,23 @@ def apply_unit(
     unit: str,
     *,
     allow_destroy: bool = False,
+    allow_local_state: bool = False,
     timeout: float = 900.0,
     directory: Path | None = None,
 ) -> dict[str, Any]:
-    """Plans ``unit`` to a planfile first, enforces the destroy guard, and applies the saved planfile."""
+    """Plans ``unit`` to a planfile first, enforces the destroy guard, and applies the saved planfile.
+
+    Before planning, the local-state guard refuses (exit 2, no Terragrunt call) any unit other than
+    ``shared/layer-0-cicd`` while ``env`` uses the local backend although Layer 0 already exports
+    ``tfstate_bucket_name``, unless ``allow_local_state`` is set.
+    """
     resolved, directory = locate_unit(root, env, unit, directory=directory)
+    if not allow_local_state:
+        from esmeralda.ops import state
+
+        refusal = state.local_state_refusal(root, env, resolved)
+        if refusal:
+            return refusal
     planned = plan_unit(root, env, resolved, timeout=timeout, directory=directory)
     counts = planned.get("counts") or {}
     destroy_count = int(counts.get("destroy", 0)) + int(counts.get("replace", 0))

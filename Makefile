@@ -33,9 +33,13 @@ CICD_FLAG = $(if $(CICD_DIR),--cicd-dir $(CICD_DIR))
 BUILD_TAG ?= dev-latest
 BUILD_FLAGS = --tag $(BUILD_TAG) $(CICD_FLAG)
 
-# Deploys: ALLOW_DESTROY=1 permits destroy/replace plans (the destroy guard of `esmeralda apply`, per unit)
+# Deploys: ALLOW_DESTROY=1 permits destroy/replace plans (the destroy guard of `esmeralda apply`, per unit);
+# ALLOW_LOCAL_STATE=1 permits applying units other than layer 0 with local state after layer 0 created the
+# GCS state bucket (the local-state guard; migrate with `esmeralda state migrate` instead)
 ALLOW_DESTROY ?=
-DEPLOY_FLAGS = --env $(ENV) $(if $(filter 1 true,$(ALLOW_DESTROY)),--allow-destroy,) $(CICD_FLAG)
+ALLOW_LOCAL_STATE ?=
+GUARD_FLAGS = $(if $(filter 1 true,$(ALLOW_DESTROY)),--allow-destroy,) $(if $(filter 1 true,$(ALLOW_LOCAL_STATE)),--allow-local-state,)
+DEPLOY_FLAGS = --env $(ENV) $(GUARD_FLAGS) $(CICD_FLAG)
 
 # Promotion (make promote VERSION=vX.Y.Z SOURCE=dev-<sha> [VERIFIED=YYYY-MM-DD]): see "Releases" below
 VERSION ?=
@@ -326,7 +330,7 @@ TARGET_NAME ?=
 status: ## Show git branch/SHA, active worktrees, local state units, image tags/digests, and deployed outputs: ENV=<env>
 	@uv run esmeralda status --env $(ENV)
 
-doctor: ## Workstation preflight check (Python, tools, billing env var, ADC token, uv.lock, local states): ENV=<env>
+doctor: ## Workstation preflight check (Python, tools, billing env var, ADC token, uv.lock, local states, state backend): ENV=<env>
 	@uv run esmeralda doctor --env $(ENV)
 
 units: ## List Terragrunt units, layer, dependencies, enabled/excluded status, and local state presence: ENV=<env>
@@ -335,8 +339,8 @@ units: ## List Terragrunt units, layer, dependencies, enabled/excluded status, a
 plan: ## Run read-only terragrunt plan on a unit (or --all) and print a compact summary: [UNIT=<unit>] ENV=<env>
 	@uv run esmeralda plan $(or $(UNIT),--all) --env $(ENV)
 
-apply: ## Plan a unit to a planfile, enforce the destroy guard, and apply the saved planfile: UNIT=<unit> ENV=<env> [ALLOW_DESTROY=1]
-	@uv run esmeralda apply $(UNIT) --env $(ENV) $(if $(filter 1 true,$(ALLOW_DESTROY)),--allow-destroy,)
+apply: ## Plan a unit to a planfile, enforce the destroy and local-state guards, and apply the saved planfile: UNIT=<unit> ENV=<env> [ALLOW_DESTROY=1] [ALLOW_LOCAL_STATE=1]
+	@uv run esmeralda apply $(UNIT) --env $(ENV) $(GUARD_FLAGS)
 
 verify: ## Run gateway conformance probes and remote specialist + orchestrator queries: ENV=<env>
 	@uv run esmeralda verify --env $(ENV)

@@ -200,6 +200,8 @@ uv run esmeralda destroy --env dev --confirm dev     # layers 5 -> 1, never laye
 
 `--dry-run` plans each unit against the deployed outputs of the units it depends on. On a fresh environment it can only plan layers 0 and 1, so deploy the first time layer by layer: `esmeralda deploy` plans every unit before applying it.
 
+Layer 0 creates a GCS bucket for Terraform state. Once it exists, `apply` and `deploy` stop on local state for every other unit and print the `esmeralda state migrate --bucket <bucket> --write-env` command to run first (`esmeralda doctor` shows it too); see [Remote Terraform state](docs/src/1-platform-foundations/01-projects-and-finops.md#flow-a-zero-to-one-bootstrap-layer-0-bucket).
+
 Coding agents can also inspect the workspace directly via the read-only MCP server:
 
 ```bash
