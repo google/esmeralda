@@ -1,0 +1,24 @@
+# catalog/external/clouds/example-cloud-payments-installments.yaml
+# EXAMPLE ONLY (example: true): a workload on another cloud, verified at the gateway by its OIDC
+# (issuer, subject) through workload identity federation. Not compiled into enforcement until a
+# non-example target lists it under callers. Owned by platform + security.
+schema: esmeralda.catalog
+schema_version: 1
+
+teams:
+  payments-partner:
+    description: Synthetic payments partner offering installment plans at checkout, running on another cloud.
+    cost_centers: [cc-payments-partner-example]
+    country: BR
+    external: true
+    example: true
+
+callers:
+  aws-installments-agent:
+    team: payments-partner
+    description: Payments partner's installments agent on another cloud (federated identity).
+    identity:
+      type: federated
+      issuer: https://oidc.example.com
+      subject: example-installments-role
+    example: true

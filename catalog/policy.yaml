@@ -20,6 +20,13 @@ policy:
   verify:
     catalog_drift: warn
 
+  # Agent factory (factory agents declared in teams/<team>/factory/<agent>.yaml): off by default, so
+  # their service accounts, llm-gateway callers and principal_teams rows compile only in the
+  # environments that turn it on (environments/<env>.yaml `policy: { factory: { enabled: true } }`,
+  # exactly when infrastructure/live/<env>/env.yaml integrations.enabled contains "scion").
+  factory:
+    enabled: false
+
   # Applied to every target that leaves the field unset (resolved view only; the Terraform
   # catalog map only carries what targets set explicitly).
   defaults:
@@ -33,9 +40,9 @@ policy:
 
   # Usage-event `dimensions` keys: a key is accepted only if it is registered here.
   dimensions:
-    loan_product:
-      description: Mortgage product the request is about.
-      values: [fixed-30, fixed-15, arm-5-1]
+    support_category:
+      description: Online store support category the request is about.
+      values: [order-status, returns-refunds, warranty, shipping, general-faq]
 
   # Agent Gateway per-target roles/iap.egressor lists (compiled into catalog/.resolved/<env>.json
   # `iap_egress`). Each caller of an mcp/a2a target is listed by its identity: an agent caller by its

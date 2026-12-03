@@ -56,7 +56,7 @@ def _clean_env(monkeypatch):
         "USER_CREDENTIAL_HEADER",
     ):
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("AGENT_NAME", "ai_coe_mortgage_specialist")
+    monkeypatch.setenv("AGENT_NAME", "order_ops_specialist")
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "test-project")
     yield
     auth.clear_cache()
@@ -78,7 +78,7 @@ def test_delegated_context_and_spiffe_id(monkeypatch, tmp_path):
     assert auth_manager.spiffe_id() == spiffe_uri
 
     ctx = SimpleNamespace(
-        session=SimpleNamespace(id="sess-42", user_id="underwriter@example.com", state={}),
+        session=SimpleNamespace(id="sess-42", user_id="support.agent@example.com", state={}),
     )
     delegated = auth_manager.delegated_context(
         ctx,
@@ -86,11 +86,11 @@ def test_delegated_context_and_spiffe_id(monkeypatch, tmp_path):
         scopes=["https://www.googleapis.com/auth/drive.readonly"],
     )
     assert delegated.is_delegated is True
-    assert delegated.user_identity == "underwriter@example.com"
+    assert delegated.user_identity == "support.agent@example.com"
     assert delegated.agent_spiffe_id == spiffe_uri
     assert delegated.auth_provider == "projects/p/locations/global/authProviders/dms-oauth"
     assert delegated.scopes == ("https://www.googleapis.com/auth/drive.readonly",)
-    assert delegated.to_dict()["user_identity"] == "underwriter@example.com"
+    assert delegated.to_dict()["user_identity"] == "support.agent@example.com"
 
     # Workload X.509 certificate fallback when AGENT_SPIFFE_ID is not set
     monkeypatch.delenv("AGENT_SPIFFE_ID")
@@ -142,9 +142,9 @@ def test_resolve_user_token_acquires_3lo_token_from_auth_manager(monkeypatch):
     )
 
     ctx = SimpleNamespace(
-        session=SimpleNamespace(id="sess-100", user_id="julian.underwriter@example.com", state={}),
+        session=SimpleNamespace(id="sess-100", user_id="camila.rocha@example.com", state={}),
     )
-    provider = "projects/test-gov/locations/global/authProviders/legacy-dms-3lo"
+    provider = "projects/test-gov/locations/global/authProviders/knowledge-base-3lo"
     token = auth_manager.resolve_user_token(
         ctx,
         auth_provider=provider,
@@ -156,7 +156,7 @@ def test_resolve_user_token_acquires_3lo_token_from_auth_manager(monkeypatch):
     assert captured["headers"]["authorization"] == "Bearer agent-runtime-access-token"
     assert captured["headers"]["x-agent-spiffe-id"] == spiffe_uri
     assert captured["body"] == {
-        "userId": "julian.underwriter@example.com",
+        "userId": "camila.rocha@example.com",
         "sessionId": "sess-100",
         "scopes": ["dms.read"],
         "agentSpiffeId": spiffe_uri,
@@ -181,22 +181,22 @@ def test_mcp_headers_for_attaches_delegated_user_token_and_spiffe_id(monkeypatch
     )
 
     ctx = SimpleNamespace(user_id="analyst@example.com", state={})
-    monkeypatch.setenv("ESMERALDA_USER_CREDENTIAL_TARGETS", '{"legacy-dms.esmeralda.internal": "X-Dms-User"}')
+    monkeypatch.setenv("ESMERALDA_USER_CREDENTIAL_TARGETS", '{"knowledge-base.esmeralda.internal": "X-Dms-User"}')
     headers = mcp.headers_for(
-        "https://legacy-dms.esmeralda.internal/mcp",
+        "https://knowledge-base.esmeralda.internal/mcp",
         ctx,
         auth_provider="projects/p/locations/global/authProviders/dms-3lo",
     )
 
-    assert headers["Authorization"] == "Bearer id-token-for-https://legacy-dms.esmeralda.internal"
+    assert headers["Authorization"] == "Bearer id-token-for-https://knowledge-base.esmeralda.internal"
     assert headers["X-Dms-User"] == "3lo-delegated-tok"
     assert headers["X-Agent-Spiffe-Id"] == spiffe_uri
-    assert headers["X-API-Key"] == "ai_coe_mortgage_specialist"
+    assert headers["X-API-Key"] == "order_ops_specialist"
 
     # A host that isn't listed gets nothing, and Auth Manager isn't even called for it.
     monkeypatch.setattr(auth_manager, "acquire_token", lambda *a, **kw: pytest.fail("Auth Manager called"))
     other = mcp.headers_for(
-        "https://corporate-email.esmeralda.internal/mcp",
+        "https://notifications.esmeralda.internal/mcp",
         ctx,
         auth_provider="projects/p/locations/global/authProviders/dms-3lo",
     )
@@ -211,7 +211,7 @@ def test_mcp_headers_for_attaches_delegated_user_token_and_spiffe_id(monkeypatch
 def test_mcp_authz_fails_closed_when_enforced_and_token_missing(monkeypatch):
     monkeypatch.setenv("MCP_ENFORCE_USER_AUTH", "true")
     with pytest.raises(mcp_authz.AuthorizationError) as exc_info:
-        mcp_authz.verify_request({"X-API-Key": "ai_coe_mortgage_specialist"})
+        mcp_authz.verify_request({"X-API-Key": "order_ops_specialist"})
     assert exc_info.value.status_code == 401
     assert "X-User-Token" in str(exc_info.value)
 

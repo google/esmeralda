@@ -142,3 +142,101 @@ variable "cx_agents_vertex_service_agent" {
   type        = string
 }
 
+
+# Optional agent factory project (env.yaml integrations.enabled contains "scion")
+variable "enable_agent_factory" {
+  description = "Attach the optional agent factory project (layer 1) to the Shared VPC and create its subnet, subnet IAM and hub firewall rule"
+  type        = bool
+  default     = false
+}
+
+variable "factory_project_id" {
+  description = "The agent factory project ID (layer-1 output factory_project_id). Required when enable_agent_factory is true"
+  type        = string
+  default     = ""
+}
+
+variable "factory_run_service_agent" {
+  description = "The Cloud Run Service Agent email of the agent factory project (layer-1 output). Gets compute.networkUser on the factory subnet for the hub proxy's Direct VPC egress"
+  type        = string
+  default     = ""
+}
+
+variable "factory_subnet_cidr" {
+  description = "IP range of the agent factory subnet; must not overlap any other subnet, PSC or peering range of the Shared VPC"
+  type        = string
+  default     = "10.14.0.0/24"
+}
+
+variable "factory_hub_tag" {
+  description = "Network tag of the agent factory's hub VM; the firewall rule lets the factory subnet (the Cloud Run proxy's Direct VPC egress) reach it on tcp:8080"
+  type        = string
+  default     = "factory-hub"
+}
+
+variable "factory_runtime" {
+  description = "Agent factory runtime (env.yaml integrations.scion.runtime): \"vm\" (single-node hub, the only wired path) or \"gke\" (not wired yet: fails the plan when enable_agent_factory is true)."
+  type        = string
+  default     = "vm"
+
+  validation {
+    condition     = contains(["vm", "gke"], var.factory_runtime)
+    error_message = "factory_runtime must be \"vm\" or \"gke\"."
+  }
+}
+
+variable "enable_factory_gke" {
+  description = "Enable Phase 3A GKE Shared VPC networking on the factory subnet (secondary Pods/Services ranges, GKE service-agent IAM bindings, and control-plane/node firewall rules; no SWP or Agent Gateway). Off by default."
+  type        = bool
+  default     = false
+}
+
+variable "factory_gke_service_agent" {
+  description = "Optional GKE service agent email of the factory project (layer-1 output factory_gke_service_agent). When empty and enable_factory_gke is true, derived from the factory project number."
+  type        = string
+  default     = ""
+}
+
+variable "factory_gke_pods_cidr" {
+  description = "Secondary IPv4 CIDR range on sb-esmeralda-factory for GKE Pods (lean /22 default for dev; expandable e.g. /20 for prd). Must not overlap any VPC subnet, peering, or PSC range."
+  type        = string
+  default     = "10.140.0.0/22"
+
+  validation {
+    condition     = can(cidrhost(var.factory_gke_pods_cidr, 0))
+    error_message = "factory_gke_pods_cidr must be a valid IPv4 CIDR block."
+  }
+}
+
+variable "factory_gke_services_cidr" {
+  description = "Secondary IPv4 CIDR range on sb-esmeralda-factory for GKE Services (lean /26 default for dev; expandable e.g. /24 for prd). Must not overlap any VPC subnet, peering, or PSC range."
+  type        = string
+  default     = "10.140.4.0/26"
+
+  validation {
+    condition     = can(cidrhost(var.factory_gke_services_cidr, 0))
+    error_message = "factory_gke_services_cidr must be a valid IPv4 CIDR block."
+  }
+}
+
+variable "factory_gke_master_cidr" {
+  description = "/28 IPv4 CIDR block for the private GKE control plane peering range; used by host-project firewall rules permitting control-plane traffic to GKE nodes."
+  type        = string
+  default     = "172.16.14.0/28"
+
+  validation {
+    condition     = can(cidrhost(var.factory_gke_master_cidr, 0)) && endswith(var.factory_gke_master_cidr, "/28")
+    error_message = "factory_gke_master_cidr must be a valid /28 IPv4 CIDR block."
+  }
+}
+
+variable "factory_gke_node_tag" {
+  description = "Network tag applied to factory GKE nodes so Shared VPC firewall rules scope strictly to the factory cluster."
+  type        = string
+  default     = "factory-gke-node"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]{0,61}[a-z0-9]$", var.factory_gke_node_tag))
+    error_message = "factory_gke_node_tag must be a valid GCE network tag (lowercase alphanumeric and hyphens)."
+  }
+}

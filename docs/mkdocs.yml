@@ -131,7 +131,13 @@ nav:
     - "5.3 Unified Observability & Chargeback": 5-multi-cloud/03-unified-observability-and-chargeback.md
     - "5.4 Bringing an Agent from Another Cloud": 5-multi-cloud/04-bringing-an-agent-from-another-cloud.md
     - "5.5 Status & Roadmap": 5-multi-cloud/05-status-and-roadmap.md
-  - "6. Reference & Contributing":
-    - "6.1 Make Targets": reference/make-targets.md
-    - "6.2 Contributing Guide": contributing.md
-    - "6.3 Code of Conduct": code-of-conduct.md
+  - "6. Integrations & Agent Factory":
+    - "6.1 Governed Agent Factory (Scion)": 5-integrations/scion-factory.md
+    - "6.2 Scion-on-VM Bootstrap Runbook": 5-integrations/scion-bootstrap-runbook.md
+    - "6.3 Governed GitHub MCP Server": 5-integrations/github-mcp.md
+  - "Workshops":
+    - "Build & Register an MCP Server": workshops/build-an-mcp-server.md
+  - "7. Reference & Contributing":
+    - "7.1 Make Targets": reference/make-targets.md
+    - "7.2 Contributing Guide": contributing.md
+    - "7.3 Code of Conduct": code-of-conduct.md

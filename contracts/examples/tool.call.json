@@ -7,7 +7,7 @@
   "span_id": "b7ad6b7169203331",
   "source": "workload",
   "workload": {
-    "name": "ai-coe-mortgage-specialist",
+    "name": "order-ops-specialist",
     "team": "ai-coe",
     "runtime": "agent_engine",
     "framework": "adk",
@@ -15,16 +15,16 @@
   },
   "caller": {
     "verified": false,
-    "declared": {"project_id": "example-cx-project", "agent_name": "cx_mortgage_orchestrator"}
+    "declared": {"project_id": "example-cx-project", "agent_name": "support_assistant"}
   },
   "gen_ai": {
     "operation.name": "execute_tool",
-    "agent.name": "mortgage_specialist",
-    "conversation.id": "session-julian-sterling-001"
+    "agent.name": "order_ops_specialist",
+    "conversation.id": "session-ord-2026-4102"
   },
   "tool": {
-    "name": "verify_income",
-    "server": "income-verification",
+    "name": "get_order",
+    "server": "orders",
     "call_id": "call-7f3a",
     "status": "ok",
     "duration_ms": 218.4

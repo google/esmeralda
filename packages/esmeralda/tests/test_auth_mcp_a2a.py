@@ -62,7 +62,7 @@ def minted(monkeypatch):
 
 
 def test_audience_and_local():
-    assert auth.audience_for("https://legacy-dms.esmeralda.internal/mcp") == "https://legacy-dms.esmeralda.internal"
+    assert auth.audience_for("https://knowledge-base.esmeralda.internal/mcp") == "https://knowledge-base.esmeralda.internal"
     assert auth.audience_for("http://localhost:8003/mcp") == "http://localhost:8003"
     assert auth.is_local("http://localhost:8003/mcp") and auth.is_local("http://127.0.0.1:1")
     assert not auth.is_local("https://x.esmeralda.internal")
@@ -130,8 +130,8 @@ def test_runtime_id_tokens_are_requested_unbound(monkeypatch):
         return "unbound-credentials"
 
     monkeypatch.setattr(id_token, "fetch_id_token_credentials", fetch)
-    assert auth._new_credentials("https://legacy-dms.esmeralda.internal", "") == "unbound-credentials"
-    assert calls == [("https://legacy-dms.esmeralda.internal", False)]
+    assert auth._new_credentials("https://knowledge-base.esmeralda.internal", "") == "unbound-credentials"
+    assert calls == [("https://knowledge-base.esmeralda.internal", False)]
 
 
 def test_runtime_id_tokens_with_a_google_auth_without_binding(monkeypatch):
@@ -234,7 +234,7 @@ def test_new_access_credentials_impersonates(monkeypatch):
         ("https://SPECIALIST.esmeralda.internal./v1", "access"),  # case and trailing dot
         ("https://other-agent.esmeralda.internal:443", "access"),  # listed with spaces
         ("https://us-central1-aiplatform.googleapis.com/v1beta1/x", "access"),
-        ("https://legacy-dms.esmeralda.internal/mcp", "id"),
+        ("https://knowledge-base.esmeralda.internal/mcp", "id"),
         ("https://googleapis.com.example.com", "id"),
         ("http://localhost:8080", "id"),
     ],
@@ -293,13 +293,13 @@ def test_user_token_from_a2a_metadata_and_absent():
 
 
 def test_mcp_headers(minted, monkeypatch):
-    monkeypatch.setenv("ESMERALDA_USER_CREDENTIAL_TARGETS", '{"legacy-dms.esmeralda.internal": null}')
+    monkeypatch.setenv("ESMERALDA_USER_CREDENTIAL_TARGETS", '{"knowledge-base.esmeralda.internal": null}')
     ctx = SimpleNamespace(state={"temp:user_auth_token": "u-token"})
-    remote = mcp.headers_for("https://legacy-dms.esmeralda.internal/mcp", ctx)
-    assert remote["Authorization"] == "Bearer https://legacy-dms.esmeralda.internal|runtime-token-1"
+    remote = mcp.headers_for("https://knowledge-base.esmeralda.internal/mcp", ctx)
+    assert remote["Authorization"] == "Bearer https://knowledge-base.esmeralda.internal|runtime-token-1"
     assert remote["X-User-Token"] == "u-token" and remote["X-API-Key"] == "test_agent"
 
-    unlisted = mcp.headers_for("https://corporate-email.esmeralda.internal/mcp", ctx)
+    unlisted = mcp.headers_for("https://notifications.esmeralda.internal/mcp", ctx)
     assert "u-token" not in unlisted.values()
 
     local = mcp.headers_for("http://localhost:8003/mcp", None, api_key="custom")
@@ -320,7 +320,7 @@ def test_mcp_headers_token_kind(minted, minted_access, monkeypatch):
     assert listed["Authorization"] == "Bearer access|runtime-token-1"
     forced = mcp.headers_for("https://tools.esmeralda.internal/mcp", token="id")
     assert forced["Authorization"] == "Bearer https://tools.esmeralda.internal|runtime-token-1"
-    forced = mcp.headers_for("https://legacy-dms.esmeralda.internal/mcp", token="access")
+    forced = mcp.headers_for("https://knowledge-base.esmeralda.internal/mcp", token="access")
     assert forced["Authorization"] == "Bearer access|runtime-token-1"
 
 

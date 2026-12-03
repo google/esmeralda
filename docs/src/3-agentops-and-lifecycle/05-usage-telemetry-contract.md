@@ -28,17 +28,17 @@ wherever they exist.
   "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
   "span_id": "00f067aa0ba902b7",
   "source": "workload",
-  "workload": {"name": "ai-coe-mortgage-specialist", "team": "ai-coe", "runtime": "agent_engine",
+  "workload": {"name": "order-ops-specialist", "team": "ai-coe", "runtime": "agent_engine",
                "framework": "adk", "cloud": "gcp"},
   "caller": {"verified": false,
-             "declared": {"project_id": "example-cx-project", "agent_name": "cx_mortgage_orchestrator"}},
+             "declared": {"project_id": "example-cx-project", "agent_name": "support_assistant"}},
   "gen_ai": {"system": "gcp.vertex_ai", "operation.name": "generate_content",
              "request.model": "gemini-flash", "response.model": "gemini-flash-001",
              "usage.input_tokens": 1840, "usage.output_tokens": 312,
              "usage.cached_tokens": 1024, "usage.reasoning_tokens": 96,
-             "agent.name": "mortgage_specialist", "conversation.id": "session-julian-sterling-001"},
+             "agent.name": "order_ops_specialist", "conversation.id": "session-ord-2026-4102"},
   "status": "ok",
-  "dimensions": {"loan_product": "fixed_30y"},
+  "dimensions": {"support_category": "order_status"},
   "latency_ms": 1432.5
 }
 ```
@@ -53,6 +53,8 @@ wherever they exist.
 | `tool` | `name`, `server`, `call_id`, `status` (`ok` / `error`), `error_type`, `duration_ms` |
 | `gateway`, `http` | Gateway records: `product` (`apigee`, `envoy`, `agent_gateway`, `direct`), proxy name, HTTP method, status code, route |
 | `dimensions` | Business dimensions (strings). Consumers accept a key only if the catalog registers it |
+| `billing` | Gateway records of agent factory runs: who pays (`team`, always the verified caller's catalog team), `cost_center`, `cost_center_defaulted`, and `status` (`catalog_checked`, `rejected_would_be`, `rejected`, `reconciled`...) with a `reason` when the caller's declared values didn't match. See [Run origin and chargeback](../5-integrations/scion-factory.md#run-origin-and-chargeback) |
+| `run` | The agent run that made the call, as declared by the caller and format-checked by the gateway: `origin`, `initiated_by`, `root_run`, `run`, `parent_run`, `agent`, `issue`, `scion_project`. Untrusted until reconciled |
 | `trace_id`, `span_id` | W3C ids. Gateway and workload records of one request join on `trace_id` |
 
 `agent.invocation` token counts are a roll-up of the invocation's model calls. Use them for
@@ -151,10 +153,10 @@ usage.record_llm_call(
     output_tokens=312,
     cached_tokens=1024,
     latency_ms=1432.5,
-    dimensions={"loan_product": "fixed_30y"},
+    dimensions={"support_category": "order_status"},
 )
-usage.record_tool_call(name="verify_income", server="income-verification", status="ok", duration_ms=218.4)
-usage.record_agent_invocation(agent_name="mortgage_specialist", latency_ms=4105.0)
+usage.record_tool_call(name="get_order", server="orders", status="ok", duration_ms=218.4)
+usage.record_agent_invocation(agent_name="order_ops_specialist", latency_ms=4105.0)
 ```
 
 The module functions use a process-wide `UsageRecorder`; create your own to choose the transport,
@@ -163,7 +165,7 @@ the workload or default dimensions:
 ```python
 recorder = usage.UsageRecorder(
     usage.OTelLogsTransport(),
-    workload=usage.Workload("loan-scoring", team="risk", runtime="external", framework="custom", cloud="aws"),
+    workload=usage.Workload("fraud-scoring", team="risk", runtime="external", framework="custom", cloud="aws"),
     dimensions={"country": "us"},
 )
 recorder.record_llm_call(request_model="gemini-flash", input_tokens=10, output_tokens=2)

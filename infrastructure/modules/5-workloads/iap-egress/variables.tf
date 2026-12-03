@@ -123,6 +123,16 @@ variable "attribution_enabled" {
   default     = false
 }
 
+variable "factory_agent_owners" {
+  description = "Agent factory agents and the teams that maintain them (catalog/.resolved/<env>.json factory_agents), loaded into <governance dataset>.factory_agent_owners next to principal_teams when attribution_enabled. Empty: nothing loaded."
+  type = list(object({
+    agent        = string
+    owner_team   = string
+    cost_centers = list(string)
+  }))
+  default = []
+}
+
 variable "principal_teams_rows" {
   description = "Catalog-compiled principal -> team rows (catalog/.resolved/<env>.json attribution.principal_teams); principals may be `<unit>:<output>` references resolved through identity_refs. Extra attributes (caller, cost_centers) are ignored"
   type = list(object({

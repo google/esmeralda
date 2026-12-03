@@ -5,13 +5,13 @@ description: "An internal HTTPS load balancer for private agent and MCP hosts wi
 
 # 1.3 The Private Front Door & Pluggable Gateways
 
-In [1.1 Two Teams, Two Agents](./03-ai-agents-and-database.md) and [1.2 MCP Tool Servers](./02-mcp-tool-servers.md), we saw how Julian Sterling's mortgage verification flows from `cx-mortgage-orchestrator` to `ai-coe-mortgage-specialist` and then to three MCP tool servers (`legacy-dms`, `income-verification`, `corporate-email`).
+In [1.1 Two Teams, Two Agents](./03-ai-agents-and-database.md) and [1.2 MCP Tool Servers](./02-mcp-tool-servers.md), we saw how Camila Rocha's order question flows from `support-assistant` to `order-ops-specialist` and then to five MCP tool servers (`knowledge-base`, `orders`, `customers`, `refunds`, `notifications`).
 
 Notice how clean the URLs were in every step:
 
-* `https://ai-coe-mortgage-specialist.esmeralda.internal`
-* `https://legacy-dms.esmeralda.internal/mcp`
-* `https://income-verification.esmeralda.internal/mcp`
+* `https://order-ops-specialist.esmeralda.internal`
+* `https://customers.esmeralda.internal/mcp`
+* `https://orders.esmeralda.internal/mcp`
 
 Under the hood, however, Cloud Run services live on generated `*.run.app` domains, and Vertex AI Reasoning Engines live at deeply nested `https://<region>-aiplatform.googleapis.com/v1beta1/projects/<p>/locations/<r>/reasoningEngines/<id>` resource paths. If an agent engine is recreated, its numeric `<id>` changes.
 
@@ -52,7 +52,7 @@ Because the IP address, DNS zone, and TLS certificate live in lower foundational
 
 ```mermaid
 flowchart TD
-    Req["Agent call through Central Agent Gateway, or Test VM<br/>(Host: ai-coe-mortgage-specialist.esmeralda.internal)"]
+    Req["Agent call through Central Agent Gateway, or Test VM<br/>(Host: order-ops-specialist.esmeralda.internal)"]
     DNS["Private DNS (Layer 2): *.esmeralda.internal → entry point IP"]
     EP["<b>Entry Point</b> (Layer 5 entrypoint unit)<br/>• Internal HTTPS LB on port 443<br/>• Private-CA leaf from Layer 3<br/>• URL map: one host rule per catalog host"]
 
@@ -71,8 +71,8 @@ flowchart TD
     EP -->|"MCP hosts"| SNEG --> MCP
     EP -->|"agent hosts"| PNEG --> AR
     EP -.->|"host_rules"| Adapter
-    Adapter -.->|"token swap"| MCP
-    Adapter -.->|"token swap"| AR
+    Adapter -.->|"forwards caller ID token"| MCP
+    Adapter -.->|"token swap (agent hosts)"| AR
 ```
 
 ---
@@ -83,7 +83,7 @@ flowchart TD
 | :--- | :--- | :--- |
 | **ADR-04.1: Callers Present Their Own Credentials (`direct` Default)** | Maps each `*.esmeralda.internal` host natively in the Google Cloud load balancer (serverless NEG for Cloud Run, PSC NEG + URL rewrite for Agent Runtime) so callers send their own token and backends authorize the real caller identity (`callers` in `env.yaml`). | Running a mandatory identity-injecting reverse proxy (such as our earlier Kong prototype, now removed) that added an extra network hop, required container patching, and hid the caller's identity behind the proxy's own service account. |
 | **ADR-04.2: Separate Entry Point in Front of Pluggable Backends** | Places the IP/DNS in Layer 2, the TLS certificate in Layer 3, and the URL map in a dedicated `entrypoint` unit in Layer 5, while backends (`direct`, `envoy`, `apigee`) only output `backend_service_id` / `hosts`. | Tying the load balancer and DNS records to a single gateway product, which previously made it impossible to run two gateways side-by-side or migrate routes without downtime. |
-| **Host-by-Host Migration via `gateways.host_rules` (`env.yaml`)** | Allows PlatformOps to route a single host (e.g., `"legacy-dms" = "envoy"`) through an adapter while keeping all other hosts on `direct`, and automatically updates `ACCESS_TOKEN_HOSTS` on calling agents. | Big-bang gateway cutovers that risk breaking every agent and tool simultaneously. |
+| **Host-by-Host Migration via `gateways.host_rules` (`env.yaml`)** | Allows PlatformOps to route a single host (e.g., `"customers" = "envoy"`) through an adapter while keeping all other hosts on `direct`, and automatically updates `ACCESS_TOKEN_HOSTS` on calling agents. | Big-bang gateway cutovers that risk breaking every agent and tool simultaneously. |
 
 ### Clear Team Boundaries
 
@@ -92,7 +92,7 @@ flowchart TD
 | **PlatformOps / Ingress Lead** | Managing the service catalog, the entry point routing, the `direct` backend, and any optional adapter. | `catalog` and `gateways` blocks in `env.yaml`, `infrastructure/modules/5-workloads/entrypoint/`, `gateways/direct/`, `gateways/envoy/` (and `apigee/platform/`), `apps/services/envoy/`. | Internal agent prompt graphs or Python business logic. |
 | **NetOps Engineer** | Providing the Shared VPC subnets, private DNS zone, and reserved entry point address. | `sb-esmeralda-core-<env>` / `sb-esmeralda-proxy-<env>` subnets, the `esmeralda.internal.` zone, and the reserved entry point IP (Layer 2). | Route transformation policies. |
 | **SecOps Engineer** | Owning the internal Root CA and the entry point leaf certificate. | `infrastructure/modules/3-security/pki.tf` (Layer 3). | URL map host rules. |
-| **AI Application Developer** (CX and AI CoE Teams) | Calling targets via stable internal DNS hostnames. | Consuming `https://ai-coe-mortgage-specialist.esmeralda.internal` or `https://<svc>.esmeralda.internal/mcp`. | Entry point configuration or proxy infrastructure. |
+| **AI Application Developer** (CX and AI CoE Teams) | Calling targets via stable internal DNS hostnames. | Consuming `https://order-ops-specialist.esmeralda.internal` or `https://<svc>.esmeralda.internal/mcp`. | Entry point configuration or proxy infrastructure. |
 
 ---
 
@@ -100,7 +100,7 @@ flowchart TD
 
 ### 1. The service catalog
 
-Every host the entry point serves is declared as an entry in `catalog` inside `infrastructure/live/<env>/env.yaml`. The key is the host label: entry `legacy-dms` is served at `legacy-dms.esmeralda.internal`.
+Every host the entry point serves is declared as an entry in `catalog` inside `infrastructure/live/<env>/env.yaml`. The key is the host label: entry `customers` is served at `customers.esmeralda.internal`.
 
 | Field | Values | Meaning |
 | :--- | :--- | :--- |
@@ -117,11 +117,11 @@ The repository ships with these five catalog entries (`infrastructure/live/<env>
 
 ```hcl
 catalog = {
-  legacy-dms                 = { kind = "mcp", unit = "services/legacy-dms", token = "id", probe = "mcp", callers = ["ai-coe-mortgage-specialist", "cx-mortgage-orchestrator", "test-vm"] }
-  income-verification        = { kind = "mcp", unit = "services/income-verification", token = "id", probe = "mcp", callers = ["ai-coe-mortgage-specialist", "cx-mortgage-orchestrator", "test-vm"] }
-  corporate-email            = { kind = "mcp", unit = "services/corporate-email", token = "id", probe = "mcp", callers = ["ai-coe-mortgage-specialist", "cx-mortgage-orchestrator", "test-vm"] }
-  ai-coe-mortgage-specialist = { kind = "a2a", unit = "agents/ai-coe-mortgage-specialist", token = "access", probe = "a2a", callers = ["cx-mortgage-orchestrator", "test-vm"] }
-  cx-mortgage-orchestrator   = { kind = "adk", unit = "agents/cx-mortgage-orchestrator", token = "access", probe = "query", timeout = 600 }
+  customers                 = { kind = "mcp", unit = "services/customers", token = "id", probe = "mcp", callers = ["order-ops-specialist", "support-assistant", "test-vm"] }
+  orders        = { kind = "mcp", unit = "services/orders", token = "id", probe = "mcp", callers = ["order-ops-specialist", "support-assistant", "test-vm"] }
+  notifications            = { kind = "mcp", unit = "services/notifications", token = "id", probe = "mcp", callers = ["order-ops-specialist", "support-assistant", "test-vm"] }
+  order-ops-specialist = { kind = "a2a", unit = "agents/order-ops-specialist", token = "access", probe = "a2a", callers = ["support-assistant", "test-vm"] }
+  support-assistant   = { kind = "adk", unit = "agents/support-assistant", token = "access", probe = "query", timeout = 600 }
 }
 ```
 
@@ -136,7 +136,7 @@ gateways = {
 ```
 
 * `direct` is built in and always deployed; `enabled` lists **adapters only**, each corresponding to a unit under `layer-5-workloads/gateways/<name>`.
-* A `host_rules` key is a catalog host label (`legacy-dms` routes `legacy-dms.esmeralda.internal`).
+* A `host_rules` key is a catalog host label (`customers` routes `customers.esmeralda.internal`).
 * Validation: `default` and every `host_rules` value must be `direct` or an enabled adapter, and `direct` cannot be listed in `enabled`.
 * Both **`dev` and `prd` ship with `default = "direct"`, `enabled = []`**, and empty `host_rules`. Envoy is wired in (live unit + entrypoint dependency) and remains dormant until `"envoy"` is added to `enabled`.
 
@@ -181,7 +181,7 @@ Module `infrastructure/modules/5-workloads/gateways/direct`, live unit `infrastr
 | Host Routed To | MCP Host | Agent Host |
 | :--- | :--- | :--- |
 | `direct` | ID token (audience `https://<name>.esmeralda.internal`) | OAuth2 access token |
-| An adapter (`envoy`) | ID token | ID token (the adapter's front door is Cloud Run IAM; it swaps the token for the upstream credential) |
+| An adapter (`envoy`) | ID token (audience `https://<name>.esmeralda.internal`; Envoy forwards the caller's token unchanged so Cloud Run IAM and `CallerGuard` verify the real caller) | ID token (the adapter's front door is Cloud Run IAM; Envoy swaps to an OAuth2 access token for Agent Runtime) |
 
 The `esmeralda` runtime library selects the right token automatically via `esmeralda.auth.token_kind(url)`: it returns `access` for hosts listed in the `ACCESS_TOKEN_HOSTS` environment variable (comma-separated, computed by Terraform from the catalog and active gateway routing) and for `*.googleapis.com`, and `id` otherwise. Both `esmeralda.a2a` and `esmeralda.mcp` use this helper transparently.
 
@@ -200,9 +200,18 @@ Agents mint outbound tokens as their own Agent Identity: each callee grants the 
 * **Pure-Terraform Bootstrap Config:** The provider-free [`config`](../../../infrastructure/modules/5-workloads/gateways/envoy/config/main.tf) submodule renders `envoy.yaml` from `agent_endpoints` (derived from `catalog`), stores it in Secret Manager (`envoy-config-<env>`), and mounts the exact secret version at `/etc/envoy/envoy.yaml` on Cloud Run (`envoy-gateway-<env>`, running as `sa-esmeralda-envoy-<env>`):
   * Creates host routes (`<name>.esmeralda.internal`), apex path routes (`/<name>/...`, `/agents/<name>/...`), and `GET /healthz`.
   * Rewrites `/api/stream_reasoning_engine` to `<engine>:streamQuery?alt=sse` with `streaming = true`.
-  * Injects cached OAuth2 **access tokens** for `*.googleapis.com` (Agent Runtime) and OIDC **ID tokens** for Cloud Run upstreams.
+  * **For MCP hosts (`audience = ""`):** forwards the caller's own Google OIDC ID token unchanged (`gcp_authn` is not applied to that cluster), so the downstream MCP server's Cloud Run IAM (`roles/run.invoker`) and in-process `CallerGuard` still verify the real calling agent or service account. Envoy itself does not need `roles/run.invoker` on MCP services.
+  * **For agent hosts (`*.googleapis.com`):** uses `gcp_authn` to inject cached OAuth2 **access tokens** for Vertex AI Agent Runtime (which rejects ID tokens).
   * Enforces path normalization, rejects encoded slashes, strips upstream timing headers, and applies a per-`X-API-Key` local rate limit (120 req/min per instance).
 * **Offline & Sandbox Test Harnesses:** `make test-gateway-unit` renders the Terraform config and tests a real Envoy 1.40 binary against a mock metadata server and TLS upstreams ([`tests/gateway`](../../../tests/gateway)).
+
+#### Why Envoy for Internal MCP Servers
+
+Routing internal MCP servers through Envoy gives teams L7 gateway observability and controls without deploying Apigee X for internal east-west tool traffic:
+
+* **Preserves real caller identity end to end:** Because both Envoy and each MCP Cloud Run service accept the same `https://<name>.esmeralda.internal` custom audience and Envoy passes `Authorization` through unchanged on MCP routes, each MCP server's Cloud Run IAM and `CallerGuard` still enforce per-caller authorization and team attribution on the original caller.
+* **Gateway-side `esmeralda.usage` metering without Apigee:** Envoy emits structured `esmeralda.usage` (`gateway.request`) records with the verified caller, route, HTTP status, latency, and W3C `trace_id` directly to Cloud Logging and BigQuery, alongside per-`X-API-Key` local rate limiting.
+* **Cloud Run today, portable to GKE sidecars in the future:** Today Envoy runs as a shared serverless Cloud Run service (`envoy-gateway-<env>`) behind the internal entry point. Because it uses standard upstream `envoyproxy/envoy:distroless` with a declarative `envoy.yaml` config, the same routing, token-passthrough, and `esmeralda.usage` logging pattern can be adapted to GKE Envoy sidecars or Gateway API in the future (not provisioned in this blueprint today).
 
 #### Usage records
 
@@ -220,7 +229,7 @@ zero-token units in `vw_usage_billable`.
 The Cloud Run module (`gateways/envoy`) enables `token_validated_by_cloud_run_iam` in every environment
 where Envoy is deployed. Its Cloud Run service requires IAM invoker authentication and internal ingress.
 A Lua filter reads the platform-validated
-caller **before** `gcp_authn` replaces the upstream Authorization credential. As in the library's
+caller **before** `gcp_authn` runs (for agent hosts where `gcp_authn` replaces the upstream `Authorization` credential; on MCP hosts, the caller's token is forwarded unchanged). As in the library's
 caller guard, `X-Serverless-Authorization` takes precedence over `Authorization`, even when empty or
 malformed. A service-account email or subject becomes `caller.principal`; Agent Identity subjects
 are normalized from `spiffe://` to `principal://`. Team attribution is resolved by the existing
@@ -293,7 +302,7 @@ For the complete architecture, packet flow, XML/JavaScript policy mechanics, and
 
 ## Moving hosts between backends
 
-Because the entry point serves `direct` and adapter hosts side-by-side, you can migrate a single host (for example, `legacy-dms`) to `envoy` and back with zero downtime and no hostname or certificate changes:
+Because the entry point serves `direct` and adapter hosts side-by-side, you can migrate a single host (for example, `customers`) to `envoy` and back with zero downtime and no hostname or certificate changes:
 
 1. **Prepare the adapter:** Apply Layer 3 (to create `sa-esmeralda-envoy-<env>`) and build the image (`uv run esmeralda build envoy-gateway`).
 2. **Enable the adapter for one host** in `env.yaml`:
@@ -302,7 +311,7 @@ Because the entry point serves `direct` and adapter hosts side-by-side, you can 
    gateways = {
      default    = "direct"
      enabled    = ["envoy"]
-     host_rules = { "legacy-dms" = "envoy" }  # only legacy-dms.esmeralda.internal uses envoy
+     host_rules = { "customers" = "envoy" }  # only customers.esmeralda.internal uses envoy
    }
    ```
 
@@ -333,7 +342,7 @@ For a greenfield environment: `L0` → `L1` → `L2` (entry point IP + DNS) → 
 uv run esmeralda contracts
 uv run esmeralda status --env dev
 
-# Run all catalog route probes + a live end-to-end orchestrator query for Julian Sterling
+# Run all catalog route probes + a live end-to-end orchestrator query for Camila Rocha
 uv run esmeralda verify --env dev
 ```
 
@@ -349,17 +358,17 @@ make test-gateway ENV=dev
 | :--- | :--- | :--- |
 | `mcp` | `POST /mcp` (MCP `initialize`) | HTTP 2xx |
 | `a2a` | `GET /v1/card` (A2A Agent Card) | HTTP 2xx |
-| `query` | `POST /api/stream_reasoning_engine` with prompt *"Can you verify Julian Sterling's income?"* (120 s timeout) | HTTP 200, non-empty model response, zero error events |
+| `query` | `POST /api/stream_reasoning_engine` with prompt *"What is the status of order ORD-2026-4102?"* (120 s timeout) | HTTP 200, non-empty model response, zero error events |
 | `none` | `GET /` | TLS handshake + route exists |
 
 > [!NOTE]
-> The `query` probe executes a real end-to-end turn (`cx-mortgage-orchestrator` → `ai-coe-mortgage-specialist` → MCP tools) and consumes Gemini model tokens.
+> The `query` probe executes a real end-to-end turn (`support-assistant` → `order-ops-specialist` → MCP tools) and consumes Gemini model tokens.
 
 ### Manual check via test VM
 
 ```bash
-CX_PROJ=$(cd infrastructure/live/dev/layer-1-projects && terragrunt output -raw cx_agents_project_id)
-GW_PROJ=$(cd infrastructure/live/dev/layer-1-projects && terragrunt output -raw gateway_project_id)
+CX_PROJ="$(uv run esmeralda status --env dev --unit layer-1-projects --output cx_agents_project_id)"
+GW_PROJ="$(uv run esmeralda status --env dev --unit layer-1-projects --output gateway_project_id)"
 
 # Copy the internal Root CA public certificate to the test VM
 gcloud secrets versions access latest --secret=esmeralda-internal-root-ca-dev --project=$GW_PROJ > /tmp/root-ca.pem
@@ -367,13 +376,13 @@ gcloud compute scp /tmp/root-ca.pem test-vm-dev:/tmp/root-ca.pem --zone=us-centr
 gcloud compute ssh test-vm-dev --zone=us-central1-f --project=$CX_PROJ --tunnel-through-iap
 
 # Inside VM: 1) Fetch the A2A Agent Card (direct -> Agent Runtime uses an access token)
-HOST=ai-coe-mortgage-specialist.esmeralda.internal
+HOST=order-ops-specialist.esmeralda.internal
 TOKEN=$(curl -s -H "Metadata-Flavor: Google" \
   "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token" | jq -r .access_token)
 curl -s --cacert /tmp/root-ca.pem -H "Authorization: Bearer ${TOKEN}" https://${HOST}/v1/card | jq .
 
 # Inside VM: 2) Initialize an MCP session (MCP hosts on direct use an ID token with host audience)
-HOST=legacy-dms.esmeralda.internal
+HOST=customers.esmeralda.internal
 TOKEN=$(curl -s -H "Metadata-Flavor: Google" \
   "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=https://${HOST}")
 curl -s --cacert /tmp/root-ca.pem -H "Authorization: Bearer ${TOKEN}" -H "Content-Type: application/json" \
@@ -384,4 +393,4 @@ curl -s --cacert /tmp/root-ca.pem -H "Authorization: Bearer ${TOKEN}" -H "Conten
 
 ---
 
-Next, let's see how external B2B partner portals and brokerage apps connect through Apigee X with commercial API Products and `<LLMTokenQuota>` enforcement in **[1.4 Partner API Management & Token Monetization with Apigee X](./04-apigee-partner-gateway.md)**, or jump to **[2.0 Governance, Identity & AgentOps](../3-agentops-and-lifecycle/index.md)** to explore the Layer 4 trust boundary.
+Next, let's see how external B2B partner apps and resale marketplaces connect through Apigee X with commercial API Products and `<LLMTokenQuota>` enforcement in **[1.4 Partner API Management & Token Monetization with Apigee X](./04-apigee-partner-gateway.md)**, or jump to **[2.0 Governance, Identity & AgentOps](../3-agentops-and-lifecycle/index.md)** to explore the Layer 4 trust boundary.

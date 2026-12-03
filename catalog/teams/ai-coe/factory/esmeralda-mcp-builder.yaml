@@ -1,0 +1,17 @@
+# catalog/teams/ai-coe/factory/esmeralda-mcp-builder.yaml: a factory agent maintained by team ai-coe.
+schema: esmeralda.catalog
+schema_version: 1
+
+kind: factory_agent
+name: esmeralda-mcp-builder
+description: >-
+  Builds or changes MCP servers following the Garimpo pattern (apps/services/_template, catalog
+  entry and callers, layer-5 unit, gateway routing) and opens the pull request on the fork.
+owner_team: ai-coe
+# Agent code in service account ids: each team that runs the factory gets
+# fa-<team code>-mcpbld-<env> for this agent (billed to that team).
+short: mcpbld
+quota: { tokens_per_minute: 120000, requests_per_minute: 60 }
+runtime:
+  scion:
+    template: apps/factory/agents/esmeralda-mcp-builder

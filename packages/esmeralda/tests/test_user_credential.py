@@ -34,17 +34,17 @@ def _env(monkeypatch):
 
 def test_targets_parse_and_match():
     targets = Targets.parse(
-        '{"legacy-dms.esmeralda.internal": null, "Income.Esmeralda.Internal": "X-Income-User",'
+        '{"knowledge-base.esmeralda.internal": null, "Income.Esmeralda.Internal": "X-Income-User",'
         ' "localhost:8003": true, "https://email.esmeralda.internal/mcp": "", "off.esmeralda.internal": false}'
     )
-    assert targets.header_for("https://legacy-dms.esmeralda.internal/mcp") == "X-User-Token"
+    assert targets.header_for("https://knowledge-base.esmeralda.internal/mcp") == "X-User-Token"
     assert targets.header_for("https://income.esmeralda.internal/mcp") == "X-Income-User"
     assert targets.header_for("http://localhost:8003/mcp") == "X-User-Token"
     assert targets.header_for("http://localhost:8004/mcp") is None  # other port
     assert targets.header_for("https://email.esmeralda.internal/anything") == "X-User-Token"
     assert targets.header_for("https://off.esmeralda.internal/mcp") is None
     assert targets.header_for("https://unlisted.esmeralda.internal/mcp") is None
-    assert targets.header_for("https://legacy-dms.esmeralda.internal.evil.example/mcp") is None
+    assert targets.header_for("https://knowledge-base.esmeralda.internal.evil.example/mcp") is None
     assert targets.header_for("not a url") is None
 
 
@@ -54,45 +54,45 @@ def test_targets_parse_and_match():
         None,
         "",
         "not json",
-        '["legacy-dms.esmeralda.internal"]',
+        '["knowledge-base.esmeralda.internal"]',
         '{"*": null}',
         '{"*.esmeralda.internal": null}',
-        '{"legacy-dms.esmeralda.internal": "Authorization"}',
-        '{"legacy-dms.esmeralda.internal": "X-API-Key"}',
-        '{"legacy-dms.esmeralda.internal": "baggage"}',
-        '{"legacy-dms.esmeralda.internal": "Bad Header"}',
-        '{"legacy-dms.esmeralda.internal": 7}',
+        '{"knowledge-base.esmeralda.internal": "Authorization"}',
+        '{"knowledge-base.esmeralda.internal": "X-API-Key"}',
+        '{"knowledge-base.esmeralda.internal": "baggage"}',
+        '{"knowledge-base.esmeralda.internal": "Bad Header"}',
+        '{"knowledge-base.esmeralda.internal": 7}',
     ],
 )
 def test_targets_fail_closed(raw, caplog):
     with caplog.at_level(logging.DEBUG):
-        assert Targets.parse(raw).header_for("https://legacy-dms.esmeralda.internal/mcp") is None
+        assert Targets.parse(raw).header_for("https://knowledge-base.esmeralda.internal/mcp") is None
 
 
 def test_targets_env_is_reread(monkeypatch):
-    assert not user_credential.accepts("https://legacy-dms.esmeralda.internal/mcp")
-    monkeypatch.setenv("ESMERALDA_USER_CREDENTIAL_TARGETS", '{"legacy-dms.esmeralda.internal": null}')
-    assert user_credential.accepts("https://legacy-dms.esmeralda.internal/mcp")
-    assert user_credential.header_for("https://legacy-dms.esmeralda.internal/mcp") == "X-User-Token"
+    assert not user_credential.accepts("https://knowledge-base.esmeralda.internal/mcp")
+    monkeypatch.setenv("ESMERALDA_USER_CREDENTIAL_TARGETS", '{"knowledge-base.esmeralda.internal": null}')
+    assert user_credential.accepts("https://knowledge-base.esmeralda.internal/mcp")
+    assert user_credential.header_for("https://knowledge-base.esmeralda.internal/mcp") == "X-User-Token"
 
 
 def test_outgoing_headers_only_for_listed_hosts(monkeypatch, caplog):
-    monkeypatch.setenv("ESMERALDA_USER_CREDENTIAL_TARGETS", '{"legacy-dms.esmeralda.internal": "X-Dms-User"}')
+    monkeypatch.setenv("ESMERALDA_USER_CREDENTIAL_TARGETS", '{"knowledge-base.esmeralda.internal": "X-Dms-User"}')
     ctx = SimpleNamespace(state={"temp:user_auth_token": TOKEN})
     with caplog.at_level(logging.INFO, logger="esmeralda.user_credential"):
-        assert user_credential.outgoing_headers("https://legacy-dms.esmeralda.internal/mcp", ctx) == {
+        assert user_credential.outgoing_headers("https://knowledge-base.esmeralda.internal/mcp", ctx) == {
             "X-Dms-User": TOKEN
         }
         assert user_credential.outgoing_headers("https://email.esmeralda.internal/mcp", ctx) == {}
     # Value-free audit line, for the listed host only.
-    assert "User credential attached for legacy-dms.esmeralda.internal (X-Dms-User header)" in caplog.text
+    assert "User credential attached for knowledge-base.esmeralda.internal (X-Dms-User header)" in caplog.text
     assert "email.esmeralda.internal" not in caplog.text and TOKEN not in caplog.text
     no_token = SimpleNamespace(state={})
-    assert user_credential.outgoing_headers("https://legacy-dms.esmeralda.internal/mcp", no_token) == {}
+    assert user_credential.outgoing_headers("https://knowledge-base.esmeralda.internal/mcp", no_token) == {}
 
 
 def test_outgoing_headers_failure_logs_no_secret(monkeypatch, caplog):
-    monkeypatch.setenv("ESMERALDA_USER_CREDENTIAL_TARGETS", '{"legacy-dms.esmeralda.internal": null}')
+    monkeypatch.setenv("ESMERALDA_USER_CREDENTIAL_TARGETS", '{"knowledge-base.esmeralda.internal": null}')
 
     def broken(*a, **kw):
         raise RuntimeError(f"upstream echoed {TOKEN}")
@@ -100,13 +100,13 @@ def test_outgoing_headers_failure_logs_no_secret(monkeypatch, caplog):
     monkeypatch.setattr(auth_manager, "acquire_token", broken)
     ctx = SimpleNamespace(state={"temp:user_auth_token": TOKEN})
     with caplog.at_level(logging.DEBUG):
-        headers = user_credential.outgoing_headers("https://legacy-dms.esmeralda.internal/mcp", ctx, auth_provider="p")
+        headers = user_credential.outgoing_headers("https://knowledge-base.esmeralda.internal/mcp", ctx, auth_provider="p")
     assert headers == {}  # fail closed: no fallback to the raw token
     assert "RuntimeError" in caplog.text and TOKEN not in caplog.text
 
 
 def test_redact(monkeypatch):
-    monkeypatch.setenv("ESMERALDA_USER_CREDENTIAL_TARGETS", '{"legacy-dms.esmeralda.internal": "X-Dms-User"}')
+    monkeypatch.setenv("ESMERALDA_USER_CREDENTIAL_TARGETS", '{"knowledge-base.esmeralda.internal": "X-Dms-User"}')
     monkeypatch.setenv("USER_AUTH_ID", "ge_auth")
     value = {
         "temp:ge_auth": "abc",

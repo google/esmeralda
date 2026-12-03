@@ -48,12 +48,19 @@ resource "google_storage_bucket" "logs" {
   uniform_bucket_level_access = true
 }
 
-# 4. Atomic BigQuery Analytics Dataset & IAM Permissions
+# 4. Atomic BigQuery Analytics Dataset & IAM Permissions (standalone/legacy fallback only;
+# skipped when central_events_dataset_id routes agent events to the central governance dataset).
 resource "google_bigquery_dataset" "analytics" {
+  count       = var.central_events_dataset_id == "" ? 1 : 0
   dataset_id  = "${replace(var.agent_name, "-", "_")}_logs_${var.environment}"
   project     = var.project_id
   location    = var.region
   description = "Analytics and telemetry dataset for ${var.agent_name}"
+}
+
+moved {
+  from = google_bigquery_dataset.analytics
+  to   = google_bigquery_dataset.analytics[0]
 }
 
 data "google_project" "current" {
@@ -68,10 +75,16 @@ module "trust_domain" {
 }
 
 resource "google_bigquery_dataset_iam_member" "agent_bq_writer" {
-  dataset_id = google_bigquery_dataset.analytics.dataset_id
+  count      = var.central_events_dataset_id == "" && var.agent_service_account != "" ? 1 : 0
+  dataset_id = google_bigquery_dataset.analytics[0].dataset_id
   project    = var.project_id
   role       = "roles/bigquery.dataEditor"
   member     = "serviceAccount:${var.agent_service_account}"
+}
+
+moved {
+  from = google_bigquery_dataset_iam_member.agent_bq_writer
+  to   = google_bigquery_dataset_iam_member.agent_bq_writer[0]
 }
 
 resource "google_project_iam_member" "agent_identity_bq_writer" {
@@ -100,23 +113,41 @@ resource "google_storage_bucket_iam_member" "agent_identity_storage_user" {
 }
 
 resource "google_bigquery_dataset_iam_member" "vertex_re_bq_writer" {
-  dataset_id = google_bigquery_dataset.analytics.dataset_id
+  count      = var.central_events_dataset_id == "" ? 1 : 0
+  dataset_id = google_bigquery_dataset.analytics[0].dataset_id
   project    = var.project_id
   role       = "roles/bigquery.dataEditor"
   member     = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-aiplatform-re.iam.gserviceaccount.com"
 }
 
+moved {
+  from = google_bigquery_dataset_iam_member.vertex_re_bq_writer
+  to   = google_bigquery_dataset_iam_member.vertex_re_bq_writer[0]
+}
+
 resource "google_bigquery_dataset_iam_member" "vertex_ai_bq_writer" {
-  dataset_id = google_bigquery_dataset.analytics.dataset_id
+  count      = var.central_events_dataset_id == "" ? 1 : 0
+  dataset_id = google_bigquery_dataset.analytics[0].dataset_id
   project    = var.project_id
   role       = "roles/bigquery.dataEditor"
   member     = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-aiplatform.iam.gserviceaccount.com"
 }
 
+moved {
+  from = google_bigquery_dataset_iam_member.vertex_ai_bq_writer
+  to   = google_bigquery_dataset_iam_member.vertex_ai_bq_writer[0]
+}
+
 resource "google_project_iam_member" "agent_bq_admin" {
+  count   = var.agent_service_account != "" ? 1 : 0
   project = var.project_id
   role    = "roles/bigquery.admin"
   member  = "serviceAccount:${var.agent_service_account}"
+}
+
+moved {
+  from = google_project_iam_member.agent_bq_admin
+  to   = google_project_iam_member.agent_bq_admin[0]
 }
 
 resource "google_project_iam_member" "invokers_aiplatform_user" {
@@ -179,7 +210,7 @@ locals {
 
   # 1. Metadata
   yaml_name = try(local.agent_config.name, var.agent_name)
-  yaml_desc = try(local.agent_config.description, "AI CoE mortgage specialist downstream reasoning engine deployed modularly")
+  yaml_desc = try(local.agent_config.description, "A2A specialist downstream reasoning engine deployed modularly")
 
   # 2. Compute Resources & Scaling
   yaml_min_inst    = try(local.agent_config.resources.min_instances, null)
@@ -197,7 +228,7 @@ locals {
   runtime_overrides = {
     GCS_BUCKET                      = try(google_storage_bucket.logs.name, null)
     EVENTS_PROJECT_ID               = var.governance_project_id != "" ? var.governance_project_id : var.project_id
-    EVENTS_DATASET_ID               = var.central_events_dataset_id != "" ? var.central_events_dataset_id : google_bigquery_dataset.analytics.dataset_id
+    EVENTS_DATASET_ID               = var.central_events_dataset_id != "" ? var.central_events_dataset_id : try(google_bigquery_dataset.analytics[0].dataset_id, "")
     EVENTS_TABLE_ID                 = "${replace(local.yaml_name, "-", "_")}_events"
     # Outbound identity: the agent's own Agent Identity (no SERVICE_ACCOUNT_EMAIL). The deprecated
     # legacy_shared_invoker fallback makes it impersonate the shared MCP invoker service account.
@@ -371,14 +402,19 @@ resource "google_vertex_ai_reasoning_engine" "agent" {
 # 5. AGENT REGISTRY CORE GOOGLE APIS & SERVICES
 # -----------------------------------------------------------------------------
 
+moved {
+  from = google_agent_registry_service.core_gapi_services
+  to   = google_agent_registry_service.core_gapi_services[0]
+}
+
 resource "google_agent_registry_service" "core_gapi_services" {
+  count    = var.create_core_gapi_services ? 1 : 0
   provider = google-beta
   project  = var.project_id
   location = var.region
-  # Keep service_id = "core-gapi-services": the provider plans a service_id change as in-place,
-  # but the Agent Registry API treats service_id as immutable ("inconsistent result after apply").
-  # Each agent runs in its own project so there is no collision today; per-agent naming is a follow-up.
-  service_id   = "core-gapi-services"
+  # Project-level Agent Registry entry (Agent Registry enforces unique interface URLs per project).
+  # Set create_core_gapi_services = false on additional agents sharing a project.
+  service_id   = var.core_gapi_service_id
   display_name = "gapi.core.services"
   description  = "Core Google APIs and services required for Vertex AI Agent Engine and ADK runtime"
 
@@ -424,7 +460,7 @@ resource "google_agent_registry_service" "core_gapi_services" {
 # 6. A2A AGENT CARD IN THE CENTRAL GOVERNANCE AGENT REGISTRY
 # -----------------------------------------------------------------------------
 # Deploy-time and env-specific, so it lives here rather than in the (env-neutral) image build.
-# The Agent Gateway only lets callers egress to registered hosts (ai-coe-mortgage-specialist.esmeralda.internal).
+# The Agent Gateway only lets callers egress to registered hosts (order-ops-specialist.esmeralda.internal).
 locals {
   card = jsondecode(var.agent_card_json)
   registry_card = {

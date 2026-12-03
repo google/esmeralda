@@ -14,8 +14,10 @@
  * Policy <Properties> (all optional):
  *   principal_ref     flow variable(s) holding the authenticated caller principal, comma-separated:
  *                     the first non-empty value other than "anonymous" wins
+ *   caller_team_ref   flow variable holding the verified caller's catalog team (caller.team)
  *   phase             "fault" in the DefaultFaultRule: the outcome comes from the fault
  *   workload_ref      flow variable holding the target workload name
+ *   workload_team_ref flow variable holding the team that owns the workload (workload.team)
  *   workload_from_path "true": the first proxy.pathsuffix segment is the target workload
  *   workload_runtime  agent_engine | cloud_run | gke | external
  *   tool_ref          flow variable holding the MCP tool name (tools/call only)
@@ -24,6 +26,7 @@
  *   gen_ai_system     gen_ai.system value (e.g. gcp.vertex_ai)
  *   operation_name    gen_ai.operation.name value (e.g. generate_content)
  *   request_model_ref flow variable holding the requested model
+ *   conversation_ref  flow variable holding the conversation (session or agent run) id
  */
 (function () {
   var props = typeof properties === 'object' && properties ? properties : {};
@@ -73,6 +76,12 @@
   }
   context.setVariable('usage.trace_fields', trace);
 
+  // A catalog team name, when the policy names a variable holding one (anything else is dropped).
+  function team(ref) {
+    var value = str(prop(ref));
+    return /^[a-z0-9][a-z0-9_.-]{0,127}$/.test(value) ? value : '';
+  }
+
   // First authenticated principal among the principal_ref variables ("anonymous" = none).
   var principal = '';
   var principalRefs = prop('principal_ref').split(',');
@@ -82,10 +91,11 @@
       principal = clip(candidate, 512);
     }
   }
+  var callerTeam = principal ? team('caller_team_ref') : '';
   context.setVariable(
     'usage.caller_fields',
     principal
-      ? '"caller":{"principal":' + q(principal) + ',"verified":true},'
+      ? '"caller":{"principal":' + q(principal) + (callerTeam ? ',"team":' + q(callerTeam) : '') + ',"verified":true},'
       : '"caller":{"verified":false},'
   );
 
@@ -97,6 +107,10 @@
   var workloadFields = '';
   if (workload) {
     workloadFields = '"workload":{"name":' + q(clip(workload, 128));
+    var workloadTeam = team('workload_team_ref');
+    if (workloadTeam) {
+      workloadFields += ',"team":' + q(workloadTeam);
+    }
     var runtime = prop('workload_runtime');
     if (/^(agent_engine|cloud_run|gke|external)$/.test(runtime)) {
       workloadFields += ',"runtime":' + q(runtime);
@@ -165,6 +179,10 @@
     }
     if (reasoning != null) {
       genAi.push('"usage.reasoning_tokens":' + reasoning);
+    }
+    var conversation = clip(str(prop('conversation_ref')), 256);
+    if (conversation) {
+      genAi.push('"conversation.id":' + q(conversation));
     }
   }
   context.setVariable('usage.gen_ai_fields', genAi.length ? '"gen_ai":{' + genAi.join(',') + '},' : '');

@@ -27,8 +27,8 @@ import jsonschema
 import pytest
 from fakes import FakeMetadataServer, bearer
 
-HOST = "legacy-dms.esmeralda.internal"
-SPECIALIST_HOST = "ai-coe-mortgage-specialist.esmeralda.internal"
+HOST = "knowledge-base.esmeralda.internal"
+SPECIALIST_HOST = "order-ops-specialist.esmeralda.internal"
 TRACE_ID = "0af7651916cd43dd8448eb211c80319c"
 TRACEPARENT = f"00-{TRACE_ID}-b7ad6b7169203331-01"
 
@@ -85,7 +85,7 @@ def test_record_matches_usage_contract(gateway, mcp_upstream, validator):
         "gateway",
     )
     assert record["gateway"]["product"] == "envoy"
-    assert record["workload"]["name"] == "legacy-dms"
+    assert record["workload"]["name"] == "knowledge-base"
     assert record["http"]["request.method"] == "POST"
     assert record["http"]["response.status_code"] == 200
     assert record["http"]["route"] == response.request.url.path

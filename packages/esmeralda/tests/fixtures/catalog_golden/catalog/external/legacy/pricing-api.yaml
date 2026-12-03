@@ -10,6 +10,6 @@ deploy: { managed: false, endpoint: "https://pricing.example.com" }
 backstage: { source: backstage, ref: API:default/pricing-api }
 gateway: agent_gateway
 callers:
-  ai-coe-mortgage-specialist: {}
+  order-ops-specialist: {}
 observability:
   usage_sources: [gateway]

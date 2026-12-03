@@ -5,9 +5,9 @@ description: "Verify agents from other clouds without shared secrets: workload i
 
 # 5.1 Identity Across Clouds
 
-Inside one Google Cloud organization, identity is easy to take for granted. When `cx-mortgage-orchestrator` calls `ai-coe-mortgage-specialist`, the Central Agent Gateway sees an attested SPIFFE `principal://` identity, and IAM sees a Google-issued token. Both were minted by the same platform that checks them.
+Inside one Google Cloud organization, identity is easy to take for granted. When `support-assistant` calls `order-ops-specialist`, the Central Agent Gateway sees an attested SPIFFE `principal://` identity, and IAM sees a Google-issued token. Both were minted by the same platform that checks them.
 
-Now picture a new caller: an underwriting agent that a risk team runs on another cloud. It has an identity there (an IAM role, a managed identity, a Kubernetes service account), but Google Cloud did not issue it. Before that agent may touch Julian Sterling's file, Esmeralda needs to answer three questions:
+Now picture a new caller: an installments agent that a payments partner's risk team runs on another cloud to approve installment plans at Garimpo's checkout. It has an identity there (an IAM role, a managed identity, a Kubernetes service account), but Google Cloud did not issue it. Before that agent may read Camila Rocha's order history, Esmeralda needs to answer three questions:
 
 1. **Can the identity be verified cryptographically**, without a shared secret or a long-lived key?
 2. **Which team does it belong to**, so the call can be authorized and billed?
@@ -24,7 +24,7 @@ Every request can carry two kinds of information about its caller:
 | Kind | Example | Trusted For |
 | :--- | :--- | :--- |
 | **Verified identity** | A JWT signed by the caller's cloud and validated against that issuer's published keys; a federated principal minted by Google's Security Token Service; a client certificate chained to a trusted CA. | Authorization **and** chargeback. |
-| **Declared context** | A header or A2A metadata field saying `cost_center: cc-underwriting-example` or `agent_name: underwriter`. | Telemetry and reporting only, and only when the catalog allows that value for the verified caller. |
+| **Declared context** | A header or A2A metadata field saying `cost_center: cc-payments-partner-example` or `agent_name: installments-agent`. | Telemetry and reporting only, and only when the catalog allows that value for the verified caller. |
 
 Esmeralda never bills or authorizes on declared context alone. Self-asserted headers (such as an agent name in `X-API-Key`, or a SPIFFE ID copied into a custom header) stay telemetry-only. This is what makes cross-team, and now cross-cloud, chargeback impossible to fake.
 
@@ -35,7 +35,7 @@ Esmeralda never bills or authorizes on declared context alone. Self-asserted hea
 ```mermaid
 flowchart TB
     subgraph Caller["Workload on another cloud"]
-        W["Underwriting agent"]
+        W["Installments agent"]
     end
 
     W -->|"A. cloud OIDC token"| WIF["Workload Identity Federation<br/>(Google STS token exchange)"]
@@ -63,7 +63,7 @@ flowchart TB
 
 ### Why `issuer#subject` and Not Just `subject`
 
-A JWT `sub` claim is only unique **within its issuer**. Two clouds, or two tenants of the same cloud, can both issue a token with `sub: underwriter`. If the gateway keyed callers on `sub` alone, a workload from the wrong issuer could inherit another team's grants and bill another team's cost centre.
+A JWT `sub` claim is only unique **within its issuer**. Two clouds, or two tenants of the same cloud, can both issue a token with `sub: installments-agent`. If the gateway keyed callers on `sub` alone, a workload from the wrong issuer could inherit another team's grants and bill another team's cost centre.
 
 Esmeralda therefore keys OIDC callers on the pair: the gateway composes `caller.identity = <iss>#<sub>` from the **verified** claims, and the catalog registers the same `(issuer, subject)` pair. Workload Identity Federation principals already encode both the pool (the trust relationship) and the subject in one string, so they need no extra composition.
 
@@ -128,34 +128,34 @@ Verification answers *"is this token genuine?"* The catalog answers *"who is thi
 A workload on another cloud is declared with identity type `federated` and its `(issuer, subject)` pair. In the team-owned `catalog/` layout, such entries live under `catalog/external/clouds/`, which platform and security own:
 
 ```yaml
-# catalog/external/clouds/example-cloud-underwriter.yaml (synthetic)
+# catalog/external/clouds/example-cloud-payments-installments.yaml (synthetic)
 schema: esmeralda.catalog
 schema_version: 1
 
 teams:
-  example-cloud-underwriting:
-    description: Synthetic underwriting team running on another cloud.
-    cost_centers: [cc-underwriting-example]
+  payments-partner:
+    description: Synthetic payments partner offering installment plans at checkout, running on another cloud.
+    cost_centers: [cc-payments-partner-example]
     country: BR
     external: true
 
 callers:
-  aws-underwriter:
-    team: example-cloud-underwriting
-    description: Underwriting workload on another cloud (federated identity).
+  aws-installments-agent:
+    team: payments-partner
+    description: Payments partner's installments agent on another cloud (federated identity).
     identity:
       type: federated
       issuer: https://oidc.example.com
-      subject: example-underwriter-role
+      subject: example-installments-role
 ```
 
 The **target** owner then decides what that caller may do. The AI CoE grants it access to its specialist, through Apigee, under a specific API product and quota:
 
 ```yaml
-# catalog/teams/ai-coe/agents/ai-coe-mortgage-specialist.yaml (excerpt)
+# catalog/teams/ai-coe/agents/order-ops-specialist.yaml (excerpt)
 callers:
-  cx-mortgage-orchestrator: { cost_centers: [cc-cx-br, cc-cx-mx] }
-  aws-underwriter:          { gateway: apigee, product: gold, quota: { tokens_per_minute: 50000 } }
+  support-assistant: { cost_centers: [cc-cx-br, cc-cx-mx] }
+  aws-installments-agent: { gateway: apigee, product: gold, quota: { tokens_per_minute: 50000 } }
 ```
 
 The other identity types follow the same shape:
@@ -163,7 +163,7 @@ The other identity types follow the same shape:
 | Identity `type` | Required Fields | Example |
 | :--- | :--- | :--- |
 | `federated` | `issuer`, `subject` | An OIDC workload on another cloud |
-| `spiffe` | `ref` (unit output) or `id` | `spiffe://example.org/ns/risk/sa/underwriter` |
+| `spiffe` | `ref` (unit output) or `id` | `spiffe://example.org/ns/payments/sa/installments-agent` |
 | `apigee_app` | `id` (and optional `product`) | A partner developer app |
 | `service_account` | `ref` (unit output) or `id` | A test VM or a platform workload |
 | `group` | `id` | An operator group |
@@ -206,7 +206,7 @@ Because enforcement is **compiled** from the catalog, `unmapped_caller: deny` is
 
 ## 6. The Outbound Direction: Esmeralda Agents Calling Other Clouds
 
-Identity also matters when `ai-coe-mortgage-specialist` calls *out* to a service on another cloud. The remote side wants proof of who is calling, and it should not have to trust a static API key.
+Identity also matters when `order-ops-specialist` calls *out* to a service on another cloud. The remote side wants proof of who is calling, and it should not have to trust a static API key.
 
 The keyless pattern mirrors pattern A in reverse:
 

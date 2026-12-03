@@ -7,11 +7,11 @@ description: "Why each team's agents get their own Google Cloud project: blast r
 
 ## 1. Why One Project Is Never Enough
 
-When **Julian Sterling** submits his mortgage application, a single user interaction triggers work across multiple distinct organizational teams. The **Customer Experience (CX) team** runs `cx-mortgage-orchestrator`, which greets Julian and coordinates the conversation. Behind the scenes, that orchestrator delegates the heavy underwriting analysis to `ai-coe-mortgage-specialist`—built and maintained by the **AI Center of Excellence (AI CoE) team**—which in turn calls three internal **Model Context Protocol (MCP) tool servers** (`legacy-dms`, `income-verification`, and `corporate-email`) maintained by the **AppDev Tools team**. Meanwhile, **NetOps** operates the private network, **PlatformOps** runs the ingress load balancer, and **SecOps** guards the encryption keys and audit logs.
+When **Camila Rocha** asks about her order `ORD-2026-4102`, a single user interaction triggers work across multiple distinct organizational teams. The **Customer Experience (CX) team** runs `support-assistant`, which greets Camila and coordinates the conversation. Behind the scenes, that orchestrator delegates order operations to `order-ops-specialist`—built and maintained by the **AI Center of Excellence (AI CoE) team**—and together they call five internal **Model Context Protocol (MCP) tool servers** (`knowledge-base`, `orders`, `customers`, `refunds`, and `notifications`) maintained by the **AppDev Tools team**. Meanwhile, **NetOps** operates the private network, **PlatformOps** runs the ingress load balancer, and **SecOps** guards the encryption keys and audit logs.
 
-What happens if a bank deploys all of those teams into a single Google Cloud project? Three production failures inevitably follow:
+What happens if Garimpo deploys all of those teams into a single Google Cloud project? Three production failures inevitably follow:
 
-1. **The FinOps Attribution Blackout:** Every Gemini token consumed by the CX orchestrator and the AI CoE specialist—along with the 24/7 Cloud SQL database and scale-to-zero Cloud Run MCP tools—lands on one undifferentiated invoice. The CFO cannot tell whether consumer chat traffic or deep document underwriting is driving the monthly AI bill.
+1. **The FinOps Attribution Blackout:** Every Gemini token consumed by the CX orchestrator and the AI CoE specialist—along with the 24/7 Cloud SQL database and scale-to-zero Cloud Run MCP tools—lands on one undifferentiated invoice. The CFO cannot tell whether frontline policy questions or multi-step refund investigations are driving the monthly AI bill.
 2. **IAM Boundary Bleeding:** A tool developer granted permissions to debug an MCP server in a shared project can accidentally gain visibility into central KMS encryption keys, platform secrets, or another team's agent configurations.
 3. **API Quota Starvation:** In Google Cloud, Vertex AI and Cloud Run quotas are enforced per project. If an experimental agent enters a runaway retry loop in a shared project, it exhausts the Vertex AI token-per-minute quota and brings down every enterprise agent simultaneously.
 
@@ -43,9 +43,9 @@ Each per-environment project is named `<project_prefix>-<name>-<sfx>` (`project_
 | :- | :--- | :--- | :--- |
 | 1 | `esm-<env>-net-host-<sfx>` | **NetOps** (`netops`) | Shared VPC, routing, Cloud NAT and the private DNS zone `esmeralda.internal.` |
 | 2 | `esm-<env>-gateway-<sfx>` | **PlatformOps** (`platformops`) | API ingress: the entry point (internal HTTPS load balancer) with its built-in `direct` backend, plus optional adapters such as Envoy on Cloud Run and Apigee X partner capability modules (`partner-agents`, `partner-mcp`, `token-quota`, `usage-metering`) |
-| 3 | `esm-<env>-mcps-<sfx>` | **AppDev Tools** (`appdev-tools`) | Reusable serverless Model Context Protocol (MCP) tool servers (`legacy-dms`, `income-verification`, `corporate-email`) |
-| 4 | `esm-<env>-ai-coe-agents-<sfx>` | **AI CoE team** (`ai-coe`) | Reusable A2A specialist agents (`ai-coe-mortgage-specialist`) and their private Cloud SQL task store |
-| 5 | `esm-<env>-cx-agents-<sfx>` | **CX team** (`cx`) | User-facing orchestrator agents (`cx-mortgage-orchestrator`), which consume the AI CoE agents; also hosts the test VM |
+| 3 | `esm-<env>-mcps-<sfx>` | **AppDev Tools** (`appdev-tools`) | Reusable serverless Model Context Protocol (MCP) tool servers (`knowledge-base`, `orders`, `customers`, `refunds`, `notifications`) |
+| 4 | `esm-<env>-ai-coe-agents-<sfx>` | **AI CoE team** (`ai-coe`) | Reusable A2A specialist agents (`order-ops-specialist`) and their private Cloud SQL task store |
+| 5 | `esm-<env>-cx-agents-<sfx>` | **CX team** (`cx`) | User-facing orchestrator agents (`support-assistant`), which consume the AI CoE agents; also hosts the test VM |
 | 6 | `esm-<env>-governance-<sfx>` | **Security & PlatformOps** (`security-and-platformops`) | Agent Gateway, Agent Registry, KMS keys, secrets, telemetry sinks, alerts and FinOps views |
 | 7 | `esm-cicd-<sfx>` (shared, Layer 0) | **Platform Engineering** (`platform-engineering`) | Cloud Build and the dev/release Artifact Registry repositories |
 
@@ -196,5 +196,5 @@ gcloud projects list --filter="name:esm-dev-*" --format="table(projectId, projec
 ### Validate Billing Linkage & Cost Labels
 ```bash
 # Inspect billing linkage of the AI CoE agents project
-gcloud beta billing projects describe $(cd infrastructure/live/dev/layer-1-projects && terragrunt output -raw ai_coe_agents_project_id)
+gcloud beta billing projects describe "$(uv run esmeralda status --env dev --unit layer-1-projects --output ai_coe_agents_project_id)"
 ```

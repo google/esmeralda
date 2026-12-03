@@ -2,7 +2,7 @@
  * Copyright 2026 Google LLC
  * Licensed under the Apache License, Version 2.0.
  *
- * Maps partner-facing agent paths (/cx-mortgage-orchestrator:streamQuery, etc.)
+ * Maps partner-facing agent paths (/support-assistant:streamQuery, etc.)
  * to the deployed Vertex AI Reasoning Engine resource path when
  * orchestrator_engine_id is configured in kvm-partner-agents, or falls back to
  * /v1/agents on the southbound entrypoint target server.
@@ -22,7 +22,7 @@
     } else if (suffix.indexOf(':query') !== -1) {
       context.setVariable('esmeralda.target.path', '/v1beta1/' + engineId + ':query');
     } else {
-      var rest = suffix.replace(/^\/cx-mortgage-orchestrator/, '');
+      var rest = suffix.replace(/^\/support-assistant/, '');
       context.setVariable('esmeralda.target.path', '/v1beta1/' + engineId + rest);
     }
   } else {

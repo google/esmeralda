@@ -5,11 +5,11 @@ description: "Normalize usage from agents on any cloud into the esmeralda.usage 
 
 # 5.3 Unified Observability & Chargeback
 
-In **[2.3 FinOps, Telemetry & Cross-Team Chargeback](../3-agentops-and-lifecycle/03-centralized-monitoring-and-dashboards.md)**, the CFO could see what Julian Sterling's mortgage inquiry cost, because every agent wrote structured telemetry into Cloud Logging and Layer 4 sank it into BigQuery. That worked because every producer was an Esmeralda agent on Google Cloud, using the same library.
+In **[2.3 FinOps, Telemetry & Cross-Team Chargeback](../3-agentops-and-lifecycle/03-centralized-monitoring-and-dashboards.md)**, the CFO could see what Camila Rocha's order support inquiry cost, because every agent wrote structured telemetry into Cloud Logging and Layer 4 sank it into BigQuery. That worked because every producer was an Esmeralda agent on Google Cloud, using the same library.
 
 Multi-cloud breaks that assumption three ways at once:
 
-* The underwriting agent on another cloud is written in a **different framework**, maybe a different language.
+* The payments partner's installments agent on another cloud is written in a **different framework**, maybe a different language.
 * Its telemetry lands in a **different cloud's** logging and tracing stack.
 * Its token usage is billed by a **different model provider**.
 
@@ -54,7 +54,7 @@ The contract is the same everywhere; only the producer changes.
 | **Envoy** | Gateway adapter | A JSON access-log format that matches the schema. |
 | **Fixed-format gateways** (such as Agent Gateway logs) | Google Cloud | Mapped to the schema by a BigQuery view. |
 
-For a Python agent on another cloud, the span adapter is usually all it takes. The workload declares where it runs through environment variables (`ESMERALDA_CLOUD=aws`, `ESMERALDA_RUNTIME=external`, `ESMERALDA_TEAM=example-cloud-underwriting`) and switches the transport to OpenTelemetry logs so a collector can ship the records:
+For a Python agent on another cloud, the span adapter is usually all it takes. The workload declares where it runs through environment variables (`ESMERALDA_CLOUD=aws`, `ESMERALDA_RUNTIME=external`, `ESMERALDA_TEAM=payments-partner`) and switches the transport to OpenTelemetry logs so a collector can ship the records:
 
 ```python
 from opentelemetry.sdk.trace import TracerProvider
@@ -134,7 +134,7 @@ Layer 4's hub-and-spoke telemetry model extends naturally: records from Google C
 1. **Normalize.** Gateway and workload records, from any producer, are flattened into one shape.
 2. **Join on `trace_id`.** A single request usually leaves several records: an Apigee `gateway.request` on the way in, `llm.call` and `tool.call` records from the specialist, and maybe an `llm.call` from the caller on its own cloud. W3C trace context propagation ([5.2 §3](./02-cross-cloud-connectivity.md#3-a2a-and-mcp-the-interoperable-protocols)) gives them all the same `trace_id`.
 3. **Pick the billing source per hop.** When a gateway is on the hop, its record is the primary source for tokens and caller identity. Workload records add per-tool and sub-agent detail, and are the floor on `direct` hops.
-4. **Accept only registered dimensions.** Business keys such as `loan_product` are accepted only if the catalog's `policy.dimensions` registers them.
+4. **Accept only registered dimensions.** Business keys such as `support_category` are accepted only if the catalog's `policy.dimensions` registers them.
 
 ---
 
@@ -154,7 +154,7 @@ A month-end chargeback row for the worked example in [5.4](./04-bringing-an-agen
 
 | Calling Team (verified) | Serving Team | Serving Cloud | Requests | Input Tokens | Output Tokens |
 | :--- | :--- | :--- | ---: | ---: | ---: |
-| `example-cloud-underwriting` | `ai-coe` | `gcp` | 1,240 | 4,860,800 | 812,200 |
+| `payments-partner` | `ai-coe` | `gcp` | 1,240 | 4,860,800 | 812,200 |
 | `cx` | `ai-coe` | `gcp` | 9,310 | 36,494,000 | 6,098,050 |
 
 *(Synthetic numbers.)*

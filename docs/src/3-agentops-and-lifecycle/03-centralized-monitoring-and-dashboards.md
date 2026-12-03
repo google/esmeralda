@@ -5,31 +5,31 @@ description: "Attribute every Gemini token to the calling team with OpenTelemetr
 
 # 2.3 FinOps, Telemetry & Cross-Team Chargeback
 
-Imagine it is the first Monday of the month. The bank's **Chief Financial Officer (CFO)** and **VP of Engineering** sit down to review the cloud bill for the new AI mortgage platform.
+Imagine it is the first Monday of the month. The store's **Chief Financial Officer (CFO)** and **VP of Engineering** sit down to review the cloud bill for the new AI customer support platform.
 
 In a naive multi-agent deployment, that meeting turns into an argument within five minutes:
-* The **AI Center of Excellence (AI CoE)** owns the project `esm-<env>-ai-coe-agents-<sfx>`, where `ai-coe-mortgage-specialist` runs. Because the specialist performs the heavy underwriting reasoning and calls three MCP tools (`legacy-dms`, `income-verification`, `corporate-email`), 75% of the Gemini token spend appears on the AI CoE project's GCP invoice.
-* Yet the AI CoE team didn't initiate a single one of those requests! Every underwriting call was triggered on behalf of **Julian Sterling** and thousands of other applicants talking to `cx-mortgage-orchestrator`, owned by the **Customer Experience (CX) team** in `esm-<env>-cx-agents-<sfx>`.
-* Worse, when a request takes 6.4 seconds or a prompt loop spikes token consumption at 3:00 AM, SREs shouldn't have to SSH into five separate GCP projects—or grant application developers broad access to production database logs—just to reconstruct a single conversation.
+* The **AI Center of Excellence (AI CoE)** owns the project `esm-<env>-ai-coe-agents-<sfx>`, where `order-ops-specialist` runs. Because the specialist performs the heavy order-operations reasoning and calls four MCP tools (`orders`, `customers`, `refunds`, `notifications`), most of the Gemini token spend appears on the AI CoE project's GCP invoice.
+* Yet the AI CoE team didn't initiate a single one of those requests! Every order support call was triggered on behalf of **Camila Rocha** and thousands of other customers talking to `support-assistant`, owned by the **Customer Experience (CX) team** in `esm-<env>-cx-agents-<sfx>`.
+* Worse, when a request slows down or a prompt loop spikes token consumption at 3:00 AM, SREs shouldn't have to SSH into five separate GCP projects—or grant application developers broad access to production database logs—just to reconstruct a single conversation.
 
-How do we give the CFO **penny-accurate, per-request token chargeback across team boundaries**, give the VP of Engineering **real-time Golden Signals and runaway-loop circuit alerts**, and give SecOps **an immutable 7-year compliance audit trail**—all while preserving strict project isolation?
+How do we give FinOps **per-request, team-attributed token chargeback across project boundaries**, give Engineering **near-real-time Golden Signals and runaway-loop alerts**, and give SecOps **centralized audit log views and an archival bucket configured for long-term retention**—all while preserving strict project isolation?
 
 Esmeralda solves this in **Layer 4 (`infrastructure/modules/4-governance`)** with a **Hub-and-Spoke Telemetry & FinOps Architecture** centered in `esm-<env>-governance-<sfx>`, paired with **OpenTelemetry caller baggage propagation** (`caller.project_id` and `caller.agent_name`) built into the [`esmeralda` runtime library](../4-esmeralda-library/index.md).
 
 ---
 
-## Tracing Julian Sterling's Mortgage Query Across Two Teams' Budgets
+## Tracing Camila Rocha's Order Support Query Across Two Teams' Budgets
 
-When Julian Sterling asks `cx-mortgage-orchestrator` to check his loan status, here is how Esmeralda tracks both the technical latency and the financial cost across project boundaries:
+When Camila Rocha asks `support-assistant` to check her order status, here is how Esmeralda tracks both the technical latency and the financial cost across project boundaries:
 
 1. **Caller Context Propagation (`caller.project_id`, `caller.agent_name`):**
-   When `cx-mortgage-orchestrator` (in `esm-<env>-cx-agents-<sfx>`) calls `ai-coe-mortgage-specialist` (in `esm-<env>-ai-coe-agents-<sfx>`) over A2A, the `esmeralda` library attaches W3C OpenTelemetry baggage carrying `caller.project_id` and `caller.agent_name`. Inside the specialist container, `BaggageSpanProcessor` ([`telemetry.py`](../../../packages/esmeralda/src/esmeralda/telemetry.py)) automatically copies those attributes onto every child Cloud Trace span—including the specialist's Gemini model calls and MCP tool calls.
+   When `support-assistant` (in `esm-<env>-cx-agents-<sfx>`) calls `order-ops-specialist` (in `esm-<env>-ai-coe-agents-<sfx>`) over A2A, the `esmeralda` library attaches W3C OpenTelemetry baggage carrying `caller.project_id` and `caller.agent_name`. Inside the specialist container, `BaggageSpanProcessor` ([`telemetry.py`](../../../packages/esmeralda/src/esmeralda/telemetry.py)) automatically copies those attributes onto every child Cloud Trace span—including the specialist's Gemini model calls and MCP tool calls.
 2. **One usage record per model call, tool call and gateway request (`esmeralda.usage`):**
    Every producer writes the same structured JSON record: the agents (any framework, through the `esmeralda` library), and any gateway that adopts the contract (`source = gateway`; the Apigee partner proxies and the Apigee LLM gateway do). Each record carries `"schema": "esmeralda.usage"`, a `schema_version`, the `event` (`llm.call`, `tool.call`, `agent.invocation`, `gateway.request`), `source` (`gateway` or `workload`), the serving `workload`, the `caller` (`principal`, `team`, `verified`), OpenTelemetry GenAI token counts (`gen_ai."usage.input_tokens"`, ...), tool details and the W3C `trace_id`. The contract lives in `contracts/usage-event.schema.json`.
 3. **A sink keyed on the record type, not on a log name:**
    A Layer 4 sink in every project routes `jsonPayload.schema = "esmeralda.usage"` into a dedicated BigQuery dataset (`esmeralda_usage_<env>`), wherever the record was logged (Agent Engine stdout, Cloud Run, Apigee, the Cloud Logging API).
 4. **Gateway and workload records joined, billed to the verified team (`vw_monthly_agent_chargeback` & `vw_request_level_telemetry`):**
-   In BigQuery, the views join the gateway and workload records of one request on `trace_id`, prefer the gateway's tokens and caller identity, calculate the USD cost of Julian's request, quantify how much Gemini context caching saved (`cache_hit_ratio_pct`), and roll up monthly chargeback by **verified team**, agent and model.
+   In BigQuery, the views join the gateway and workload records of one request on `trace_id`, prefer the gateway's tokens and caller identity, calculate the USD cost of Camila's request, quantify how much Gemini context caching saved (`cache_hit_ratio_pct`), and roll up monthly chargeback by **verified team**, agent and model.
 
 ---
 
@@ -143,14 +143,14 @@ flowchart TD
 
 ### MCP Server Traces and Metrics (OTLP Export)
 
-The MCP servers (`apps/services/*/otel_setup.py`) export OpenTelemetry traces and metrics over OTLP/gRPC straight to the Google Cloud Telemetry API (`telemetry.googleapis.com:443`), authenticated as their own workload service account (`roles/telemetry.writer`, `roles/cloudtrace.agent`, `roles/monitoring.metricWriter`). No collector sits in between. `legacy-dms` exports metrics only (its span exporter is off). Their usage records (`esmeralda.usage`, written by the caller guard) go to stdout and Cloud Logging, independent of OTLP.
+The MCP servers (`apps/services/*/otel_setup.py`) export OpenTelemetry traces and metrics over OTLP/gRPC straight to the Google Cloud Telemetry API (`telemetry.googleapis.com:443`), authenticated as their own workload service account (`roles/telemetry.writer`, `roles/cloudtrace.agent`, `roles/monitoring.metricWriter`). No collector sits in between. `customers` exports metrics only (its span exporter is off). Their usage records (`esmeralda.usage`, written by the caller guard) go to stdout and Cloud Logging, independent of OTLP.
 
 To send this telemetry through an OpenTelemetry Collector instead, deploy the collector with Terraform and pass its endpoint to the service units as `otlp_endpoint` (`telemetry.otlp_endpoint` in `env.yaml`, or the collector unit's output). Only then does the `mcp-service` module set `OTEL_EXPORTER_OTLP_ENDPOINT`: `http://` means plaintext gRPC, `https://` means TLS, and no Google credentials are attached (the collector authenticates upstream). With `otlp_endpoint` empty (the default in `dev` and `prd`), the variable is not set. `make test-guards` (`tests/guards/test_otlp_endpoint_guards.py`) fails on a literal OTLP endpoint in a module, a unit, an `env.yaml` or a service's telemetry setup.
 
-### 7-Year Regulatory Coldline Archival
+### Coldline Archive Bucket (Long-Term Retention Ready)
 * **Bucket Name**: `esmeralda-telemetry-archive-<governance_project_id>`
 * **Storage Class**: `COLDLINE`
-* **Retention Policy**: a 7-year retention policy (`retention_period = 220898400` seconds, not locked) plus a lifecycle rule that deletes objects after 2555 days.
+* **Retention Policy**: a 2555-day (~7-year) retention policy (`retention_period = 220898400` seconds, **unlocked**) plus a lifecycle rule that deletes objects after 2555 days.
 
 > [!NOTE]
 > The sink writer identities already have `roles/storage.objectCreator` on this bucket, but **no sink routes logs to it yet**: the sinks above only target BigQuery. Archival requires adding a second sink (or a scheduled export) with the bucket as destination.
@@ -161,7 +161,12 @@ To send this telemetry through an OpenTelemetry Collector instead, deploy the co
 
 **What it is:** BigQuery is Google Cloud's serverless data warehouse. A *view* is a saved SQL query that behaves like a read-only table.
 
-**In Esmeralda:** the dataset `esmeralda_telemetry_logs_<env>` in the governance project hosts the tables and the analytical views below; the usage landing tables live in `esmeralda_usage_<env>`.
+**In Esmeralda:** the dataset `esmeralda_telemetry_logs_<env>` (*"Esmeralda Telemetry & Analytics"*) in the governance project hosts the curated analytical views and sink tables below; the raw unflattened `esmeralda.usage` landing tables live in `esmeralda_usage_<env>` (*"Esmeralda Raw Usage Sinks"*). Every dataset, table, and view carries Terraform-managed descriptions, friendly names, and labels (`managed_by`, `environment`, `layer`, `domain`) so analysts opening BigQuery Studio immediately see which views are **`[START HERE]`** versus `[RAW SINK LANDING]` or `[RAW SINK / LEGACY FINOPS]`.
+
+> [!TIP]
+> **Start with the curated views, not raw landing tables:** For day-to-day FinOps, Ops, and SecOps queries, start with the **`[START HERE]`** views in `esmeralda_telemetry_logs_<env>` (`vw_monthly_agent_chargeback`, `vw_factory_hourly_cost`, `vw_partner_apigee_chargeback`, `vw_request_level_telemetry`, `vw_security_audit_trail`) or the flattened `usage_events` view. Do not query the raw landing tables in `esmeralda_usage_<env>` directly.
+>
+> **No unused spoke BigQuery datasets:** When centralized telemetry is configured (`central_events_dataset_id` set, the default when Layer 4 is deployed), `adk-agent` and `a2a-agent` skip creating local spoke BigQuery datasets (`<agent>_logs_<env>`) and stream events directly to `esmeralda_telemetry_logs_<env>`.
 
 ### Primary Tables
 
@@ -173,6 +178,9 @@ To send this telemetry through an OpenTelemetry Collector instead, deploy the co
 | **`genai_telemetry_events`** | Terraform | Partitioned `DAY` (`timestamp`), Clustered `(event_type, agent_id, session_id)` | Legacy unified JSON event envelope (historical data, read by `vw_usage_normalized`). |
 | **`esmeralda_apigee_interactions`** | Terraform (schema), filled by the central sinks | Partitioned `DAY` (`timestamp`) | Apigee partner gateway interactions in the pre-contract `ML-interaction` shape (`event = apigee.gateway.interaction`: consumer app, verified caller identity and issuer, OTel GenAI token counts, quota counters, per-leg latency timestamps; never the API key). Historical data, read by `vw_partner_apigee_chargeback`; contract-shaped Apigee records are read from `esmeralda_usage_<env>` instead. |
 | **`run_googleapis_com_requests`** | The sinks, on first log | Partitioned `DAY` | Cloud Run HTTP request logs (the MCP servers, and the Envoy adapter when enabled). |
+| **`factory_agent_owners`** | Layer 4 creates it when missing, the Layer 5 `iap-egress` unit loads it from the catalog | None | Agent factory agent → the team that maintains it (`agent`, `owner_team`, `owner_cost_center`, `source`). Empty where the factory is off. |
+| **`factory_hourly_spend`** | Terraform, written every hour by a scheduled query (only with an hourly factory budget) | Partitioned `DAY` (`hour`) | Agent factory spend per hour and billed team, with the team's budget and `over_budget` ([below](#5-vw_factory_hourly_cost-agent-factory-hourly-cost)). |
+| **`factory_issue_outcomes`** | Terraform (schema), synced by `esmeralda factory outcomes` (manual or `factories/scion-outcomes`) | Partitioned `DAY` (`synced_at`), Clustered `(repo, team, resolved)` | GitHub issue resolution outcomes (issue state, fork PRs, merged upstream PRs, attempts, resolution timestamp) joined by `vw_factory_cost_per_issue` ([below](#6-vw_factory_cost_per_issue-agent-factory-cost-per-resolved-issue)). |
 
 > [!NOTE]
 > The `principal_teams` table is created empty. Rows declared in Terraform (Layer 4 variable `principal_teams`, `source = terraform`) are served with it through the view `vw_principal_teams`, which is what the attribution reads. Each environment's `layer-4-governance` unit maps its workload projects to their owning teams (`principal_type = gcp_project`, from the Layer 1 project outputs). The Layer 5 `iap-egress` unit writes the catalog's verified principals (`catalog/.resolved/<env>.json` `attribution.principal_teams`, with references resolved to unit outputs) as `source = catalog` rows. It replaces only those rows, in one transaction, and only when they change. A partner Apigee app is one row with `principal_type = apigee_app`, e.g. `principal = example-partner-app`, `team = example-partner`.
@@ -181,16 +189,19 @@ To send this telemetry through an OpenTelemetry Collector instead, deploy the co
 
 The FinOps views are layered, each one built on the previous:
 
-| View | Grain | What it does |
-| :--- | :--- | :--- |
-| **`usage_events`** | One row per usage record | Unions the landing tables into flat, typed columns (`schema_version`, `event`, `source`, `trace_id`, `workload_name`, `workload_team`, `caller_principal`, `caller_team`, `caller_verified`, `input_tokens`, ..., `tool_name`, `tool_status`, `gateway_product`, `latency_ms`, `dimensions`). |
-| **`vw_principal_teams`** | One row per principal | The effective principal → team mapping: the `principal_teams` table plus the Terraform-declared rows. |
-| **`vw_usage_normalized`** | One row per record, any era | Adds the legacy `genai_token_consumption` rows (stdout and `genai_telemetry_events`) mapped onto the contract's OpenTelemetry semantics (`input_tokens` includes cached, `output_tokens` includes reasoning), casts every token count to `INT64`, maps project numbers to project IDs (`caller_project_id`, `workload_project`), and adds the attribution: `verified`, `billed_team`, `attribution` (`verified`, `principal_table`, `workload`, `declared`, `unattributed`, `legacy`), `declared_team`. |
-| **`vw_usage_billable`** | One **billable unit** per (`trace_id`, agent) | Joins the gateway and workload records of a request on `trace_id`. Tokens come from the gateway when it recorded them, else from the workload's `llm.call` records, else from legacy events (`token_source`). Identity: the verified gateway caller first. `agent.invocation` records are never billed (they roll up the calls), and while agents emit both the legacy and the contract events nothing is counted twice. |
-| **`vw_monthly_agent_chargeback`** | Month × team × agent × model | Monthly cost and context-caching savings (below). |
-| **`vw_request_level_telemetry`** | One row per billable unit | Per-request cost (`request_cost_usd`), token counts (`prompt`, `completion`, `thoughts`, `cached`), session and trace IDs, plus `billed_team`, `verified`, `caller_principal` and `token_source`. |
-| **`vw_partner_apigee_chargeback`** | Month × partner app × caller × proxy × model × team | Partner gateway chargeback (below): Apigee `gateway.request` rows of `vw_usage_normalized` plus the legacy `esmeralda_apigee_interactions` records, billed to the verified partner team. |
-| **`vw_security_audit_trail`** | One row per audit event | SecOps audit (below). |
+| View | Role / Tag | Grain | What it does |
+| :--- | :--- | :--- | :--- |
+| **`vw_monthly_agent_chargeback`** | **`[START HERE - FinOps]`** | Month × team × agent × model | Monthly token usage, estimated USD chargeback, and context-caching savings by `billed_team`, agent, and model (below). |
+| **`vw_factory_hourly_cost`** | **`[START HERE - FinOps]`** | Hour × team × agent × owner team × model | Agent factory token usage and estimated cost per hour, by `billed_team`, agent, the team that maintains the agent and model, with unattributed units kept (below). |
+| **`vw_factory_cost_per_issue`** | **`[START HERE - FinOps]`** | Repo × issue × paying team | Agent factory total cost across all attempts (including failed runs), role split (`lead`/`builder`/`reviewer`), cache hit ratio, attempt count, and GitHub resolution outcome (below). |
+| **`vw_factory_cost_per_issue_monthly`** | **`[START HERE - FinOps]`** | Month × paying team × primary owner team | Monthly median, p90, resolution rate, and effective cost per resolved issue built on `vw_factory_cost_per_issue` (below). |
+| **`vw_partner_apigee_chargeback`** | **`[START HERE - FinOps]`** | Month × partner app × caller × proxy × model × team | Partner gateway chargeback and latency decomposition by verified partner team (below): Apigee `gateway.request` rows of `vw_usage_normalized` plus legacy `esmeralda_apigee_interactions` records. |
+| **`vw_request_level_telemetry`** | **`[START HERE - Ops/FinOps]`** | One row per billable unit | Per-request cost (`request_cost_usd`), token counts (`prompt`, `completion`, `thoughts`, `cached`), session and trace IDs, plus `billed_team`, `verified`, `caller_principal` and `token_source`. |
+| **`vw_security_audit_trail`** | **`[START HERE - Security]`** | One row per audit event | SecOps compliance audit filtered from `cloudaudit_googleapis_com_activity` (below). |
+| **`usage_events`** | Flattened contract view | One row per usage record | Unions the raw `esmeralda_usage_<env>` landing tables into flat, typed columns (`schema_version`, `event`, `source`, `trace_id`, `workload_name`, `workload_team`, `caller_principal`, `caller_team`, `caller_verified`, `input_tokens`, ..., `tool_name`, `tool_status`, `gateway_product`, `latency_ms`, `dimensions`). |
+| **`vw_principal_teams`** | Internal building block | One row per principal | The effective principal → team mapping: the `principal_teams` table plus the Terraform-declared rows. |
+| **`vw_usage_normalized`** | Internal building block | One row per record, any era | Adds the legacy `genai_token_consumption` rows (stdout and `genai_telemetry_events`) mapped onto the contract's OpenTelemetry semantics (`input_tokens` includes cached, `output_tokens` includes reasoning), casts every token count to `INT64`, maps project numbers to project IDs (`caller_project_id`, `workload_project`), and adds the attribution: `verified`, `billed_team`, `attribution` (`verified`, `principal_table`, `workload`, `declared`, `unattributed`, `legacy`), `declared_team`. |
+| **`vw_usage_billable`** | Internal building block | One **billable unit** per (`trace_id`, agent) | Joins the gateway and workload records of a request on `trace_id`. Tokens come from the gateway when it recorded them, else from the workload's `llm.call` records, else from legacy events (`token_source`). Identity: the verified gateway caller first. `agent.invocation` records are never billed (they roll up the calls), and while agents emit both the legacy and the contract events nothing is counted twice. |
 
 > [!NOTE]
 > All views are created by the Layer 4 deploy (`uv run esmeralda deploy --layer 4`), including on a fresh environment: Terraform pre-creates every table they read.
@@ -202,7 +213,7 @@ The FinOps views are layered, each one built on the previous:
 #### 1. `vw_monthly_agent_chargeback` (FinOps Monthly TCO & Cache ROI)
 Calculates monthly cost and context-caching savings per **paying team** (`billed_team`), agent and model. A caller's team counts only when it comes from authentication (`verified = TRUE`); without a verified caller, a workload's records (`source = workload`, never gateway records) are billed to the team that owns its project (`attribution = 'workload'`, `verified = FALSE`); anything else lands in `billed_team = 'unattributed'`, and `attribution` says why. The rates are **estimates hard-coded** in [`sql/vw_monthly_agent_chargeback.sql.tpl`](../../../infrastructure/modules/4-governance/sql/vw_monthly_agent_chargeback.sql.tpl) (Gemini 3.7 Flash tier); update them to match your contract:
 * **Uncached Prompt Tokens**: `\$0.075` per 1M tokens
-* **Cached Prompt Tokens**: `\$0.01875` per 1M tokens (**75% cost reduction**)
+* **Cached Prompt Tokens**: `\$0.01875` per 1M tokens (one-quarter of the uncached rate in the SQL template)
 * **Response & Reasoning Tokens**: `\$0.30` per 1M tokens
 
 ```sql
@@ -261,20 +272,50 @@ Filters audit logs for security-critical methods:
 * `AccessSecretVersion`: Audits Secret Manager credential reads.
 * `ReasoningEngine`: Tracks Reasoning Engine deployments, updates, and deletions.
 
+#### 5. `vw_factory_hourly_cost` (Agent Factory Hourly Cost)
+Token usage and estimated cost of the [agent factory](../5-integrations/scion-factory.md) per hour, one row per hour, paying team (`billed_team`), agent (`agent_id`, the usage record's workload), the team that maintains the agent (`owner_team`, `owner_cost_center`, from `factory_agent_owners`), model, `verified`, `attribution` and caller service account (`caller_principal`). Columns: `llm_calls`, `billable_units`, `input_tokens`, `cached_tokens`, `output_tokens`, `reasoning_tokens`, `total_tokens` and `est_cost_usd`. It is built on `vw_usage_billable`, so attribution and the price estimate are the same as in `vw_monthly_agent_chargeback`. A unit belongs to the factory when its agent is in `factory_agent_owners` or its caller is a service account of the factory project. Units without a paying team stay in the view as `billed_team = 'unattributed'`, and `attribution` says why.
+
+```sql
+SELECT hour, billed_team, agent_id, owner_team, model, llm_calls, input_tokens, cached_tokens, output_tokens,
+  ROUND(est_cost_usd, 6) AS est_cost_usd, verified
+FROM `esm-<env>-governance-<sfx>.esmeralda_telemetry_logs_<env>.vw_factory_hourly_cost`
+WHERE hour >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 1 DAY)
+ORDER BY hour DESC, est_cost_usd DESC;
+```
+
+**Hourly budget per paying team.** `monitoring_config` in `infrastructure/live/<env>/env.yaml` sets it, in estimated USD per hour: `factory_hourly_budget_usd` (every billed team, `unattributed` included) and `factory_hourly_budget_team_usd` (per-team overrides, e.g. `{ "esmeralda-contributors" = 2 }`); `0` means no budget. With no budget at all (the prd default), nothing below is created. dev sets a small budget (`0.10`) so a factory run trips it. With a budget, Layer 4 adds:
+
+* a BigQuery scheduled query (`esmeralda-factory-hourly-spend-<env>`, Data Transfer Service, every hour) that runs as its own service account (`esmeralda-spend-<env>`: reads both governance datasets, writes only `factory_hourly_spend`). It rolls the view up per hour and billed team for the last three complete hours into `factory_hourly_spend`, so late usage records still land, then checks the hour that just ended. When a team spent more than its budget, the run fails with a message that starts with `ESMERALDA_FACTORY_BUDGET_EXCEEDED` and names the hour, each team, its spend, its budget and its call count;
+* the alert **Agent Factory Hourly Spend Over Budget** (below), a log-match condition on that failure.
+
+The check runs in BigQuery, not on a log-based metric. The gateway usage records carry tokens but not the paying team, which comes from the `principal_teams` join, and not the cost. A metric would also count both the gateway record and the workload record of the same request.
+
+#### 6. `vw_factory_cost_per_issue` (Agent Factory Cost per Resolved Issue)
+Joins gateway-metered `usage_events` (`event = 'llm.call'`, `source = 'gateway'`, filtered to factory runs with `run_issue` / `run_root`), `vw_principal_teams`, `factory_agent_owners`, and `factory_issue_outcomes` using the same Gemini 3.7 Flash list-price rates as `vw_factory_hourly_cost` (`\$0.075` / 1M uncached input, `\$0.01875` / 1M cached input, `\$0.30` / 1M output and reasoning). Each row reports one `(repo, issue_number, billing_team)` with total spend across **all attempts** (`total_est_cost_usd`, including failed runs), `cost_per_resolved_issue_usd`, role breakdown (`lead_cost_usd`, `builder_cost_usd`, `reviewer_cost_usd`, `other_cost_usd`), `cache_hit_ratio_pct`, `total_llm_calls`, `attempt_count`, and `resolved` status. The companion view `vw_factory_cost_per_issue_monthly` rolls this up by `billing_month`, `billing_team`, and primary `owner_team` with median, p90, and `effective_cost_per_resolved_issue_usd`.
+
+```sql
+SELECT billing_month, billing_team, owner_team, total_issues, resolved_issues,
+  ROUND(effective_cost_per_resolved_issue_usd, 4) AS effective_cost_usd,
+  ROUND(median_cost_per_resolved_issue_usd, 4) AS median_usd,
+  ROUND(p90_cost_per_resolved_issue_usd, 4) AS p90_usd
+FROM `esm-<env>-governance-<sfx>.esmeralda_telemetry_logs_<env>.vw_factory_cost_per_issue_monthly`
+ORDER BY billing_month DESC, total_est_cost_usd DESC;
+```
+
 ### Agent Analytics Events and Views (`modules/8_agent_analytics_views`)
 
-Agents that run the ADK BigQuery Agent Analytics plugin (today `ai-coe-mortgage-specialist`, set up in `apps/agents/<agent>/plugins/bq_analytics.py`) stream one row per agent event (user message, LLM request and response, tool calls, agent transfers, A2A interactions...) into `esmeralda_telemetry_logs_<env>.<agent with underscores>_events`. The agent modules set `EVENTS_PROJECT_ID`, `EVENTS_DATASET_ID` and `EVENTS_TABLE_ID`; the plugin creates the table on the agent's first start (partitioned by `timestamp`, clustered by `event_type`, `agent`, `user_id`) and writes through the Storage Write API. The agent identity only holds `roles/bigquery.dataEditor` on the governance project.
+Agents that run the ADK BigQuery Agent Analytics plugin (today `order-ops-specialist`, set up in `apps/agents/<agent>/plugins/bq_analytics.py`) stream one row per agent event (user message, LLM request and response, tool calls, agent transfers, A2A interactions...) into `esmeralda_telemetry_logs_<env>.<agent with underscores>_events`. The agent modules set `EVENTS_PROJECT_ID`, `EVENTS_DATASET_ID` and `EVENTS_TABLE_ID`; the plugin creates the table on the agent's first start (partitioned by `timestamp`, clustered by `event_type`, `agent`, `user_id`) and writes through the Storage Write API. The agent identity only holds `roles/bigquery.dataEditor` on the governance project.
 
 The plugin can also create one view per event type, but it does that with `CREATE OR REPLACE VIEW` query jobs at every start, which would need `roles/bigquery.jobUser` on the governance project. That role can only be granted per project, so it would let the agent run SQL over every governance dataset. The agents therefore run the plugin with `create_views=False`, and Layer 4 creates the same views in Terraform:
 
-* **Names:** `v_<agent with underscores>_<event type>`, for example `v_ai_coe_mortgage_specialist_llm_response` or `v_ai_coe_mortgage_specialist_tool_completed`, one per event type the plugin defines (27 in google-adk 2.14). The agent prefix keeps several agents' views apart in the shared dataset.
+* **Names:** `v_<agent with underscores>_<event type>`, for example `v_order_ops_specialist_llm_response` or `v_order_ops_specialist_tool_completed`, one per event type the plugin defines (27 in google-adk 2.14). The agent prefix keeps several agents' views apart in the shared dataset.
 * **Columns:** the plugin's own: the common columns (`timestamp`, `event_id`, `event_type`, `agent`, `session_id`, `invocation_id`, `user_id`, `trace_id`, `span_id`, `parent_span_id`, `status`, `error_message`, `is_truncated`) plus the event's JSON payload unnested into typed columns (for `LLM_RESPONSE`: `usage_prompt_tokens`, `usage_completion_tokens`, `total_ms`, `ttft_ms`, `model_version`, `finish_reason`...). They are copied from google-adk into `event_views.json`; `tests/governance/test_agent_analytics_views.py` fails when the installed google-adk defines different views (refresh the file as its docstring says, then re-apply Layer 4).
 * **Which agents:** the Layer 4 input `agent_event_tables` in `infrastructure/live/<env>/layer-4-governance/terragrunt.hcl`. A new agent that runs the plugin sets `create_views=False` and adds its `<agent>_events` table there.
 * **New environments:** BigQuery can't create a view over a table that doesn't exist yet, so Terraform only plans the views of the configured tables that already exist (the `agent_event_tables_missing` output lists the others). Re-apply Layer 4 after the first deploy of an agent that writes events: `uv run esmeralda deploy --layer 4 --env <env>`.
 
 ```sql
 SELECT agent, model_version, COUNT(*) AS responses, SUM(usage_total_tokens) AS tokens, AVG(ttft_ms) AS avg_ttft_ms
-FROM `esm-<env>-governance-<sfx>.esmeralda_telemetry_logs_<env>.v_ai_coe_mortgage_specialist_llm_response`
+FROM `esm-<env>-governance-<sfx>.esmeralda_telemetry_logs_<env>.v_order_ops_specialist_llm_response`
 WHERE timestamp > TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 1 DAY)
 GROUP BY agent, model_version;
 ```
@@ -298,7 +339,7 @@ GROUP BY agent, model_version;
 
 In PromQL a log-based metric is `logging_googleapis_com:user_<name>` with `/` replaced by `_`, and a distribution's total is its `_sum` series, e.g. `sum by (caller_team) (increase(logging_googleapis_com:user_usage_input_tokens_sum[1h]))`.
 
-Two dashboards are provisioned in the governance project. Get their IDs with `terragrunt output golden_signals_dashboard_id` / `finops_dashboard_id` in `infrastructure/live/<env>/layer-4-governance`.
+Two dashboards are provisioned in the governance project. Get their IDs with `uv run esmeralda status --env <env> --unit layer-4-governance --output golden_signals_dashboard_id` (or `finops_dashboard_id`).
 
 ### 1. `[Esmeralda <env>] FinOps - Real-Time Token Budget & Usage`
 All tiles are PromQL over the usage metrics:
@@ -325,17 +366,22 @@ All tiles are PromQL over the usage metrics:
 
 **What it is:** a Cloud Monitoring *alert policy* evaluates a metric condition and notifies one or more *notification channels* when it is breached.
 
-**In Esmeralda:** two channels are created: an email channel (address set in the Layer 4 live config) and a Pub/Sub channel on topic `esmeralda-monitoring-alerts-<env>`, available for automated remediation.
+**In Esmeralda:** `monitoring_config` in `infrastructure/live/<env>/env.yaml` drives the alerts below (every key has a default, so a missing key keeps today's behavior):
+* **Notification channels**: an email channel (address from the operator's `ESMERALDA_ALERT_EMAIL`, never from the repo), a Pub/Sub channel on topic `esmeralda-monitoring-alerts-<env>` (for automated remediation), and the existing channels listed in `notification_channels` (full resource names, e.g. a Slack or PagerDuty channel: "extra" in the table). Layer 4 doesn't create the extra channels.
+* **Thresholds**: `token_anomaly_threshold_5m` (default 500,000 tokens), `p95_latency_threshold_ms` (default 10,000 ms; whole milliseconds) and `error_rate_threshold_pct` (default 2.0% 5xx, Envoy gateway alert only).
+* **Toggles**: `enable_tco_volume_alerts` (token rate-of-change alert) and `enable_reasoning_engine_alerts` (Reasoning Engine quota alert), both on by default.
+* **Factory hourly budget**: `factory_hourly_budget_usd` and `factory_hourly_budget_team_usd` ([above](#5-vw_factory_hourly_cost-agent-factory-hourly-cost)).
 
 | Alert Policy (`[Esmeralda <env>] ...`) | Condition | Channels |
 | :--- | :--- | :--- |
-| **Runaway Agent Loop - Token Budget Exceeded** | P99 of `usage/input_tokens` (per model call or gateway request) > `runaway_loop_token_threshold` (50,000 in dev) for 60s | Email + Pub/Sub |
-| **Reasoning Engine High Query Rate / 429 Quota** | Reasoning Engine `request_count` rate > 80 for 3 min | Email + Pub/Sub |
-| **High P95 Latency (>10s)** | Cloud Run `request_latencies` P95 > 10,000 ms for 5 min | Email |
-| **Token Rate-of-Change Anomaly (>300% Spike)** | PromQL: input + output tokens over 5 min (all producers) > 500,000 | Email + Pub/Sub |
-| **Unattributed Usage - Records Without a Verified Caller** | Any `usage/unattributed_guarded_records` in 5 min (expected: 0): guarded workloads only (not Agent Runtime). On by default (`alert_on_unattributed_usage`) | Email + Pub/Sub |
-| **Gateway Attribution - Principal Without a Team** | Any `attribution/gateway_unattributed_decisions` in 5 min (expected: 0): an Agent Gateway decision let through a principal that has no `principal_teams` row. Created by the Layer 5 `iap-egress` unit, follows `alert_on_unattributed_usage` | Email + Pub/Sub |
-| **SecOps - Privilege Escalation & IAM Modification Alert** | Any `security/iam_privilege_changes` event | Email + Pub/Sub |
+| **Runaway Agent Loop - Token Budget Exceeded** | P99 of `usage/input_tokens` (per model call or gateway request) > `runaway_loop_token_threshold` (50,000 in dev) for 60s | Email + Pub/Sub + extra |
+| **Reasoning Engine High Query Rate / 429 Quota** | Reasoning Engine `request_count` rate > 80 for 3 min. Only with `enable_reasoning_engine_alerts` | Email + Pub/Sub + extra |
+| **High P95 Latency (>10s)** | Cloud Run `request_latencies` P95 > `p95_latency_threshold_ms` for 5 min (the title follows the threshold, e.g. `>5s` in prd) | Email + extra |
+| **Token Rate-of-Change Anomaly (>300% Spike)** | PromQL: input + output tokens over 5 min (all producers) > `token_anomaly_threshold_5m` (2,000,000 in prd). Only with `enable_tco_volume_alerts` | Email + Pub/Sub + extra |
+| **Unattributed Usage - Records Without a Verified Caller** | Any `usage/unattributed_guarded_records` in 5 min (expected: 0): guarded workloads only (not Agent Runtime). On by default (`alert_on_unattributed_usage`) | Email + Pub/Sub + extra |
+| **Gateway Attribution - Principal Without a Team** | Any `attribution/gateway_unattributed_decisions` in 5 min (expected: 0): an Agent Gateway decision let through a principal that has no `principal_teams` row. Created by the Layer 5 `iap-egress` unit, follows `alert_on_unattributed_usage` | Email + Pub/Sub + extra |
+| **Agent Factory Hourly Spend Over Budget** | Log match: the hourly factory spend scheduled query failed with `ESMERALDA_FACTORY_BUDGET_EXCEEDED` (a billed team spent more than its hourly budget in the hour that just ended; at most one notification per hour). Only with a factory hourly budget (`monitoring_config`, [above](#5-vw_factory_hourly_cost-agent-factory-hourly-cost)) | Email + Pub/Sub + extra |
+| **SecOps - Privilege Escalation & IAM Modification Alert** | Any `security/iam_privilege_changes` event | Email + Pub/Sub + extra |
 
 > [!IMPORTANT]
 > Unattributed usage is checked where the caller can be verified. A guarded workload (an MCP server on Cloud Run with the catalog caller guard, or a workload on GKE or another cloud) records `caller.verified = true` for every allowed caller, so any record without it counts. Agents on Agent Runtime never receive the caller's credential: their records always say `caller.verified = false`, so they are excluded from that count. Their hops are checked at the Agent Gateway instead, through the gateway decision count. See [5.3 §5](../5-multi-cloud/03-unified-observability-and-chargeback.md#5-verified-attribution-on-internal-hops-end-to-end).
@@ -343,7 +389,7 @@ All tiles are PromQL over the usage metrics:
 > [!NOTE]
 > Secret access and Reasoning Engine deployments are tracked as metrics and in `vw_security_audit_trail`, but have no alert policy. The Pub/Sub topic has no subscriber in the IaC yet.
 >
-> When the optional Envoy adapter is enabled (`envoy` in `gateways.enabled`), Layer 4 also creates a 5xx-ratio alert and a token-fetch-failure alert for `envoy-gateway-<env>`, and excludes it from the P95 latency alert. The default `direct` backend has no proxy of its own, so it adds no alert.
+> When the optional Envoy adapter is enabled (`envoy` in `gateways.enabled`), Layer 4 also creates a 5xx-ratio alert (threshold `error_rate_threshold_pct`) and a token-fetch-failure alert for `envoy-gateway-<env>`, and excludes it from the P95 latency alert. The default `direct` backend has no proxy of its own, so it adds no alert.
 
 ### Service Level Objectives (SLOs)
 
@@ -353,11 +399,14 @@ All tiles are PromQL over the usage metrics:
 
 | Service | SLO | Metric |
 | :--- | :--- | :--- |
+| `esmeralda-entrypoint-<env>` (the entry point's regional internal Application Load Balancer, forwarding rule `ilb-esmeralda-rule-<env>`) | `availability`: 99.9% of requests not answered with a 5xx (`entrypoint_availability_goal`) | `loadbalancing.googleapis.com/https/internal/request_count` (`response_code_class = 500` is bad) |
 | `esmeralda-mcp-<name>-<env>`, one per MCP server in `slo_mcp_services` (Cloud Run service `<name>-<env>`) | `availability`: 99.5% non-5xx requests; `latency`: 95% under 5,000 ms | `run.googleapis.com/request_count`, `run.googleapis.com/request_latencies` |
 | `esmeralda-agents-<env>` (all Agent Engine agents) | `availability`: 99.5% non-5xx queries; `latency`: 95% under 10,000 ms (end to end, streamed queries included) | `aiplatform.googleapis.com/reasoning_engine/request_count`, `.../request_latencies` |
 
 > [!NOTE]
-> The former platform SLOs pointed at `cx-mortgage-orchestrator` as a Cloud Run service, but it runs on Agent Engine, so they never had data. The agent SLOs now use the Agent Engine platform metrics, which every Reasoning Engine emits whatever its framework.
+> The former platform SLOs pointed at `support-assistant` as a Cloud Run service, but it runs on Agent Engine, so they never had data. The agent SLOs now use the Agent Engine platform metrics, which every Reasoning Engine emits whatever its framework.
+>
+> The entry point SLO measures what every caller of `*.<domain>` sees, whatever the backend (direct, an adapter or Apigee), so its goal is stricter than a single MCP server's or agent's. Like every goal here, it is a starting point, not a measured baseline yet. It has no data when nothing calls the entry point: a health signal for quiet periods (certificate, DNS, load balancer) is a separate follow-up.
 
 ### Cloud Data Loss Prevention (DLP) PII Template
 

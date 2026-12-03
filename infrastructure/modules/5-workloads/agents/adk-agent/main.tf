@@ -48,14 +48,21 @@ resource "google_storage_bucket" "logs" {
   uniform_bucket_level_access = true
 }
 
-# 4. Atomic Telemetry BigQuery Dataset for Agent Event Logs
+# 4. Atomic Telemetry BigQuery Dataset for Agent Event Logs (standalone/legacy fallback only;
+# skipped when central_events_dataset_id routes agent events to the central governance dataset).
 resource "google_bigquery_dataset" "analytics" {
+  count       = var.central_events_dataset_id == "" ? 1 : 0
   dataset_id  = "${replace(local.yaml_name, "-", "_")}_logs_${var.environment}"
   project     = var.project_id
   location    = var.region
   description = "Atomic event logging dataset for this agent's telemetry"
 
   delete_contents_on_destroy = true
+}
+
+moved {
+  from = google_bigquery_dataset.analytics
+  to   = google_bigquery_dataset.analytics[0]
 }
 
 data "google_project" "current" {
@@ -70,10 +77,16 @@ module "trust_domain" {
 }
 
 resource "google_bigquery_dataset_iam_member" "agent_bq_writer" {
-  dataset_id = google_bigquery_dataset.analytics.dataset_id
+  count      = var.central_events_dataset_id == "" && var.agent_service_account != "" ? 1 : 0
+  dataset_id = google_bigquery_dataset.analytics[0].dataset_id
   project    = var.project_id
   role       = "roles/bigquery.dataEditor"
   member     = "serviceAccount:${var.agent_service_account}"
+}
+
+moved {
+  from = google_bigquery_dataset_iam_member.agent_bq_writer
+  to   = google_bigquery_dataset_iam_member.agent_bq_writer[0]
 }
 
 resource "google_project_iam_member" "agent_identity_bq_writer" {
@@ -102,23 +115,41 @@ resource "google_storage_bucket_iam_member" "agent_identity_storage_user" {
 }
 
 resource "google_bigquery_dataset_iam_member" "vertex_re_bq_writer" {
-  dataset_id = google_bigquery_dataset.analytics.dataset_id
+  count      = var.central_events_dataset_id == "" ? 1 : 0
+  dataset_id = google_bigquery_dataset.analytics[0].dataset_id
   project    = var.project_id
   role       = "roles/bigquery.dataEditor"
   member     = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-aiplatform-re.iam.gserviceaccount.com"
 }
 
+moved {
+  from = google_bigquery_dataset_iam_member.vertex_re_bq_writer
+  to   = google_bigquery_dataset_iam_member.vertex_re_bq_writer[0]
+}
+
 resource "google_bigquery_dataset_iam_member" "vertex_ai_bq_writer" {
-  dataset_id = google_bigquery_dataset.analytics.dataset_id
+  count      = var.central_events_dataset_id == "" ? 1 : 0
+  dataset_id = google_bigquery_dataset.analytics[0].dataset_id
   project    = var.project_id
   role       = "roles/bigquery.dataEditor"
   member     = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-aiplatform.iam.gserviceaccount.com"
 }
 
+moved {
+  from = google_bigquery_dataset_iam_member.vertex_ai_bq_writer
+  to   = google_bigquery_dataset_iam_member.vertex_ai_bq_writer[0]
+}
+
 resource "google_project_iam_member" "agent_bq_admin" {
+  count   = var.agent_service_account != "" ? 1 : 0
   project = var.project_id
   role    = "roles/bigquery.admin"
   member  = "serviceAccount:${var.agent_service_account}"
+}
+
+moved {
+  from = google_project_iam_member.agent_bq_admin
+  to   = google_project_iam_member.agent_bq_admin[0]
 }
 
 resource "google_project_iam_member" "vertex_re_dns_peer" {
@@ -188,7 +219,7 @@ locals {
     GATEWAY_MCP_URL                 = try(var.gateway_mcp_url, null)
     A2A_AGENT_URL                   = try(var.a2a_agent_url, null)
     EVENTS_PROJECT_ID               = var.governance_project_id != "" ? var.governance_project_id : var.project_id
-    EVENTS_DATASET_ID               = var.central_events_dataset_id != "" ? var.central_events_dataset_id : google_bigquery_dataset.analytics.dataset_id
+    EVENTS_DATASET_ID               = var.central_events_dataset_id != "" ? var.central_events_dataset_id : try(google_bigquery_dataset.analytics[0].dataset_id, "")
     EVENTS_TABLE_ID                 = "${replace(local.yaml_name, "-", "_")}_events"
     # Outbound identity: the agent's own Agent Identity (no SERVICE_ACCOUNT_EMAIL). The deprecated
     # legacy_shared_invoker fallback makes it impersonate the shared MCP invoker service account.
@@ -321,7 +352,7 @@ resource "google_project_iam_member" "agent_identity_aiplatform_user" {
   member  = "principalSet://${local.trust_domain}/attribute.platformContainer/aiplatform/projects/${data.google_project.current.number}"
 }
 
-# Callers allowed to query the engine, e.g. the ingress gateway serving cx-mortgage-orchestrator.esmeralda.internal
+# Callers allowed to query the engine, e.g. the ingress gateway serving support-assistant.esmeralda.internal
 # (same grant the a2a-agent module gives its invokers).
 resource "google_project_iam_member" "invokers_aiplatform_user" {
   for_each = toset(var.invoker_service_accounts)
@@ -344,7 +375,7 @@ resource "null_resource" "runtime_config_sync" {
 
   provisioner "local-exec" {
     command = <<EOT
-      echo "🔗 Syncing runtime gateway and agent dependencies for cx-mortgage-orchestrator..."
+      echo "🔗 Syncing runtime gateway and agent dependencies for ${local.yaml_name}..."
       # This mimics updating the local environment config or calling a centralized config service
       echo "GATEWAY_MCP_URL=${var.gateway_mcp_url}" > .env.runtime
       echo "A2A_AGENT_URL=${var.a2a_agent_url}" >> .env.runtime
@@ -356,14 +387,19 @@ resource "null_resource" "runtime_config_sync" {
 # 5. AGENT REGISTRY CORE GOOGLE APIS & SERVICES
 # -----------------------------------------------------------------------------
 
+moved {
+  from = google_agent_registry_service.core_gapi_services
+  to   = google_agent_registry_service.core_gapi_services[0]
+}
+
 resource "google_agent_registry_service" "core_gapi_services" {
+  count    = var.create_core_gapi_services ? 1 : 0
   provider = google-beta
   project  = var.project_id
   location = var.region
-  # Keep service_id = "core-gapi-services": the provider plans a service_id change as in-place,
-  # but the Agent Registry API treats service_id as immutable ("inconsistent result after apply").
-  # Each agent runs in its own project so there is no collision today; per-agent naming is a follow-up.
-  service_id   = "core-gapi-services"
+  # Project-level Agent Registry entry (Agent Registry enforces unique interface URLs per project).
+  # Set create_core_gapi_services = false on additional agents sharing a project.
+  service_id   = var.core_gapi_service_id
   display_name = "gapi.core.services"
   description  = "Core Google APIs and services required for Vertex AI Agent Engine and ADK runtime"
 

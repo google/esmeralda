@@ -167,7 +167,7 @@ def test_partner_agents_record(validator: jsonschema.Draft202012Validator) -> No
         **{
             "verifyapikey.VAK-Verify-Partner-Key.app.name": "partner-smoke-test",
             "caller.identity": "anonymous",
-            "proxy.pathsuffix": "/cx-mortgage-orchestrator:streamQuery",
+            "proxy.pathsuffix": "/support-assistant:streamQuery",
             "llm.model": "gemini-2.5-flash",
             "llm.promptTokenCount": 142,
             "llm.candidatesTokenCount": 58,
@@ -178,7 +178,7 @@ def test_partner_agents_record(validator: jsonschema.Draft202012Validator) -> No
     validator.validate(record)
     assert record["event"] == "gateway.request"
     assert record["caller"] == {"principal": "partner-smoke-test", "verified": True}
-    assert record["workload"] == {"name": "cx-mortgage-orchestrator", "runtime": "agent_engine", "cloud": "gcp"}
+    assert record["workload"] == {"name": "support-assistant", "runtime": "agent_engine", "cloud": "gcp"}
     assert record["gen_ai"]["usage.input_tokens"] == 142
     assert record["gen_ai"]["usage.output_tokens"] == 58
 
@@ -186,9 +186,9 @@ def test_partner_agents_record(validator: jsonschema.Draft202012Validator) -> No
 def test_partner_agents_prefers_verified_cross_cloud_principal(validator: jsonschema.Draft202012Validator) -> None:
     flow = _base_flow(
         **{
-            "verifyapikey.VAK-Verify-Partner-Key.app.name": "aws-underwriter-app",
+            "verifyapikey.VAK-Verify-Partner-Key.app.name": "aws-installments-app",
             "caller.identity": "https://issuer.example.com#workload-123",
-            "proxy.pathsuffix": "/cx-mortgage-orchestrator:query",
+            "proxy.pathsuffix": "/support-assistant:query",
             "response.status.code": 200,
         }
     )
@@ -201,7 +201,7 @@ def test_partner_agents_prefers_verified_cross_cloud_principal(validator: jsonsc
 def test_partner_agents_invalid_key_record(validator: jsonschema.Draft202012Validator) -> None:
     flow = _base_flow(
         **{
-            "proxy.pathsuffix": "/cx-mortgage-orchestrator:query",
+            "proxy.pathsuffix": "/support-assistant:query",
             "error.status.code": 401,
             "fault.name": "InvalidApiKey",
         }
@@ -216,15 +216,15 @@ def test_partner_mcp_tool_call_record(validator: jsonschema.Draft202012Validator
     flow = _base_flow(
         **{
             "verifyapikey.VAK-Verify-Partner-Key.app.name": "partner-smoke-test",
-            "mcp.service.host": "income-verification",
-            "mcp.tool.name": "verify_income",
+            "mcp.service.host": "refunds",
+            "mcp.tool.name": "check_refund_eligibility",
             "response.status.code": 200,
         }
     )
     record = _record("partner-mcp", flow)
     validator.validate(record)
-    assert record["workload"] == {"name": "income-verification", "runtime": "cloud_run", "cloud": "gcp"}
-    assert record["tool"] == {"name": "verify_income", "server": "income-verification", "status": "ok"}
+    assert record["workload"] == {"name": "refunds", "runtime": "cloud_run", "cloud": "gcp"}
+    assert record["tool"] == {"name": "check_refund_eligibility", "server": "refunds", "status": "ok"}
     assert "gen_ai" not in record
 
 
@@ -232,7 +232,7 @@ def test_partner_mcp_forbidden_tool_record(validator: jsonschema.Draft202012Vali
     flow = _base_flow(
         **{
             "verifyapikey.VAK-Verify-Partner-Key.app.name": "partner-smoke-test",
-            "mcp.service.host": "legacy-dms",
+            "mcp.service.host": "knowledge-base",
             "mcp.tool.name": "delete_documents",
             "error.status.code": 403,
             "fault.name": "RaiseFault",
@@ -285,8 +285,8 @@ def test_partner_chargeback_view_selects_exactly_the_partner_records() -> None:
     flow = _base_flow(
         **{
             "verifyapikey.VAK-Verify-Partner-Key.app.name": "partner-smoke-test",
-            "proxy.pathsuffix": "/cx-mortgage-orchestrator:query",
-            "mcp.service.host": "income-verification",
+            "proxy.pathsuffix": "/support-assistant:query",
+            "mcp.service.host": "refunds",
             "response.status.code": 200,
         }
     )

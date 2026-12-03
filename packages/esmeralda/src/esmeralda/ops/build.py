@@ -59,38 +59,46 @@ TEST_TARGETS = ("lock-check", "test", "test-terraform")  # what `make build-agen
 
 @dataclass(frozen=True)
 class Image:
-    """One image: build context, image name, uv package to lock (optional), library wheel (optional)."""
+    """One image: build context, image name, uv package to lock (optional), library wheel (optional).
+
+    ``config`` is the Cloud Build pipeline (default: the generic ``build-image.yaml``); an empty
+    ``context`` submits with ``--no-source`` (the pipeline fetches its own sources).
+    """
 
     name: str
     context: str
     package: str | None = None
     wheel: str | None = None
     aliases: tuple[str, ...] = ()
+    config: str = BUILD_CONFIG
 
 
 # Same order as the Makefile's build-services / build-agents targets.
 SERVICES = (
-    Image(
-        "income-verification-api",
-        "apps/services/income-verification",
-        "income-verification-api",
-        aliases=("income-verification", "service-income-verification"),
-    ),
-    Image("corporate-email", "apps/services/corporate-email", "corporate-email", aliases=("service-corporate-email",)),
-    Image("legacy-dms", "apps/services/legacy-dms", "legacy-dms", aliases=("service-legacy-dms",)),
+    Image("knowledge-base", "apps/services/knowledge-base", "knowledge-base", aliases=("service-knowledge-base",)),
+    Image("orders", "apps/services/orders", "orders", aliases=("service-orders",)),
+    Image("customers", "apps/services/customers", "customers", aliases=("service-customers",)),
+    Image("refunds", "apps/services/refunds", "refunds", aliases=("service-refunds",)),
+    Image("notifications", "apps/services/notifications", "notifications", aliases=("service-notifications",)),
     Image("envoy-gateway", "apps/services/envoy", aliases=("envoy", "service-envoy")),
 )
 AGENTS = (
-    Image(
-        "ai-coe-mortgage-specialist",
-        "apps/agents/ai-coe-mortgage-specialist",
-        "ai-coe-mortgage-specialist",
-        "esmeralda",
-    ),
-    Image("cx-mortgage-orchestrator", "apps/agents/cx-mortgage-orchestrator", "cx-mortgage-orchestrator", "esmeralda"),
+    Image("order-ops-specialist", "apps/agents/order-ops-specialist", "order-ops-specialist", "esmeralda"),
+    Image("support-assistant", "apps/agents/support-assistant", "support-assistant", "esmeralda"),
 )
-GROUPS = {"services": SERVICES, "agents": AGENTS, "images": SERVICES + AGENTS}
-TARGETS = ("agents", "services", "images", "package")
+# Agent factory (env.yaml integrations.scion, Terraform-managed hub): the Gemini CLI harness (the pinned
+# Scion release's image chain + the Esmeralda llm-gateway layer), the hub's Cloud Run IAP proxy, the
+# daily run-reconciliation Cloud Run job image, and the in-cluster GKE runtime broker. Not part of
+# `images` (nor of the running-image check / release promotion): built only for the factory.
+FACTORY = (
+    Image("scion-gemini-cli", "apps/harnesses/scion-gemini-cli", config=".cloudbuild/scion-gemini-cli.yaml"),
+    Image("scion-hub-iap-proxy", "", config=".cloudbuild/scion-hub-iap-proxy.yaml"),
+    Image("factory-reconcile", "apps/jobs/factory-reconcile", "esmeralda", "esmeralda"),
+    Image("scion-broker", "apps/harnesses/scion-broker", config=".cloudbuild/scion-broker.yaml"),
+    Image("github-mcp", "apps/mcps/github-mcp", "orders", config=".cloudbuild/github-mcp.yaml"),
+)
+GROUPS = {"services": SERVICES, "agents": AGENTS, "images": SERVICES + AGENTS, "scion": FACTORY}
+TARGETS = ("agents", "services", "images", "scion", "package")
 
 
 def image_names() -> list[str]:
@@ -103,7 +111,7 @@ def select(target: str) -> list[list[Image]]:
         return [list(SERVICES), list(AGENTS)]
     if target in GROUPS:
         return [list(GROUPS[target])]
-    for img in SERVICES + AGENTS:
+    for img in SERVICES + AGENTS + FACTORY:
         if target == img.name or target in img.aliases:
             return [[img]]
     raise OpsError(
@@ -235,16 +243,18 @@ def image_commands(img: Image, settings: BuildSettings, *, tag: str, sha: str) -
             ["uv", "build", "--package", img.wheel, "--wheel", "--out-dir", f"{img.context}/dist", "--quiet"]
         )
     p = settings.project
+    staging = f"--gcs-source-staging-dir=gs://{settings.source_bucket}/source"
+    source = [img.context] if img.context else ["--no-source"]
     commands.append(
         [
             "gcloud",
             "builds",
             "submit",
-            img.context,
-            f"--config={BUILD_CONFIG}",
+            *source,
+            f"--config={img.config}",
             f"--project={p}",
             f"--service-account=projects/{p}/serviceAccounts/{settings.builder_sa}",
-            f"--gcs-source-staging-dir=gs://{settings.source_bucket}/source",
+            *([staging] if img.context else []),
             f"--substitutions=_IMAGE={img.name},_REPOSITORY_URL={settings.repository_url},_TAG={tag},_SHA_TAG=dev-{sha}",
         ]
     )

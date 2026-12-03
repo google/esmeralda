@@ -102,9 +102,9 @@ def test_caller_values_are_bounded():
 
 def test_outgoing_metadata_identifies_this_agent(monkeypatch):
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "cx-project")
-    monkeypatch.setenv("AGENT_NAME", "cx_mortgage_orchestrator")
+    monkeypatch.setenv("AGENT_NAME", "support_assistant")
     assert context.outgoing_metadata() == {
-        "caller_context": {"project_id": "cx-project", "agent_name": "cx_mortgage_orchestrator"}
+        "caller_context": {"project_id": "cx-project", "agent_name": "support_assistant"}
     }
 
 
@@ -247,7 +247,7 @@ SECRET = "ya29" + ".delegated-user-credential-value"  # split so secret scanners
 def adk_invocation(invocation_id="inv-1", caller=True):
     state = {"temp:user_auth_token": SECRET}
     if caller:
-        state[context.STATE_KEY] = {"project_id": "example-cx-project", "agent_name": "cx_mortgage_orchestrator"}
+        state[context.STATE_KEY] = {"project_id": "example-cx-project", "agent_name": "support_assistant"}
     session = SimpleNamespace(id="s-1", state=state)
     run_config = SimpleNamespace(custom_metadata={"a2a_metadata": {"user_auth_token": SECRET}})
     return SimpleNamespace(
@@ -311,7 +311,7 @@ def run_invocation(plugin, ic, *, tool_error=None, model_error=None):
 
 def test_invocation_produces_schema_valid_records(events, records, assert_valid_usage, monkeypatch):
     monkeypatch.setenv("ESMERALDA_TEAM", "ai-coe")
-    monkeypatch.setenv("K_SERVICE", "loan-agent")
+    monkeypatch.setenv("K_SERVICE", "appraisal-agent")
     plugin, _ = events
     run_invocation(plugin, adk_invocation())
 
@@ -328,7 +328,7 @@ def test_invocation_produces_schema_valid_records(events, records, assert_valid_
         }
         assert record["caller"] == {
             "verified": False,
-            "declared": {"project_id": "example-cx-project", "agent_name": "cx_mortgage_orchestrator"},
+            "declared": {"project_id": "example-cx-project", "agent_name": "support_assistant"},
         }
         assert record["source"] == "workload" and record["status"] == "ok"
 
@@ -402,7 +402,7 @@ def test_opaque_user_credential_is_masked_by_value(stream, records, monkeypatch)
     """A credential with no recognizable shape is still masked: the plugin passes the invocation's
     own token to user_credential.redact."""
     opaque = "opaque-canary-7f31c0"
-    monkeypatch.setenv("ESMERALDA_USER_CREDENTIAL_TARGETS", '{"legacy-dms.esmeralda.internal": "X-Crm-Token"}')
+    monkeypatch.setenv("ESMERALDA_USER_CREDENTIAL_TARGETS", '{"knowledge-base.esmeralda.internal": "X-Crm-Token"}')
     plugin = EsmeraldaTelemetryPlugin(agent_name="a", finalize_steps=(), emitter=TelemetryEmitter(stream))
     ic = adk_invocation()
     ic.session.state["temp:user_auth_token"] = opaque
@@ -449,10 +449,10 @@ def test_tool_server_from_mcp_connection():
 
     mcp_tool = SimpleNamespace(
         _mcp_session_manager=SimpleNamespace(
-            _connection_params=SimpleNamespace(url="https://income-verification.esmeralda.internal/mcp")
+            _connection_params=SimpleNamespace(url="https://orders.esmeralda.internal/mcp")
         )
     )
-    assert _tool_server(mcp_tool) == "income-verification"
+    assert _tool_server(mcp_tool) == "orders"
     assert _tool_server(SimpleNamespace(name="fn")) is None
 
 

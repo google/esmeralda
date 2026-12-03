@@ -39,8 +39,9 @@ Repository & platform operations (backed by ``esmeralda.ops``):
 * ``esmeralda lock [PKG...] [--dry-run] | esmeralda lock --check``
 * ``esmeralda lock --terraform | esmeralda lock --terraform --check``
 * ``esmeralda release status|promote [--version vX.Y.Z --source dev-<sha> [--verified DATE] [--dry-run]] [--json]``
-* ``esmeralda verify [--env dev|prd] [--probe <name>] [--skip-query] [--skip-catalog] [--catalog-strict]
-  [--partner] [--model-armor] [--json]``
+* ``esmeralda verify [--env dev|prd] [--scenario store|factory|all] [--runtime auto|vm|gke] [--team TEAM]
+  [--keep-agent] [--probe <name>] [--skip-query] [--skip-catalog] [--catalog-strict] [--partner]
+  [--model-armor] [--json]``
 * ``esmeralda logs <target> [--env dev|prd] [--minutes 30] [--severity DEFAULT] [--limit 50] [--json]``
 * ``esmeralda contracts [--section all|entrypoint|gateway_adapter|agent_card|env_yaml] [--json]``
 * ``esmeralda guard [--staged | --diff <range> | --all] [--json]``
@@ -865,18 +866,38 @@ def _ops_dispatch(args: argparse.Namespace) -> int:
             return int(data.get("exit_code", 2 if data.get("refused") else 0))
 
         if args.cmd == "verify":
-            data = asyncio.run(
-                runtime.verify(
-                    root,
-                    args.env,
-                    probe=args.probe,
-                    skip_query=args.skip_query,
-                    partner=getattr(args, "partner", False),
-                    model_armor=getattr(args, "model_armor", False),
-                    skip_catalog=getattr(args, "skip_catalog", False),
-                    catalog_strict=getattr(args, "catalog_strict", False),
-                )
+            scenario = getattr(args, "scenario", runtime.DEFAULT_VERIFY_SCENARIO)
+            factory_flags_used = (
+                getattr(args, "runtime", "auto") != "auto"
+                or getattr(args, "team", None) is not None
+                or bool(getattr(args, "keep_agent", False))
+                or getattr(args, "auth", "auto") != "auto"
+                or getattr(args, "hub_url", None) is not None
+                or getattr(args, "state_repo", None) is not None
             )
+            if scenario != "factory" and factory_flags_used:
+                raise OpsError(
+                    "--runtime, --team, --keep-agent, --auth, --hub-url and --state-repo require --scenario factory"
+                )
+            verify_kwargs: dict[str, Any] = {
+                "scenario": scenario,
+                "probe": args.probe,
+                "skip_query": args.skip_query,
+                "partner": getattr(args, "partner", False),
+                "model_armor": getattr(args, "model_armor", False),
+                "skip_catalog": getattr(args, "skip_catalog", False),
+                "catalog_strict": getattr(args, "catalog_strict", False),
+            }
+            if scenario == "factory":
+                verify_kwargs.update(
+                    runtime=args.runtime,
+                    team=args.team,
+                    keep_agent=args.keep_agent,
+                    auth=args.auth,
+                    hub_url=args.hub_url,
+                    state_repo=args.state_repo,
+                )
+            data = asyncio.run(runtime.verify(root, args.env, **verify_kwargs))
             print(json.dumps(data, indent=2) if args.json else _format_verify(data))
             return 0 if data.get("passed") else 1
 
@@ -915,6 +936,244 @@ def _ops_dispatch(args: argparse.Namespace) -> int:
             print(f"❌ {exc}", file=sys.stderr)
         return 2
     return 0
+
+
+def _factory_reconcile(args: argparse.Namespace, root: Path, ctx: Any) -> int:
+    """``factory reconcile``: 0 no discrepancies, 3 discrepancies (errors raise to ``_factory``)."""
+    from esmeralda.ops import factory, factory_reconcile
+    from esmeralda.ops.repo import OpsError
+
+    day = args.day or factory_reconcile.default_day()
+    projects = factory.team_projects(factory.load_factory_projects(root, args.env), args.team)
+    if args.usage_file:
+        usage = factory_reconcile.load_json(args.usage_file)
+    else:
+        outputs, _ = factory._outputs(Path(args.state_repo).expanduser() if args.state_repo else root, args.env,
+                                      factory.PROJECTS_UNIT)
+        governance = str(outputs.get("governance_project_id") or "")
+        if not governance:
+            raise OpsError(f"no governance_project_id output for {args.env}: deploy layer-1-projects or use --usage-file")
+        try:
+            usage = factory_reconcile.query_usage(governance, f"esmeralda_telemetry_logs_{args.env}", day)
+        except Exception as exc:  # noqa: BLE001 - credentials, HTTP and query errors alike
+            raise OpsError(f"usage_events query failed: {exc}") from exc
+    if args.hub_file:
+        payload = factory_reconcile.load_json(args.hub_file)
+        agents = factory_reconcile.agents_from_payload(payload)
+        teams = {str(k): str(v) for k, v in (payload.get("project_teams") or {}).items()} if isinstance(payload, dict) else {}
+    else:
+        with _factory_connect(ctx, args) as client:
+            teams = factory_reconcile.hub_project_teams(client, projects)
+            agents = factory_reconcile.fetch_hub_agents(client, teams)
+    data = factory_reconcile.report(day, usage, agents, teams)
+    print(json.dumps(data, indent=2) if args.json else factory_reconcile.format_report(data))
+    return 0 if data["ok"] else 3
+
+
+def _factory_reconcile_scheduled(args: argparse.Namespace) -> int:
+    """``factory reconcile --scheduled``: the daily Cloud Run job (no checkout, no state; see the module doc)."""
+    from contextlib import contextmanager
+
+    from esmeralda.ops import factory, factory_reconcile, repo
+
+    @contextmanager
+    def connect(hub_url: str, environ: dict[str, str]) -> Any:
+        with factory.connect(factory.Context(env=args.env, hub_url=hub_url), "sa", environ=dict(environ)) as client:
+            yield client
+
+    environ = repo.tool_env()
+    code, _ = factory_reconcile.run_scheduled(environ, args.day or factory_reconcile.default_day(), connect=connect)
+    return code
+
+
+def _factory_outcomes(args: argparse.Namespace) -> int:
+    """``factory outcomes``: sync GitHub issue outcomes into BigQuery ``factory_issue_outcomes``."""
+    from esmeralda.ops import factory, factory_outcomes, repo
+    from esmeralda.ops.repo import OpsError
+
+    environ = repo.tool_env()
+    if getattr(args, "scheduled", False):
+        code, _ = factory_outcomes.run_scheduled(environ, dry_run=args.dry_run)
+        return code
+
+    try:
+        upstream_repo = factory_outcomes.validate_repo_slug(
+            args.github_repo or environ.get("ESMERALDA_UPSTREAM_REPO") or factory_outcomes.DEFAULT_REPO
+        )
+        fork_repo = factory_outcomes.validate_repo_slug(args.fork_repo) if args.fork_repo else None
+        governance = args.governance_project or environ.get(factory_outcomes.GOVERNANCE_PROJECT_VAR, "").strip()
+        if not governance:
+            try:
+                root = _resolve_root(args.state_repo)
+                outputs, _ = factory._outputs(root, args.env, factory.PROJECTS_UNIT)
+                governance = str(outputs.get("governance_project_id") or "")
+            except OpsError:
+                governance = ""
+        if not governance and not args.dry_run:
+            raise OpsError(
+                f"no governance_project_id output for {args.env}: deploy layer-1-projects, pass "
+                "--governance-project, or use --dry-run"
+            )
+        dataset = args.dataset or f"esmeralda_telemetry_logs_{args.env}"
+        usage_issues: dict[int, dict[str, Any]] = {}
+        if governance:
+            try:
+                usage_issues = factory_outcomes.query_usage_issues(
+                    governance, dataset, lookback_days=args.lookback_days
+                )
+            except Exception as exc:  # noqa: BLE001 - credentials, HTTP and query errors alike
+                if not args.dry_run:
+                    raise OpsError(f"usage_events query failed: {exc}") from exc
+        gh = factory_outcomes.GitHubClient(token=factory_outcomes.github_token(environ))
+        outcomes = factory_outcomes.collect_outcomes(
+            upstream_repo,
+            github=gh,
+            fork_repo=fork_repo,
+            usage_issues=usage_issues,
+            issues=args.issue,
+            default_team=args.team,
+        )
+        write_res = (
+            {"written": 0, "skipped": True}
+            if args.dry_run
+            else factory_outcomes.upsert_outcomes(governance, dataset, outcomes)
+        )
+        data = {
+            "env": args.env,
+            "repo": upstream_repo,
+            "fork_repo": fork_repo,
+            "governance_project": governance or None,
+            "dataset": dataset,
+            "dry_run": args.dry_run,
+            "issues": len(outcomes),
+            "resolved": sum(1 for item in outcomes if item.resolved),
+            "written": int(write_res.get("written") or 0),
+            "outcomes": [item.to_row() for item in outcomes],
+        }
+        print(json.dumps(data, indent=2) if args.json else factory_outcomes.format_outcomes(data))
+        return 0
+    except (OpsError, ValueError, RuntimeError) as exc:
+        if getattr(args, "json", False):
+            print(json.dumps({"ok": False, "error": str(exc)}, indent=2))
+        else:
+            print(f"❌ {exc}", file=sys.stderr)
+        return 2
+
+
+def _factory_connect(ctx: Any, args: argparse.Namespace) -> Any:
+    from esmeralda.ops import factory
+
+    kw: dict[str, Any] = {}
+    if getattr(args, "iap_audience", None):
+        kw["iap_audience"] = args.iap_audience
+    if getattr(args, "impersonate_sa", None):
+        kw["impersonate_sa"] = args.impersonate_sa
+    if getattr(args, "sa", None):
+        kw["sa_email"] = args.sa
+    return factory.connect(ctx, args.auth, **kw)
+
+
+def _factory(args: argparse.Namespace) -> int:
+    """``factory bootstrap | status | sync | start | reconcile | outcomes | logs | look | conversations | inspect``:
+    exit 0 ok, 1 failures (sync, bootstrap) or nothing to look at (look), 2 error, 3 drift / discrepancies
+    (status, reconcile)."""
+    from esmeralda.ops import factory
+    from esmeralda.ops.repo import OpsError
+    from esmeralda.ops.scion_hub import HubError
+
+    if args.factory_cmd == "reconcile" and getattr(args, "scheduled", False):
+        return _factory_reconcile_scheduled(args)
+    if args.factory_cmd == "outcomes":
+        return _factory_outcomes(args)
+    try:
+        root = _resolve_root(getattr(args, "repo", None))
+        ctx = factory.load_context(
+            root, args.env, state_repo=args.state_repo, hub_url=getattr(args, "hub_url", None),
+            vertex_project=getattr(args, "vertex_project", None),
+            vertex_base_url=getattr(args, "vertex_base_url", None),
+        )
+        if args.factory_cmd in ("logs", "look", "conversations", "inspect"):
+            return _factory_debug(args, root, ctx)
+        if args.factory_cmd == "start" and args.dry_run:
+            data = factory.start(root, ctx, None, team=args.team, agent=args.agent, issue=args.issue,
+                                 task=args.task, role=args.role, dry_run=True)
+            print(json.dumps(data, indent=2) if args.json else factory.format_start(data))
+            return 0
+        if args.factory_cmd == "sync" and args.offline:
+            data = factory.sync(root, ctx, None, team=args.team, dry_run=args.dry_run,
+                                skill_version=args.skill_version)
+            print(json.dumps(data, indent=2) if args.json else factory.format_sync(data))
+            return 0
+        if args.factory_cmd == "reconcile":
+            return _factory_reconcile(args, root, ctx)
+        with _factory_connect(ctx, args) as client:
+            if args.factory_cmd == "bootstrap":
+                from esmeralda.ops import factory_bootstrap
+
+                data = factory_bootstrap.bootstrap(
+                    root,
+                    ctx,
+                    client,
+                    team=args.team,
+                    dry_run=args.dry_run,
+                    default_scratchpad=args.default_scratchpad,
+                    reconciler_sa=args.reconciler_sa,
+                    broker=args.broker,
+                    set_default_broker=args.set_default_broker,
+                    git_remote=args.git_remote or "",
+                    skill_version=args.skill_version,
+                )
+                print(json.dumps(data, indent=2) if args.json else factory_bootstrap.format_bootstrap(data))
+                return 1 if data["failed"] else 0
+            if args.factory_cmd == "status":
+                data = factory.status(root, ctx, client, team=args.team, skill_version=args.skill_version)
+                print(json.dumps(data, indent=2) if args.json else factory.format_status(data))
+                return 0 if data["in_sync"] else 3
+            if args.factory_cmd == "sync":
+                data = factory.sync(root, ctx, client, team=args.team, dry_run=args.dry_run,
+                                    skill_version=args.skill_version)
+                print(json.dumps(data, indent=2) if args.json else factory.format_sync(data))
+                return 1 if data["failed"] else 0
+            data = factory.start(root, ctx, client, team=args.team, agent=args.agent, issue=args.issue,
+                                 task=args.task, role=args.role)
+            print(json.dumps(data, indent=2) if args.json else factory.format_start(data))
+            return 0
+    except (OpsError, HubError) as exc:
+        if getattr(args, "json", False):
+            print(json.dumps({"ok": False, "error": str(exc)}, indent=2))
+        else:
+            print(f"❌ {exc}", file=sys.stderr)
+        return 2
+
+
+def _factory_debug(args: argparse.Namespace, root: Path, ctx: Any) -> int:
+    """``factory logs | look | conversations | inspect`` (errors are handled by ``_factory``)."""
+    from esmeralda.ops import factory_debug
+
+    def emit(data: dict, text: str) -> None:
+        print(json.dumps(data, indent=2) if args.json else text)
+
+    if args.factory_cmd == "inspect":
+        if not args.json:
+            print(f"🔎 Copying {args.agent}'s session and workspace from the hub VM (read only, may take a "
+                  "minute or two)...", file=sys.stderr)
+        data = factory_debug.inspect(root, ctx, args.agent, team=args.team, out=args.out,
+                                     with_workspace=not args.no_workspace, last=args.last)
+        emit(data, factory_debug.format_inspect(data))
+        return 0
+    slugs = factory_debug.project_slugs(root, ctx.env, args.team)
+    with _factory_connect(ctx, args) as client:
+        if args.factory_cmd == "logs":
+            data = factory_debug.logs(client, slugs, args.agent, tail=args.tail)
+            emit(data, factory_debug.format_logs(data))
+            return 0
+        if args.factory_cmd == "look":
+            data = factory_debug.look(client, slugs, args.agent, lines=args.lines)
+            emit(data, factory_debug.format_look(data))
+            return 0 if data["output"] else 1
+        data = factory_debug.conversations(client, slugs, args.agent, limit=args.limit)
+        emit(data, factory_debug.format_conversations(data, full=args.full))
+        return 0
 
 
 def _positive_seconds(value: str) -> float:
@@ -1089,7 +1348,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     build_p.add_argument(
         "target", nargs="?",
-        help="agents | services | images | package | an image (e.g. legacy-dms, cx-mortgage-orchestrator)",
+        help="agents | services | images | package | an image (e.g. orders, support-assistant)",
     )
     build_p.add_argument("--tag", help="mutable tag (default: $BUILD_TAG or dev-latest); :dev-<gitsha> is always added")
     build_p.add_argument("--skip-tests", action="store_true", help="don't run the tests before agent builds")
@@ -1159,6 +1418,44 @@ def _parser() -> argparse.ArgumentParser:
         "verify",
         help="run gateway conformance probes and remote specialist + orchestrator queries (or --partner checks)",
     )
+    verify.add_argument(
+        "--scenario",
+        choices=["store", "factory", "all"],
+        default="store",
+        help="verification scenario: store (Garimpo, default), factory (Scion agent factory), or all",
+    )
+    verify.add_argument(
+        "--runtime",
+        choices=["auto", "vm", "gke"],
+        default="auto",
+        help="with --scenario factory: target runtime broker & principal check (auto, vm, or gke; default: auto)",
+    )
+    verify.add_argument(
+        "--team",
+        help="with --scenario factory: target team name or Scion project slug (default: esmeralda-contributors)",
+    )
+    verify.add_argument(
+        "--keep-agent",
+        action="store_true",
+        help="with --scenario factory: keep the ephemeral smoke agent after verification for debugging",
+    )
+    verify.add_argument(
+        "--auth",
+        choices=["auto", "iap", "tunnel", "token", "sa"],
+        default="auto",
+        help="with --scenario factory: how to reach the Scion Hub (default: auto)",
+    )
+    verify.add_argument(
+        "--hub-url",
+        help="with --scenario factory: Scion Hub URL override (default: factories/scion-hub output hub_url)",
+    )
+    verify.add_argument(
+        "--state-repo",
+        help=(
+            "with --scenario factory: checkout holding the Terraform state "
+            "(default: this one, else the main checkout)"
+        ),
+    )
     verify.add_argument("--probe", help="filter gateway conformance check to a specific host or probe kind")
     verify.add_argument(
         "--skip-query",
@@ -1191,7 +1488,7 @@ def _parser() -> argparse.ArgumentParser:
         "logs",
         help="fetch recent Cloud Logging entries for an agent or MCP service (tracebacks collapsed, deduplicated)",
     )
-    logs_p.add_argument("target", help="agent or MCP service name (e.g. cx-mortgage-orchestrator, legacy-dms)")
+    logs_p.add_argument("target", help="agent or MCP service name (e.g. support-assistant, orders)")
     logs_p.add_argument("--minutes", type=int, default=30, help="look-back window in minutes (default: 30)")
     logs_p.add_argument("--severity", default="DEFAULT", help="minimum log severity (default: DEFAULT)")
     logs_p.add_argument("--limit", type=int, default=50, help="maximum distinct entries (default: 50)")
@@ -1307,6 +1604,209 @@ def _parser() -> argparse.ArgumentParser:
                         "registers that are missing live (network)")
     _add_common_ops_flags(diff_p, with_env=True)
 
+    factory_p = sub.add_parser(
+        "factory",
+        help="agent factory Scion hub: zero-touch bootstrap, drift against the catalog (status), declarative sync, "
+        "start one run, and read-only debugging (logs, look, conversations, inspect)",
+    )
+    # Literal copies of esmeralda.ops.factory defaults (not imported here: it pulls in httpx); a test pins them.
+    factory_defaults = {"base_url": "http://127.0.0.1:8787", "skill_version": "1.2.0"}
+    factory_sub = factory_p.add_subparsers(dest="factory_cmd", required=True)
+    f_bootstrap = factory_sub.add_parser(
+        "bootstrap",
+        help="idempotent zero-touch Scion Hub bootstrap from the catalog: project defaults, team projects, GCP SAs, "
+        "reconciler project-viewer access, optional runtime broker attachment, catalog sync, and GitHub App checklist",
+    )
+    f_bootstrap.add_argument("--dry-run", action="store_true", help="show what would change, modify nothing on the hub")
+    f_bootstrap.add_argument(
+        "--default-scratchpad",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="set hub default_scratchpad (default: auto-disable when integrations.scion.gke.enabled is true)",
+    )
+    f_bootstrap.add_argument(
+        "--reconciler-sa",
+        help="reconciler service account email to grant project-viewer (default: factories/scion-reconcile output)",
+    )
+    f_bootstrap.add_argument(
+        "--broker",
+        help="online runtime broker name/slug to attach as a provider on every team project (e.g. scion-gke-broker)",
+    )
+    f_bootstrap.add_argument(
+        "--set-default-broker",
+        action="store_true",
+        help="with --broker: also set the broker as each team project's default runtime broker",
+    )
+    f_bootstrap.add_argument(
+        "--git-remote",
+        help="optional git repository HTTPS URL used when creating missing team projects (workspaceMode: per-agent)",
+    )
+    f_status = factory_sub.add_parser(
+        "status", help="hub health, team projects, and drift between the catalog and the hub (exit 3 on drift)"
+    )
+    f_sync = factory_sub.add_parser(
+        "sync",
+        help="publish templates, the esmeralda-rules skill, agent -> service account mapping, billed team and "
+        "model gateway env vars to every team project (idempotent; never starts agents)",
+    )
+    f_sync.add_argument("--dry-run", action="store_true", help="show what would change, change nothing")
+    f_sync.add_argument(
+        "--offline", action="store_true", help="with --dry-run: print the desired state without contacting the hub"
+    )
+    f_start = factory_sub.add_parser(
+        "start", help="start one factory agent run in a team's project, as that team's service account for it"
+    )
+    f_start.add_argument("--agent", required=True, help="factory agent (catalog factory_agents), e.g. esmeralda-lead")
+    f_start.add_argument("--issue", type=int, help="upstream issue number the run works on")
+    f_start.add_argument("--task", help="task text (with --issue: extra instructions)")
+    f_start.add_argument("--role", help="agent role (default: full for the lead, else the project default)")
+    f_start.add_argument("--dry-run", action="store_true", help="print the run request, start nothing")
+    f_reconcile = factory_sub.add_parser(
+        "reconcile",
+        help="check a day's recorded run origin (usage records: root/parent run, project, payer, initiator, origin) "
+        "against the hub's agents and ancestry (read only; exit 3 on discrepancies)",
+    )
+    f_reconcile.add_argument("--day", help="UTC day to check, YYYY-MM-DD (default: yesterday)")
+    f_reconcile.add_argument(
+        "--hub-file", help="hub agents from a file (a GET /api/v1/agents export) instead of the live hub"
+    )
+    f_reconcile.add_argument(
+        "--usage-file", help="usage rows from a file (JSON list of usage_events run rows) instead of BigQuery"
+    )
+    f_reconcile.add_argument(
+        "--scheduled", action="store_true",
+        help="the daily job's mode: no checkout or state, inputs from ESMERALDA_* env vars, the hub through IAP as "
+        "ESMERALDA_FACTORY_HUB_SA (--auth sa), one structured log line; exit 0 when the check ran, 2 when it failed",
+    )
+    for f_p in (f_bootstrap, f_status, f_sync, f_start, f_reconcile):
+        f_p.add_argument(
+            "--team", required=f_p is f_start,
+            help="only this team's Scion project (team name or project slug)" if f_p is not f_start
+            else "paying team (its Scion project, catalog factory.scion_project)",
+        )
+        f_p.add_argument(
+            "--auth", choices=["auto", "iap", "tunnel", "token", "sa"], default="auto",
+            help="how to reach the IAP-protected hub: iap (you, via Proxy-Authorization and a programmatic IAP OAuth "
+            "client), tunnel (IAP SSH tunnel + ESMERALDA_SCION_HUB_TOKEN), token (--hub-url + token), sa (IAP as "
+            "ESMERALDA_FACTORY_HUB_SA); auto: iap if configured, else tunnel, else sa",
+        )
+        f_p.add_argument(
+            "--iap-audience",
+            help="programmatic IAP OAuth Client ID audience for --auth iap (default: ESMERALDA_FACTORY_IAP_CLIENT_ID "
+            "or ESMERALDA_FACTORY_BROKER_IAP_CLIENT_ID)",
+        )
+        f_p.add_argument(
+            "--impersonate-sa",
+            help="service account to impersonate for --auth iap with gcloud print-identity-token "
+            "(default: ESMERALDA_FACTORY_IAP_IMPERSONATE_SA)",
+        )
+        f_p.add_argument(
+            "--sa",
+            help="service account email for --auth sa (default: ESMERALDA_FACTORY_HUB_SA, else "
+            "factories/scion-hub output factory_admin_sa_email)",
+        )
+        f_p.add_argument("--hub-url", help="hub URL (default: factories/scion-hub output hub_url)")
+        f_p.add_argument(
+            "--state-repo", help="checkout holding the Terraform state (default: this one, else the main checkout)"
+        )
+        f_p.add_argument(
+            "--vertex-project", help="GOOGLE_CLOUD_PROJECT for model calls (default: layer-1 cx_agents_project_id)"
+        )
+        f_p.add_argument(
+            "--vertex-base-url", help=f"GOOGLE_VERTEX_BASE_URL (default: {factory_defaults['base_url']})"
+        )
+        f_p.add_argument("--skill-version", default=factory_defaults["skill_version"],
+                         help=f"esmeralda-rules version to publish (default: {factory_defaults['skill_version']})")
+        _add_common_ops_flags(f_p, with_env=True)
+
+    f_outcomes = factory_sub.add_parser(
+        "outcomes",
+        help="sync GitHub issue resolution outcomes (fork PRs, merged upstream PRs, attempts) into BigQuery "
+        "factory_issue_outcomes for vw_factory_cost_per_issue",
+    )
+    f_outcomes.add_argument("--env", default="dev", help="environment under infrastructure/live (default: dev)")
+    f_outcomes.add_argument(
+        "--repo", dest="github_repo",
+        help="upstream GitHub repository owner/name (default: $ESMERALDA_UPSTREAM_REPO or google/esmeralda)",
+    )
+    f_outcomes.add_argument("--fork-repo", help="optional fork GitHub repository owner/name to scan for draft/fork PRs")
+    f_outcomes.add_argument("--team", help="optional default paying team for rows without usage_events history")
+    f_outcomes.add_argument(
+        "--issue", type=int, action="append", help="specific upstream issue number to sync (repeatable)"
+    )
+    f_outcomes.add_argument(
+        "--lookback-days", type=int, default=90, help="days of usage_events history to scan (default: 90)"
+    )
+    f_outcomes.add_argument("--governance-project", help="override BigQuery governance project ID")
+    f_outcomes.add_argument("--dataset", help="override BigQuery dataset ID (default: esmeralda_telemetry_logs_<env>)")
+    f_outcomes.add_argument(
+        "--state-repo", help="checkout holding the Terraform state (default: this one, else the main checkout)"
+    )
+    f_outcomes.add_argument(
+        "--dry-run", action="store_true", help="collect outcomes and print them without writing to BigQuery"
+    )
+    f_outcomes.add_argument(
+        "--scheduled", action="store_true",
+        help="daily job mode: no checkout or state, inputs from ESMERALDA_* env vars, one structured log line; "
+        "exit 0 on success, 2 on failure",
+    )
+    f_outcomes.add_argument("--json", action="store_true", help="output machine-readable JSON")
+
+    # debugging (read-only): no Scion CLI needed
+    f_logs = factory_sub.add_parser("logs", help="an agent's agent.log through the hub (what `scion logs` reads)")
+    f_logs.add_argument("--tail", type=int, default=100, help="lines from the end (default: 100; 0: all)")
+    f_look = factory_sub.add_parser(
+        "look", help="an agent's current terminal (what `scion look` shows); needs a running agent (exit 1 if not)"
+    )
+    f_look.add_argument("--lines", type=int, default=0, help="also this many lines of scrollback")
+    f_conv = factory_sub.add_parser(
+        "conversations",
+        help="the project's conversations and messages, your hub notifications, and each agent's initial task "
+        "and creator (agents delegate through the task, not chat)",
+    )
+    f_conv.add_argument("--limit", type=int, default=20, help="messages per conversation (default: 20)")
+    f_conv.add_argument("--full", action="store_true", help="do not shorten tasks and messages")
+    f_inspect = factory_sub.add_parser(
+        "inspect",
+        help="post-mortem of a stopped agent over IAP SSH to the hub VM (read only: docker cp + docker logs): "
+        "gemini-cli session history and workspace git state, copied outside the repository, plus a summary",
+    )
+    f_inspect.add_argument(
+        "--out", help="directory for the copies (default: ~/.cache/esmeralda/factory-inspect/<agent>/<UTC time>)"
+    )
+    f_inspect.add_argument("--no-workspace", action="store_true",
+                           help="skip the workspace git state (faster: the copy streams the whole workspace)")
+    f_inspect.add_argument("--last", type=int, default=15, help="last N tool calls to show (default: 15)")
+    for f_p in (f_logs, f_look, f_conv, f_inspect):
+        f_p.add_argument("agent", nargs="?" if f_p is f_conv else None,
+                         help="agent slug, e.g. esmeralda-lead" + (" (default: every agent)" if f_p is f_conv else ""))
+        f_p.add_argument("--team", help="team name or Scion project slug (default: every team project in the catalog)")
+        if f_p is not f_inspect:
+            f_p.add_argument(
+                "--auth", choices=["auto", "iap", "tunnel", "token", "sa"], default="auto",
+                help="how to reach the hub, as for `factory status` (default: auto)",
+            )
+            f_p.add_argument(
+                "--iap-audience",
+                help="programmatic IAP OAuth Client ID audience for --auth iap "
+                "(default: ESMERALDA_FACTORY_IAP_CLIENT_ID or ESMERALDA_FACTORY_BROKER_IAP_CLIENT_ID)",
+            )
+            f_p.add_argument(
+                "--impersonate-sa",
+                help="service account to impersonate for --auth iap with gcloud print-identity-token "
+                "(default: ESMERALDA_FACTORY_IAP_IMPERSONATE_SA)",
+            )
+            f_p.add_argument(
+                "--sa",
+                help="service account email for --auth sa (default: ESMERALDA_FACTORY_HUB_SA, else "
+                "factories/scion-hub output factory_admin_sa_email)",
+            )
+            f_p.add_argument("--hub-url", help="hub URL (default: factories/scion-hub output hub_url)")
+        f_p.add_argument(
+            "--state-repo", help="checkout holding the Terraform state (default: this one, else the main checkout)"
+        )
+        _add_common_ops_flags(f_p, with_env=True)
+
     return parser
 
 
@@ -1328,6 +1828,8 @@ def main(argv: list[str] | None = None) -> int:
         return server.main(args.repo)
     if args.cmd == "catalog":
         return _catalog(args)
+    if args.cmd == "factory":
+        return _factory(args)
     return _ops_dispatch(args)
 
 

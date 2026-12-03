@@ -50,14 +50,15 @@ variable "vpc_name" {
 }
 
 variable "agent_name" {
-  description = "The registered display name of the AI CoE mortgage specialist reasoning engine"
+  description = "The registered display name of the A2A specialist reasoning engine"
   type        = string
-  default     = "ai-coe-mortgage-specialist"
+  default     = "order-ops-specialist"
 }
 
 variable "agent_service_account" {
-  description = "The email address of the dedicated A2A Agent service account created in Layer 3"
+  description = "Optional email address of a dedicated A2A Agent service account created in Layer 3 (unused when enable_agent_identity = true)"
   type        = string
+  default     = ""
 }
 
 variable "invoker_service_accounts" {
@@ -145,7 +146,7 @@ variable "governance_project_id" {
 }
 
 variable "central_events_dataset_id" {
-  description = "Central BigQuery dataset ID in the governance project for agent event logs"
+  description = "Central BigQuery dataset ID in the governance project for agent event logs. When set, no local spoke BigQuery dataset is created."
   type        = string
   default     = ""
 }
@@ -160,4 +161,16 @@ variable "model_gateway_url" {
   description = "Gemini base URL of the model gateway (governance.capabilities.model_gateway = \"apigee\"), set as ESMERALDA_MODEL_GATEWAY_URL; empty (default) = the agent calls Vertex AI directly"
   type        = string
   default     = ""
+}
+
+variable "core_gapi_service_id" {
+  description = "Agent Registry service_id for core Google APIs in this agent's project. Defaults to \"core-gapi-services\" for single-agent projects."
+  type        = string
+  default     = "core-gapi-services"
+}
+
+variable "create_core_gapi_services" {
+  description = "Whether to create the project-level Agent Registry entry for core Google APIs. Set to false for additional agents sharing a project where another agent unit already owns core-gapi-services (Agent Registry enforces unique interface URLs per project)."
+  type        = bool
+  default     = true
 }

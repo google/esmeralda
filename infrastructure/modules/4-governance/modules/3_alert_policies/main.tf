@@ -28,7 +28,7 @@ resource "google_monitoring_notification_channel" "pubsub_alert" {
 }
 
 locals {
-  email_channel_names = google_monitoring_notification_channel.email_alert[*].name
+  email_channel_names = concat(google_monitoring_notification_channel.email_alert[*].name, var.monitoring_config.notification_channels)
   alert_channel_names = concat(local.email_channel_names, [google_monitoring_notification_channel.pubsub_alert.name])
 }
 
@@ -341,6 +341,7 @@ EOF
 
 # 5. Alert Policy: Reasoning Engine Quota & 429 Rate Limit
 resource "google_monitoring_alert_policy" "reasoning_engine_quota" {
+  count        = var.monitoring_config.enable_reasoning_engine_alerts ? 1 : 0
   project      = var.governance_project_id
   display_name = "[Esmeralda ${var.environment}] Reasoning Engine High Query Rate / 429 Quota"
   combiner     = "OR"
@@ -377,23 +378,35 @@ EOF
   notification_channels = local.alert_channel_names
 }
 
-# 7. Alert Policy: High P95 Latency (>10,000 ms) with Embedded SRE Runbook
+# The alert became optional (enable_reasoning_engine_alerts): keep the deployed policy.
+moved {
+  from = google_monitoring_alert_policy.reasoning_engine_quota
+  to   = google_monitoring_alert_policy.reasoning_engine_quota[0]
+}
+
+# 7. Alert Policy: High P95 Latency (> monitoring_config.p95_latency_threshold_ms, default 10,000 ms) with Embedded SRE Runbook
+locals {
+  # Labels for the alert texts: "10s" and "10,000 ms" for the 10000 default.
+  p95_latency_seconds  = var.monitoring_config.p95_latency_threshold_ms / 1000
+  p95_latency_ms_label = var.monitoring_config.p95_latency_threshold_ms >= 1000 ? format("%d,%03d", floor(var.monitoring_config.p95_latency_threshold_ms / 1000), var.monitoring_config.p95_latency_threshold_ms % 1000) : format("%d", var.monitoring_config.p95_latency_threshold_ms)
+}
+
 resource "google_monitoring_alert_policy" "p95_latency" {
   project      = var.governance_project_id
-  display_name = "[Esmeralda ${var.environment}] High P95 Latency (>10s)"
+  display_name = "[Esmeralda ${var.environment}] High P95 Latency (>${local.p95_latency_seconds}s)"
   combiner     = "OR"
 
   documentation {
     content   = <<EOF
-### 🚨 HIGH P95 LATENCY DEGRADATION DETECTED (>10,000 ms)
-**Alert Trigger**: P95 end-to-end latency across Cloud Run MCPs or Reasoning Engines exceeded 10 seconds.
+### 🚨 HIGH P95 LATENCY DEGRADATION DETECTED (>${local.p95_latency_ms_label} ms)
+**Alert Trigger**: P95 end-to-end latency across Cloud Run MCPs or Reasoning Engines exceeded ${local.p95_latency_seconds} seconds.
 
 #### 🛠️ Immediate On-Call Action Plan:
 1. Check Cloud Run MCP cold starts in `prj-esmeralda-mcps`:
    `metric.type="run.googleapis.com/container/startup_latencies"`
 2. Inspect Cloud Trace explorer for bottleneck spans:
    `https://console.cloud.google.com/traces/explorer?project=${var.governance_project_id}`
-3. Verify if downstream legacy services (e.g. `legacy-dms`) are timing out.
+3. Verify if downstream MCP services (e.g. `orders`) are timing out.
 EOF
     mime_type = "text/markdown"
   }
@@ -405,7 +418,7 @@ EOF
       filter          = "resource.type = \"cloud_run_revision\" AND metric.type = \"run.googleapis.com/request_latencies\"${local.exclude_gateway_service}"
       duration        = "300s"
       comparison      = "COMPARISON_GT"
-      threshold_value = 10000
+      threshold_value = var.monitoring_config.p95_latency_threshold_ms
       aggregations {
         alignment_period   = "60s"
         per_series_aligner = "ALIGN_PERCENTILE_95"
@@ -439,13 +452,13 @@ locals {
 resource "google_monitoring_alert_policy" "gateway_5xx_ratio" {
   count        = local.gateway_alerts ? 1 : 0
   project      = var.governance_project_id
-  display_name = "[Esmeralda ${var.environment}] Ingress Gateway 5xx Ratio (>${var.gateway_error_rate_threshold_pct}%)"
+  display_name = "[Esmeralda ${var.environment}] Ingress Gateway 5xx Ratio (>${var.monitoring_config.error_rate_threshold_pct}%)"
   combiner     = "OR"
 
   documentation {
     content   = <<EOF
-### 🚨 INGRESS GATEWAY 5XX RATIO ABOVE ${var.gateway_error_rate_threshold_pct}%
-**Alert Trigger**: More than ${var.gateway_error_rate_threshold_pct}% of the requests to `${var.gateway_service_name}` (`*.esmeralda.internal`) returned 5xx over 5 minutes.
+### 🚨 INGRESS GATEWAY 5XX RATIO ABOVE ${var.monitoring_config.error_rate_threshold_pct}%
+**Alert Trigger**: More than ${var.monitoring_config.error_rate_threshold_pct}% of the requests to `${var.gateway_service_name}` (`*.esmeralda.internal`) returned 5xx over 5 minutes.
 
 #### 🛠️ Immediate On-Call Action Plan:
 1. Find the failing routes in the Envoy access logs (gateway project):
@@ -469,7 +482,7 @@ EOF
       # traffic is sparse, and "5 bad 1-minute windows in a row" would rarely happen even during an outage.
       duration                = "60s"
       comparison              = "COMPARISON_GT"
-      threshold_value         = var.gateway_error_rate_threshold_pct / 100
+      threshold_value         = var.monitoring_config.error_rate_threshold_pct / 100
       evaluation_missing_data = "EVALUATION_MISSING_DATA_INACTIVE"
       aggregations {
         alignment_period     = "300s"
@@ -551,6 +564,7 @@ EOF
 # 9. Alert Policy: Token Rate-of-Change Anomaly Alert (>300% Spike in 5 Mins)
 # Total tokens (input + output, all producers) over 5 minutes, from the usage/* distributions' sums.
 resource "google_monitoring_alert_policy" "token_anomaly_spike" {
+  count        = var.monitoring_config.enable_tco_volume_alerts ? 1 : 0
   project      = var.governance_project_id
   display_name = "[Esmeralda ${var.environment}] Token Rate-of-Change Anomaly (>300% Spike)"
   combiner     = "OR"
@@ -558,7 +572,7 @@ resource "google_monitoring_alert_policy" "token_anomaly_spike" {
   documentation {
     content   = <<EOF
 ### 🚨 REAL-TIME TOKEN RATE ANOMALY SPIKE DETECTED
-**Alert Trigger**: Tokens consumed in 5 minutes (input + output, all esmeralda.usage producers) exceeded ${local.token_anomaly_threshold}.
+**Alert Trigger**: Tokens consumed in 5 minutes (input + output, all esmeralda.usage producers) exceeded ${var.monitoring_config.token_anomaly_threshold_5m}.
 
 #### 🛠️ Immediate On-Call Action Plan:
 1. Find who is consuming in Metrics Explorer (PromQL):
@@ -572,7 +586,7 @@ EOF
   conditions {
     display_name = "Token Rate of Change 300% Spike"
     condition_prometheus_query_language {
-      query               = "(sum(${local.usage_promql["increase|input_tokens_sum|5m"]}) or vector(0)) + (sum(${local.usage_promql["increase|output_tokens_sum|5m"]}) or vector(0)) > ${local.token_anomaly_threshold}"
+      query               = "(sum(${local.usage_promql["increase|input_tokens_sum|5m"]}) or vector(0)) + (sum(${local.usage_promql["increase|output_tokens_sum|5m"]}) or vector(0)) > ${var.monitoring_config.token_anomaly_threshold_5m}"
       duration            = "300s"
       evaluation_interval = "60s"
     }
@@ -583,8 +597,10 @@ EOF
   depends_on = [google_logging_metric.usage_tokens]
 }
 
-locals {
-  token_anomaly_threshold = 500000
+# The alert became optional (enable_tco_volume_alerts): keep the deployed policy.
+moved {
+  from = google_monitoring_alert_policy.token_anomaly_spike
+  to   = google_monitoring_alert_policy.token_anomaly_spike[0]
 }
 
 # 10. Log-Based Metric: IAM Privilege Changes

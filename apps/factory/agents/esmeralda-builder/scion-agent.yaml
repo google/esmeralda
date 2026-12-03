@@ -1,0 +1,32 @@
+schema_version: "1"
+description: "Esmeralda issue builder — reads one upstream GitHub issue, implements it in the project's clone (a fork), runs offline verification, and opens a pull request on that fork"
+
+agent_instructions: agents.md
+system_prompt: system-prompt.md
+
+default_harness_config: gemini-cli
+model: gemini-3.7-flash
+
+# Run limits (Scion v0.4.0-preview.5 schema: 0 means no limit for max_turns and
+# max_model_calls, and overrides any inherited default).
+# - max_turns counts AfterAgent events, which fire only when the model ends a
+#   turn. A builder works through one long task turn, so a turn limit never
+#   triggers; it is off.
+# - max_model_calls is inflated about 2.5x today: sciontool counts every
+#   AfterModel hook event, and gemini-cli sends several per model request
+#   (upstream issue pending). 400 counted calls is roughly 160 real requests.
+# - max_duration is the real cost control for one slice.
+max_turns: 0
+max_model_calls: 400
+max_duration: "60m"
+
+# Public upstream repository the issues are read from (read-only). Override per
+# project with a Hub env var of the same name. The fork the PR goes to is the
+# project's own repository (the clone's `origin`), never hardcoded here.
+env:
+  ESMERALDA_UPSTREAM_REPO: "google/esmeralda"
+  # Run origin: sent as X-Esmeralda-Agent on model and tool calls (the catalog factory agent).
+  ESMERALDA_AGENT: "esmeralda-builder"
+
+skills:
+  - uri: esmeralda-rules

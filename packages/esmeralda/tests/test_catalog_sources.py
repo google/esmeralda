@@ -59,7 +59,7 @@ REGISTRY_INVENTORY = {
         "deploy": {"endpoint": "https://pricing.example.com"},
         "registry": {"id": "endpoints/pricing", "skills": ["quote"]},
     },
-    "loan-helper": {"kind": "a2a", "description": "Discovered agent", "registry": {"id": "agents/loan-helper"}},
+    "pricing-helper": {"kind": "a2a", "description": "Discovered agent", "registry": {"id": "agents/pricing-helper"}},
 }
 
 _UNSET = object()
@@ -140,8 +140,8 @@ def test_files_only_catalog_resolved_file_is_byte_identical(env):
 def test_files_only_provenance_is_entry_level_from_files():
     resolved = catalog.resolve(REPO, "dev")
     assert resolved.inventory == {} and resolved.adopted == {}
-    assert resolved.provenance["targets.legacy-dms"] == {
-        "source": "catalog-files", "origin": "catalog/teams/ai-coe/mcp/legacy-dms.yaml",
+    assert resolved.provenance["targets.orders"] == {
+        "source": "catalog-files", "origin": "catalog/teams/ai-coe/mcp/orders.yaml",
     }
     assert all(key.count(".") == 1 for key in resolved.provenance), "files-only: no field-level provenance"
     assert {r["source"] for r in resolved.provenance.values()} <= {"catalog-files", "environments/dev.yaml"}
@@ -164,17 +164,17 @@ def _inject(section: str, name: str, value: Any) -> Callable[[Layer, Source], No
 
 INJECTIONS = [
     # (source type, section, name, value, expected problem)
-    ("agent_registry", "targets", "legacy-dms", {"callers": {"rogue": {}}},
-     "may not set targets.legacy-dms.callers (authorization data"),
-    ("agent_registry", "targets", "ai-coe-mortgage-specialist",
-     {"callers": {"cx-mortgage-orchestrator": {"cost_centers": ["cc-platform"]}}},
-     "may not set targets.ai-coe-mortgage-specialist.callers"),
-    ("agent_registry", "targets", "legacy-dms", {"identity": {"type": "service_account", "id": "x"}},
-     "may not set targets.legacy-dms.identity"),
-    ("agent_registry", "targets", "corporate-email", {"user_credential": {"accept": True}},
-     "may not set targets.corporate-email.user_credential"),
-    ("agent_registry", "targets", "legacy-dms", {"google_apis": ["bigquery"]},
-     "may not set targets.legacy-dms.google_apis"),
+    ("agent_registry", "targets", "knowledge-base", {"callers": {"rogue": {}}},
+     "may not set targets.knowledge-base.callers (authorization data"),
+    ("agent_registry", "targets", "order-ops-specialist",
+     {"callers": {"support-assistant": {"cost_centers": ["cc-platform"]}}},
+     "may not set targets.order-ops-specialist.callers"),
+    ("agent_registry", "targets", "knowledge-base", {"identity": {"type": "service_account", "id": "x"}},
+     "may not set targets.knowledge-base.identity"),
+    ("agent_registry", "targets", "notifications", {"user_credential": {"accept": True}},
+     "may not set targets.notifications.user_credential"),
+    ("agent_registry", "targets", "knowledge-base", {"google_apis": ["bigquery"]},
+     "may not set targets.knowledge-base.google_apis"),
     ("agent_registry", "callers", "rogue",
      {"team": "platform", "identity": {"type": "service_account", "id": "rogue"}}, "may not set callers.rogue"),
     ("agent_registry", "policy", "", {"attribution": {"unmapped_caller": "flag"}}, "may not set policy"),
@@ -235,13 +235,13 @@ def test_options_fields_narrow_but_never_widen(repo, adapter):
     shutil.copytree(repo, repo2)
     text = (repo2 / "catalog/sources.yaml").read_text().replace('["targets.callers"]', '["targets.description"]')
     (repo2 / "catalog/sources.yaml").write_text(text)
-    assert "registry: may not set inventory.loan-helper.description (source type capabilities for inventory: " \
+    assert "registry: may not set inventory.pricing-helper.description (source type capabilities for inventory: " \
            "nothing)" in _problems(repo2)
 
 
 def test_files_type_is_reserved_for_the_builtin_source(adapter):
     with pytest.raises(CatalogError, match="reserved"):
-        adapter("files", _inject("targets", "legacy-dms", {}))
+        adapter("files", _inject("targets", "knowledge-base", {}))
 
 
 def test_first_enabled_source_must_be_files(repo, adapter):
@@ -262,8 +262,8 @@ def test_discovered_inventory_is_never_compiled(repo, adapter):
     adapter("agent_registry", _registry)
     _add_source(repo, "registry", "agent_registry")
     resolved = catalog.resolve(repo, "dev")
-    assert set(resolved.inventory) == {"pricing", "loan-helper"}
-    assert resolved.provenance["inventory.loan-helper"]["source"] == "registry"
+    assert set(resolved.inventory) == {"pricing", "pricing-helper"}
+    assert resolved.provenance["inventory.pricing-helper"]["source"] == "registry"
     assert _compiled(repo) == baseline
     data = json.loads(catalog.render_resolved_file(resolved))
     assert data["inventory_summary"] == {"registry": {"adopted": 0, "discovered": 2}}
@@ -283,7 +283,7 @@ def test_pin_adopts_and_fills_unset_inventory_fields(repo, adapter):
     assert target["description"] == "Pricing API (from the registry)"
     assert target["runtime"] == "cloud_run"
     assert target["registry"] == {"id": "endpoints/pricing", "skills": ["quote"]}
-    assert "pricing" not in resolved.inventory and set(resolved.inventory) == {"loan-helper"}
+    assert "pricing" not in resolved.inventory and set(resolved.inventory) == {"pricing-helper"}
     assert resolved.adopted == {"pricing-api": "registry"}
     origin = "snapshots/registry/dev.json#endpoints/pricing"
     assert resolved.provenance["targets.pricing-api.runtime"] == {
@@ -301,9 +301,9 @@ def test_pin_adopts_and_fills_unset_inventory_fields(repo, adapter):
 
 
 def test_name_match_without_pin_is_an_error(repo, adapter):
-    adapter("agent_registry", _inject("inventory", "legacy-dms", {"kind": "mcp", "description": "squat"}))
+    adapter("agent_registry", _inject("inventory", "orders", {"kind": "mcp", "description": "squat"}))
     _add_source(repo, "registry", "agent_registry")
-    assert "registry: inventory.legacy-dms has the name of catalog target 'legacy-dms'" in _problems(repo)
+    assert "registry: inventory.orders has the name of catalog target 'orders'" in _problems(repo)
 
 
 def test_pinned_id_missing_from_the_source_is_an_error(repo, adapter):
@@ -322,10 +322,10 @@ def test_pin_to_a_disabled_or_files_source_is_an_error(repo):
 
 def test_two_sources_deriving_the_same_name_is_an_error(repo, adapter):
     adapter("agent_registry", _registry)
-    adapter("backstage", _inject("inventory", "loan-helper", {"kind": "a2a"}))
+    adapter("backstage", _inject("inventory", "pricing-helper", {"kind": "a2a"}))
     _add_source(repo, "registry", "agent_registry")
     _add_source(repo, "backstage", "backstage")
-    assert "backstage: inventory.loan-helper: also reported by registry" in _problems(repo)
+    assert "backstage: inventory.pricing-helper: also reported by registry" in _problems(repo)
 
 
 # ------------------------------------------------------------------------------------------
@@ -385,12 +385,12 @@ def test_two_externals_earlier_wins_on_first_and_conflict_on_strict(repo, adapte
 
 def test_labels_fill_discovered_owner_team_but_never_create_entries(repo, adapter):
     adapter("agent_registry", _registry)
-    adapter("project_labels", _inject("inventory", "loan-helper", {"owner_team": "ai-coe"}))
+    adapter("project_labels", _inject("inventory", "pricing-helper", {"owner_team": "ai-coe"}))
     _add_source(repo, "registry", "agent_registry")
     _add_source(repo, "labels", "project_labels")
     resolved = catalog.resolve(repo, "dev")
-    assert resolved.inventory["loan-helper"]["owner_team"] == "ai-coe"
-    assert resolved.provenance["inventory.loan-helper.owner_team"]["source"] == "labels"
+    assert resolved.inventory["pricing-helper"]["owner_team"] == "ai-coe"
+    assert resolved.provenance["inventory.pricing-helper.owner_team"]["source"] == "labels"
 
     repo2 = repo.parent / "create"
     shutil.copytree(repo, repo2)

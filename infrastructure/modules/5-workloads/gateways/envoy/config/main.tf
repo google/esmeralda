@@ -168,6 +168,8 @@ locals {
     workload       = { name = "%UPSTREAM_CLUSTER%" }
     caller         = "%DYNAMIC_METADATA(esmeralda.usage:caller)%"
     trace_id       = "%DYNAMIC_METADATA(esmeralda.usage:trace_id)%"
+    billing        = "%DYNAMIC_METADATA(esmeralda.usage:billing)%"
+    run            = "%DYNAMIC_METADATA(esmeralda.usage:run)%"
     http = {
       "request.method"       = "%REQ(:METHOD):16%"
       "response.status_code" = "%TYPED_CEL(has(response.code) && response.code >= 100 && response.code <= 599 ? response.code : null)%"
@@ -208,13 +210,23 @@ locals {
   }]
 
   # Capture the original caller before gcp_authn replaces Authorization. The Cloud Run module enables the
-  # IAM trust boundary; the standalone/local config must not trust arbitrary JWT claims.
+  # IAM trust boundary; the standalone/local config must not trust arbitrary JWT claims. The agent
+  # factory's callers (caller_teams, "<principal>=<team>/<cc>|<cc>/<owner>") get their run origin
+  # headers checked in run_origin_mode.
+  caller_team_spec = join(",", sort([
+    for principal, t in var.caller_teams : "${principal}=${t.team}/${join("|", t.cost_centers)}/${t.owner_team}"
+  ]))
   usage = {
     name = "envoy.filters.http.lua"
     typed_config = {
       "@type" = "type.googleapis.com/envoy.extensions.filters.http.lua.v3.Lua"
       default_source_code = {
-        inline_string = "local token_validated_by_cloud_run_iam = ${var.token_validated_by_cloud_run_iam}\n${file("${path.module}/usage.lua")}"
+        inline_string = join("\n", [
+          "local token_validated_by_cloud_run_iam = ${var.token_validated_by_cloud_run_iam}",
+          "local run_origin_mode = ${jsonencode(var.run_origin_mode)}",
+          "local caller_team_spec = ${jsonencode(local.caller_team_spec)}",
+          file("${path.module}/usage.lua"),
+        ])
       }
     }
   }

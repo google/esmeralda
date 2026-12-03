@@ -1,17 +1,17 @@
 {
   "entries": [
     {
-      "id": "agents/loan-helper",
+      "id": "agents/pricing-helper",
       "inventory": {
-        "description": "Discovered loan helper agent (synthetic)",
+        "description": "Discovered pricing helper agent (synthetic)",
         "kind": "a2a",
         "registry": {
-          "id": "agents/loan-helper"
+          "id": "agents/pricing-helper"
         },
         "runtime": "cloud_run",
-        "runtime_resource": "//run.googleapis.com/projects/{project:sandbox}/locations/{region}/services/loan-helper"
+        "runtime_resource": "//run.googleapis.com/projects/{project:sandbox}/locations/{region}/services/pricing-helper"
       },
-      "name": "loan-helper"
+      "name": "pricing-helper"
     },
     {
       "id": "endpoints/pricing",

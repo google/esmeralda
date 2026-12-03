@@ -13,6 +13,40 @@ variable "usage_dataset_id" {
   description = "BigQuery dataset (same project) holding the esmeralda.usage landing tables (modules/1_telemetry_sinks)"
 }
 
+variable "bigquery_location" {
+  type        = string
+  default     = "US"
+  nullable    = false
+  description = "Location of the governance datasets: where the factory_agent_owners DDL job and the factory hourly spend scheduled query run"
+}
+
+variable "factory_project_id" {
+  type        = string
+  default     = ""
+  nullable    = false
+  description = "Agent factory project (layer 1 factory_project_id; empty when the factory is off). vw_factory_hourly_cost also counts callers that are service accounts of this project, besides the agents listed in factory_agent_owners."
+}
+
+variable "factory_hourly_budget" {
+  type = object({
+    default_usd = optional(number, 0)
+    team_usd    = optional(map(number), {})
+  })
+  default     = {}
+  nullable    = false
+  description = "Hourly agent factory budget per billed team, in estimated USD (env.yaml monitoring_config): team_usd[<team>], else default_usd; 0 = no budget. With no budget at all, no scheduled query, spend table or alert is created."
+
+  validation {
+    condition     = var.factory_hourly_budget.default_usd >= 0 && alltrue([for usd in values(var.factory_hourly_budget.team_usd) : usd >= 0])
+    error_message = "factory_hourly_budget amounts are USD per hour: 0 (no budget) or more."
+  }
+
+  validation {
+    condition     = alltrue([for team in keys(var.factory_hourly_budget.team_usd) : can(regex("^[a-z0-9][a-z0-9-]*$", team))])
+    error_message = "factory_hourly_budget.team_usd keys are catalog team names (lowercase letters, digits and dashes)."
+  }
+}
+
 variable "usage_landing_tables" {
   type        = list(string)
   description = "esmeralda.usage landing tables in usage_dataset_id that the usage_events view unions"

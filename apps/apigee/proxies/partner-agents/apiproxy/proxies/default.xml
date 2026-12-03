@@ -31,7 +31,7 @@
       </Step>
       <Step>
         <Name>RF-Agent-Not-Allowed</Name>
-        <Condition>!(proxy.pathsuffix MatchesPath "/cx-mortgage-orchestrator/**") and !(proxy.pathsuffix MatchesPath "/cx-mortgage-orchestrator:*") and !(verifyapikey.VAK-Verify-Partner-Key.apiproduct.allowed_agents ~~ "(?i).*\\ball\\b.*")</Condition>
+        <Condition>!(proxy.pathsuffix MatchesPath "/support-assistant/**") and !(proxy.pathsuffix MatchesPath "/support-assistant:*") and !(verifyapikey.VAK-Verify-Partner-Key.apiproduct.allowed_agents ~~ "(?i).*\\ball\\b.*")</Condition>
       </Step>
       <Step>
         <Name>AM-set-user-var</Name>

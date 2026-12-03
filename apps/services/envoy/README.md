@@ -1,6 +1,6 @@
 # Envoy Gateway Service
 
-**Envoy** is the optional, bring-your-own reverse proxy (adapter) behind the entry point. By default every `*.esmeralda.internal` host is served by the built-in `direct` backend, with no proxy. When the entry point routes a host to `envoy` (`gateways` in `env.yaml`), a call to e.g. `https://legacy-dms.esmeralda.internal/mcp` or `https://ai-coe-mortgage-specialist.esmeralda.internal` reaches Envoy after the entry point (internal HTTPS load balancer) and Cloud Run IAM, so callers send an ID token for every host routed to it. Envoy then:
+**Envoy** is the optional, bring-your-own reverse proxy (adapter) behind the entry point. By default every `*.esmeralda.internal` host is served by the built-in `direct` backend, with no proxy. When the entry point routes a host to `envoy` (`gateways` in `env.yaml`), a call to e.g. `https://orders.esmeralda.internal/mcp` or `https://order-ops-specialist.esmeralda.internal` reaches Envoy after the entry point (internal HTTPS load balancer) and Cloud Run IAM, so callers send an ID token for every host routed to it. Envoy then:
 
 1. routes it by Host header to the right Cloud Run MCP server or Agent Runtime engine;
 2. rewrites the upstream host and path;

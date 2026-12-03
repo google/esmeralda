@@ -89,15 +89,15 @@ LIVE = [
         },
     },
     {
-        "id": "agents/loan-helper",
-        "name": "loan-helper",
+        "id": "agents/pricing-helper",
+        "name": "pricing-helper",
         "inventory": {
             "kind": "a2a",
-            "description": "Discovered loan helper agent (synthetic)",
+            "description": "Discovered pricing helper agent (synthetic)",
             "runtime": "cloud_run",
             "runtime_resource": (f"//run.googleapis.com/projects/{PROJECTS['sandbox']}/locations/{REGION}"
-                                 "/services/loan-helper"),
-            "registry": {"id": "agents/loan-helper"},
+                                 "/services/pricing-helper"),
+            "registry": {"id": "agents/pricing-helper"},
         },
     },
 ]
@@ -167,7 +167,7 @@ def _problems(root: Path, env: str = "dev") -> str:
 def test_fixture_snapshots_are_valid_and_canonical(env):
     doc, digest = read_snapshot(REPO, FIXTURE_SNAPSHOT / f"{env}.json", f"{env}.json", source="inventory",
                                 type_name="fixture_inventory", env=env)
-    assert [e["id"] for e in doc["entries"]] == ["agents/loan-helper", "endpoints/pricing"]
+    assert [e["id"] for e in doc["entries"]] == ["agents/pricing-helper", "endpoints/pricing"]
     assert digest == sha256_text((FIXTURE_SNAPSHOT / f"{env}.json").read_text())
     assert "fetched_at" not in doc and "fetched_by" in doc
 
@@ -307,7 +307,7 @@ def test_resolve_reads_the_snapshot_and_adopts_by_pin(repo):
     target = resolved.targets["pricing-api"]
     assert target["runtime"] == "cloud_run" and target["description"] == "Pricing API (synthetic)"
     assert resolved.adopted == {"pricing-api": "inventory"}
-    assert set(resolved.inventory) == {"loan-helper"}
+    assert set(resolved.inventory) == {"pricing-helper"}
     origin = "snapshots/inventory/dev.json#endpoints/pricing"
     assert resolved.provenance["targets.pricing-api.runtime"] == {"source": "inventory", "origin": origin,
                                                                   "strategy": "strict"}
@@ -387,7 +387,7 @@ def test_fetch_writes_the_normalized_snapshot_and_is_idempotent(repo, live):
 
     first = commands.fetch_sources(repo, "dev", "inventory")
     assert first["sources"][0]["status"] == "created" and path.read_text() == expected
-    assert first["sources"][0]["added"] == ["agents/loan-helper", "endpoints/pricing"]
+    assert first["sources"][0]["added"] == ["agents/pricing-helper", "endpoints/pricing"]
     again = commands.fetch_sources(repo, "dev", "all")
     assert again["sources"][0]["status"] == "unchanged" and path.read_text() == expected
 
@@ -413,10 +413,10 @@ def test_fetch_is_independent_of_the_adapter_order(repo, live, seed):
 def test_fetch_reports_changes_and_unreachable_sources_write_nothing(repo, live):
     path = repo / "catalog/snapshots/inventory/dev.json"
     before = path.read_text()
-    live["entries"] = [e for e in copy.deepcopy(LIVE) if e["id"] != "agents/loan-helper"]
+    live["entries"] = [e for e in copy.deepcopy(LIVE) if e["id"] != "agents/pricing-helper"]
     live["entries"][0]["inventory"]["description"] = "Pricing API v2 (synthetic)"
     dry = commands.fetch_sources(repo, "dev", "inventory", dry_run=True)["sources"][0]
-    assert (dry["status"], dry["removed"], dry["changed"]) == ("updated", ["agents/loan-helper"], ["endpoints/pricing"])
+    assert (dry["status"], dry["removed"], dry["changed"]) == ("updated", ["agents/pricing-helper"], ["endpoints/pricing"])
     assert path.read_text() == before
 
     live["unreachable"] = True
@@ -562,15 +562,15 @@ def test_cli_diff_offline_and_live(repo, live, capsys):
     args = ["--env", "dev", "--json", "--repo", str(repo)]
     assert cli.main(["catalog", "diff", *args]) == 3
     findings = _json(capsys)["findings"]
-    assert [(f["kind"], f["subject"]) for f in findings] == [("discovered", "inventory.loan-helper")]
+    assert [(f["kind"], f["subject"]) for f in findings] == [("discovered", "inventory.pricing-helper")]
 
     assert cli.main(["catalog", "diff", "--live", *args]) == 3
     assert [f["kind"] for f in _json(capsys)["findings"]] == ["discovered"], "live equals the snapshot"
 
-    live["entries"] = [e for e in copy.deepcopy(LIVE) if e["id"] != "agents/loan-helper"]
+    live["entries"] = [e for e in copy.deepcopy(LIVE) if e["id"] != "agents/pricing-helper"]
     assert cli.main(["catalog", "diff", "--live", *args]) == 3
     drift = [f for f in _json(capsys)["findings"] if f["kind"] == "live_drift"]
-    assert [f["subject"] for f in drift] == ["catalog/snapshots/inventory/dev.json#agents/loan-helper"]
+    assert [f["subject"] for f in drift] == ["catalog/snapshots/inventory/dev.json#agents/pricing-helper"]
     assert "removed" in drift[0]["detail"]
     live["unreachable"] = True
     assert cli.main(["catalog", "diff", "--live", *args]) == 2
@@ -604,10 +604,10 @@ def test_cli_show_provenance_and_inventory(repo, capsys):
 
     assert cli.main(["catalog", "show", "--inventory", "--provenance", "--json", *args]) == 0
     rows = _json(capsys)["inventory"]
-    assert [(r["name"], r["id"], r["compiled"]) for r in rows] == [("loan-helper", "agents/loan-helper", False)]
+    assert [(r["name"], r["id"], r["compiled"]) for r in rows] == [("pricing-helper", "agents/pricing-helper", False)]
     assert rows[0]["provenance"]["entry"]["source"] == "inventory"
     assert cli.main(["catalog", "show", "--inventory", *args]) == 0
-    assert "loan-helper (a2a) id=agents/loan-helper from inventory" in capsys.readouterr().out
+    assert "pricing-helper (a2a) id=agents/pricing-helper from inventory" in capsys.readouterr().out
 
 
 def test_cli_show_on_the_repository_catalog_is_unchanged_without_the_new_flags(capsys):

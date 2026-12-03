@@ -105,3 +105,19 @@ variable "rate_limit_per_minute" {
   type        = number
   default     = 120
 }
+
+variable "caller_teams" {
+  description = "Agent factory callers whose run origin headers Envoy checks (passed to ./config): verified principal (service account email, lowercase, or Agent Identity principal://...) => paying team, its cost centres and the agent's owner team. Empty: nobody is checked."
+  type = map(object({
+    team         = string
+    cost_centers = list(string)
+    owner_team   = optional(string, "")
+  }))
+  default = {}
+}
+
+variable "run_origin_mode" {
+  description = "Agent factory run origin check at Envoy: off, flag (allow and mark the usage record) or enforce (403)."
+  type        = string
+  default     = "off"
+}

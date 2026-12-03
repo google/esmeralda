@@ -1,0 +1,55 @@
+# .cloudbuild/github-mcp.yaml
+# Env-neutral Cloud Build pipeline for the Enterprise Governed GitHub MCP server image.
+#
+# Builds apps/mcps/github-mcp/Dockerfile using the hash-pinned requirements.lock exported
+# from the workspace uv.lock (`uv run --frozen esmeralda build github-mcp`) and pushes
+# _IMAGE:_TAG and _IMAGE:_SHA_TAG. Layer 5 mcps/github-mcp resolves the tag to an immutable
+# `@sha256:` digest at plan time.
+#
+# Invoked by:
+#   uv run --frozen esmeralda build github-mcp
+
+steps:
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'build'
+    env: ['DOCKER_BUILDKIT=1']
+    args:
+      - 'build'
+      - '--label'
+      - 'org.opencontainers.image.revision=${_COMMIT_SHA}'
+      - '-t'
+      - '${_REPOSITORY_URL}/${_IMAGE}:${_TAG}'
+      - '-t'
+      - '${_REPOSITORY_URL}/${_IMAGE}:${_SHA_TAG}'
+      - '.'
+
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'push'
+    args: ['push', '--all-tags', '${_REPOSITORY_URL}/${_IMAGE}']
+
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'record-digest'
+    entrypoint: 'bash'
+    args:
+      - '-euo'
+      - 'pipefail'
+      - '-c'
+      - |
+        DIGEST="$$(docker inspect --format='{{index .RepoDigests 0}}' "${_REPOSITORY_URL}/${_IMAGE}:${_SHA_TAG}")"
+        echo "IMAGE_DIGEST=$${DIGEST}"
+
+images:
+  - '${_REPOSITORY_URL}/${_IMAGE}:${_TAG}'
+  - '${_REPOSITORY_URL}/${_IMAGE}:${_SHA_TAG}'
+
+substitutions:
+  _IMAGE: 'github-mcp'
+  _REPOSITORY_URL: ''
+  _TAG: 'dev-latest'
+  _SHA_TAG: 'dev-unknown'
+  _COMMIT_SHA: '${COMMIT_SHA}'
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  dynamic_substitutions: true
+timeout: 1200s

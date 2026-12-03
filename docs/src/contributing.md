@@ -100,18 +100,18 @@ make lock-check test-guards
 
 The **Tests** workflow (`.github/workflows/tests.yml`) runs `make test` on every
 PR and push to `main`, with no cloud credentials and the locked dependencies
-(`uv sync --frozen`): the unit tests of the three MCP services, both agents and
+(`uv sync --frozen`): the unit tests of the five MCP services, both agents and
 the `esmeralda` library. Like Guards, it is meant to be a required status check.
 To reproduce it locally, run `make test`.
 
 If you changed agent or MCP code, also exercise it locally (`--local-mcp` starts
-and stops the three MCP servers on ports 8001-8003 for you):
+and stops the five MCP servers on ports 8011-8015 for you):
 
 ```bash
 # AI CoE specialist (A2A) -> local MCP servers
-uv run esmeralda query --agent-dir apps/agents/ai-coe-mortgage-specialist --local-mcp "Verify Julian Sterling's income"
+uv run esmeralda query --agent-dir apps/agents/order-ops-specialist --local-mcp "What is the status of order ORD-2026-4102?"
 # CX orchestrator -> specialist -> local MCP servers
-uv run esmeralda query --agent-dir apps/agents/cx-mortgage-orchestrator --local-mcp "Verify Julian Sterling's income"
+uv run esmeralda query --agent-dir apps/agents/support-assistant --local-mcp "What is the status of order ORD-2026-4102?"
 ```
 
 If you have a deployed `dev` environment, `make test-e2e ENV=dev` checks the

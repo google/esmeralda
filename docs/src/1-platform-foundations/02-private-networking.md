@@ -5,24 +5,27 @@ description: "How agents on Agent Runtime reach private services with no public 
 
 # 3.2 Private Networking, Shared VPC & Private DNS (Layer 2)
 
-## 1. How Tenant-Hosted Agents Reach Private Bank Services with Zero Public IPs
+## 1. How Tenant-Hosted Agents Reach Private Store Services with Zero Public IPs
 
-Consider what happens the moment `ai-coe-mortgage-specialist` begins verifying **Julian Sterling's** mortgage application. To inspect Julian's uploaded W-2s and paystubs, the specialist agent must call `https://legacy-dms.esmeralda.internal/mcp` and `https://income-verification.esmeralda.internal/mcp`, and persist its A2A task state in a private Cloud SQL PostgreSQL database.
+Consider what happens the moment `order-ops-specialist` handles **Camila Rocha's** order support request (`ORD-2026-4102`). To look up Camila's order and her customer profile, the specialist agent must call `https://orders.esmeralda.internal/mcp` and `https://customers.esmeralda.internal/mcp`, and persist its A2A task state in a private Cloud SQL PostgreSQL database.
 
-Here is the architectural puzzle every enterprise faces when adopting managed AI runtimes: **agents deployed on Vertex AI Agent Engine (Agent Runtime) execute inside Google-managed tenant networks, not inside your corporate VPC.** How does an agent running in Google's tenant network reach an internal bank service (`*.esmeralda.internal`) without exposing database or tool ports to the public internet?
+Here is the architectural puzzle every enterprise faces when adopting managed AI runtimes: **agents deployed on Vertex AI Agent Engine (Agent Runtime) execute inside Google-managed tenant networks, not inside your corporate VPC.** How does an agent running in Google's tenant network reach an internal store service (`*.esmeralda.internal`) without exposing database or tool ports to the public internet?
 
 Historically, teams tried two flawed workarounds:
-1. **Exposing public endpoints with IP allowlists or IAM checks:** A non-starter for regulated financial institutions where internal underwriting APIs and document stores must never have public IP addresses.
+1. **Exposing public endpoints with IP allowlists or IAM checks:** A non-starter for organizations (especially in regulated industries) where internal APIs holding customer data, such as order history and customer profiles, must never have public IP addresses.
 2. **Sprawling VPC Peering meshes and Serverless VPC Access Connectors:** VPC Peering is non-transitive (Spoke A cannot reach Spoke B through a hub) and rapidly exhausts enterprise RFC 1918 IP ranges, while legacy Serverless VPC Access Connectors run fixed-size VMs in `/28` subnets that become bottlenecks during bursty agent calls.
 
 **Layer 2 solves this cleanly with three building blocks owned by NetOps in `esm-<env>-net-host-<sfx>`:**
 * **One Shared VPC (`vpc-esmeralda-shared-<env>`):** Every workload project (`mcps`, `gateway`, `ai-coe-agents`, `cx-agents`, `governance`) attaches to this single network as a Service Project. Cloud Run MCP servers join the `core` subnet (`10.0.1.0/24`) directly via **Direct VPC Egress**—zero connector VMs required.
 * **Private Service Connect (PSC) Network Attachments (`10.11.0.0/24`):** In Layer 4, the Central Agent Gateway plugs a virtual network interface (`agw-egress-na-<env>`) into Layer 2's `psc-interface` subnet, creating a single, governed private bridge from Google's managed agent runtime into the Shared VPC.
-* **Private Cloud DNS (`esmeralda.internal.`) & Reserved Entry Point VIP:** Layer 2 reserves the internal load balancer IP (`ilb-esmeralda-vip-<env>`, a free address in the `core` subnet) and maps `*.esmeralda.internal` to it. When an agent calls `https://legacy-dms.esmeralda.internal/mcp`, DNS peering resolves that hostname to the entry point VIP (`<entrypoint-ip>`), and traffic flows entirely over private internal IPs. Read the VIP of an environment with `uv run esmeralda status --env <env> --unit layer-2-networking --output entrypoint_address`.
+* **Private Cloud DNS (`esmeralda.internal.`) & Reserved Entry Point VIP:** Layer 2 reserves the internal load balancer IP (`ilb-esmeralda-vip-<env>`, a free address in the `core` subnet) and maps `*.esmeralda.internal` to it. When an agent calls `https://customers.esmeralda.internal/mcp`, DNS peering resolves that hostname to the entry point VIP (`<entrypoint-ip>`), and traffic flows entirely over private internal IPs. Read the VIP of an environment with `uv run esmeralda status --env <env> --unit layer-2-networking --output entrypoint_address`.
 
 * **Module:** [`infrastructure/modules/2-networking/`](../../../infrastructure/modules/2-networking/main.tf)
 * **Live config:** `infrastructure/live/<env>/layer-2-networking/`
 * **Deploy:** `uv run esmeralda deploy --layer 2 --env <env>` (or `make deploy-networking ENV=<env>`)
+
+> [!NOTE]
+> **Private networking scope:** Esmeralda enforces private-only workload paths using Shared VPC, Private Service Connect, internal load balancing, and no public IPs on Cloud Run or Cloud SQL. VPC Service Controls (VPC-SC) perimeters are not provisioned by this blueprint.
 
 ---
 
@@ -43,7 +46,7 @@ Historically, teams tried two flawed workarounds:
 | :--- | :--- | :--- | :--- |
 | **Network Operations (NetOps)** | Managing CIDR allocations, routing tables, Cloud NAT, firewall ingress rules, and DNS resolution. | `infrastructure/modules/2-networking/`, Shared VPC host, subnets, firewall rules, Cloud Router. | Application Python code, agent prompt graphs, SQL schemas. |
 | **Platform / SecOps Engineer** | Auditing private egress paths and ensuring zero-trust traffic segmentation. | Subnet IAM bindings (`roles/compute.networkUser`), PSC attachments. | Direct database query tuning or tool implementations. |
-| **AI Application Developer** (CX or AI CoE team) | Consuming internal private domain names (`*.esmeralda.internal`). | Agent tool client configurations (e.g. `https://legacy-dms.esmeralda.internal/mcp`, `https://ai-coe-mortgage-specialist.esmeralda.internal`). | Subnet IP math, VPC peering, firewall configurations. |
+| **AI Application Developer** (CX or AI CoE team) | Consuming internal private domain names (`*.esmeralda.internal`). | Agent tool client configurations (e.g. `https://customers.esmeralda.internal/mcp`, `https://order-ops-specialist.esmeralda.internal`). | Subnet IP math, VPC peering, firewall configurations. |
 
 ---
 
@@ -103,7 +106,7 @@ Also created: Cloud Router `cr-esmeralda-nat-<env>` with Cloud NAT `nat-esmerald
 
 **What it is:** a Cloud DNS *private zone* answers queries only for the VPC networks it is bound to; it is invisible from the internet.
 
-**In Esmeralda:** Layer 2 creates the zone `esmeralda-private-dns-<env>` for `esmeralda.internal.`, bound to the Shared VPC. Layer 2 also reserves the internal entry point IP `ilb-esmeralda-vip-<env>` (gateway project, `core` subnet) and writes the `esmeralda.internal` and `*.esmeralda.internal` A records (TTL 300) pointing at it ([`main.tf`](../../../infrastructure/modules/2-networking/main.tf) §7). In Layer 5, the [entry point](../../../infrastructure/modules/5-workloads/entrypoint/main.tf) listens on that IP and routes each host by `Host` header, by default straight to its Cloud Run service or Agent Runtime engine (the built-in `direct` backend), so every private service (`legacy-dms`, `income-verification`, `corporate-email`, `ai-coe-mortgage-specialist`, ...) is reached through the entry point. Because the IP and records live in Layer 2, they outlive any gateway backend. See [Entry point and gateways](../2-workloads-and-catalog/01-ingress-gateways.md). The Agent Gateway resolves these names by DNS-peering this zone (never `googleapis.com.`); see the [Agent Gateway guide](../3-agentops-and-lifecycle/01-central-agent-gateway.md#37-agent-connectivity-template-act).
+**In Esmeralda:** Layer 2 creates the zone `esmeralda-private-dns-<env>` for `esmeralda.internal.`, bound to the Shared VPC. Layer 2 also reserves the internal entry point IP `ilb-esmeralda-vip-<env>` (gateway project, `core` subnet) and writes the `esmeralda.internal` and `*.esmeralda.internal` A records (TTL 300) pointing at it ([`main.tf`](../../../infrastructure/modules/2-networking/main.tf) §7). In Layer 5, the [entry point](../../../infrastructure/modules/5-workloads/entrypoint/main.tf) listens on that IP and routes each host by `Host` header, by default straight to its Cloud Run service or Agent Runtime engine (the built-in `direct` backend), so every private service (`knowledge-base`, `orders`, `customers`, `refunds`, `notifications`, `order-ops-specialist`, ...) is reached through the entry point. Because the IP and records live in Layer 2, they outlive any gateway backend. See [Entry point and gateways](../2-workloads-and-catalog/01-ingress-gateways.md). The Agent Gateway resolves these names by DNS-peering this zone (never `googleapis.com.`); see the [Agent Gateway guide](../3-agentops-and-lifecycle/01-central-agent-gateway.md#37-agent-connectivity-template-act).
 
 > [!NOTE]
 > `.internal` can't get a public certificate, which is why the entry point's `*.esmeralda.internal` certificate is signed by the internal Root CA from [Layer 3](./03-security-iam-and-telemetry.md). See [TLS and certificates](../3-agentops-and-lifecycle/01-central-agent-gateway.md#5-tls-and-certificates-why-we-need-self-signed-cas).
@@ -154,10 +157,10 @@ uv run esmeralda verify --env dev
 ### Test Private DNS Resolution from the Test VM
 ```bash
 # SSH into the test VM (it lives in the CX agents project) via IAP tunnel
-gcloud compute ssh test-vm-dev --zone=us-central1-f --project=$(cd infrastructure/live/dev/layer-1-projects && terragrunt output -raw cx_agents_project_id) --tunnel-through-iap
+gcloud compute ssh test-vm-dev --zone=us-central1-f --project="$(uv run esmeralda status --env dev --unit layer-1-projects --output cx_agents_project_id)" --tunnel-through-iap
 
 # Inside VM: verify internal DNS resolves to the entry point VIP
-dig +short ai-coe-mortgage-specialist.esmeralda.internal
+dig +short order-ops-specialist.esmeralda.internal
 # Output: the entry point IP (layer-2 output entrypoint_address)
 ```
 
@@ -165,5 +168,5 @@ dig +short ai-coe-mortgage-specialist.esmeralda.internal
 ```bash
 gcloud compute network-attachments describe agw-egress-na-dev \
     --region=us-central1 \
-    --project=$(cd infrastructure/live/dev/layer-1-projects && terragrunt output -raw governance_project_id)
+    --project="$(uv run esmeralda status --env dev --unit layer-1-projects --output governance_project_id)"
 ```

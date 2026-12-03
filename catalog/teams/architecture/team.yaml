@@ -1,0 +1,15 @@
+# catalog/teams/architecture/team.yaml: team-owned metadata. The team itself is registered in ../../teams.yaml.
+schema: esmeralda.catalog
+schema_version: 1
+
+profile:
+  team: architecture
+  description: >-
+    Solution design and the Esmeralda contracts (catalog, gateway adapters, layers). Maintains the
+    factory architect agent.
+  oncall: architecture-oncall
+  contacts: [architecture@example.com]
+  repository_paths:
+    - contracts
+    - catalog/teams/architecture
+    - apps/factory/agents/esmeralda-architect

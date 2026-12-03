@@ -1,0 +1,19 @@
+# catalog/teams/esmeralda-contributors/team.yaml: team-owned metadata. The team itself is registered
+# in ../../teams.yaml.
+schema: esmeralda.catalog
+schema_version: 1
+
+profile:
+  team: esmeralda-contributors
+  description: >-
+    Maintainers who use the agent factory to develop Esmeralda itself. Their Scion project is the
+    billing boundary of those runs.
+  oncall: esmeralda-contributors-oncall
+  contacts: [esmeralda-contributors@example.com]
+  repository_paths:
+    - catalog/teams/esmeralda-contributors
+  # The team's own Scion project in the agent factory: runs started there are billed to this team,
+  # each agent running as the team's own service account for it (fa-ec-<agent code>-<env>).
+  factory:
+    scion_project: esmeralda-contributors
+    short: ec

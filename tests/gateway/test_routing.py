@@ -16,8 +16,8 @@
 
 import pytest
 
-MCP_HOST = "legacy-dms.esmeralda.internal"
-SPECIALIST_HOST = "ai-coe-mortgage-specialist.esmeralda.internal"
+MCP_HOST = "knowledge-base.esmeralda.internal"
+SPECIALIST_HOST = "order-ops-specialist.esmeralda.internal"
 TRACEPARENT = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"
 
 
@@ -32,17 +32,17 @@ def test_mcp_route_keeps_path_and_rewrites_host(gateway, mcp_upstream):
 
 
 def test_each_mcp_host_reaches_its_own_upstream(gateway, mcp_upstream, upstreams):
-    email = upstreams["corporate-email"]
+    email = upstreams["notifications"]
     email.reset()
 
-    gateway.post("corporate-email.esmeralda.internal", "/mcp", json={})
+    gateway.post("notifications.esmeralda.internal", "/mcp", json={})
 
     assert len(email.requests) == 1
     assert mcp_upstream.requests == []
 
 
 def test_caller_headers_reach_upstream_unchanged(gateway, mcp_upstream):
-    sent = {"X-API-Key": "ai-coe-mortgage-specialist", "User-Auth-Token": "user-token-1", "traceparent": TRACEPARENT}
+    sent = {"X-API-Key": "order-ops-specialist", "User-Auth-Token": "user-token-1", "traceparent": TRACEPARENT}
 
     gateway.post(MCP_HOST, "/mcp", json={}, headers=sent)
 
@@ -96,7 +96,7 @@ def test_access_log_records_what_the_caller_sent(gateway, specialist_upstream):
 
     entry = gateway.envoy.access_log_entry(traceparent.split("-")[1])
     assert entry["http"]["route"] == "/v1/card"
-    assert entry["workload"]["name"] == "ai-coe-mortgage-specialist"
+    assert entry["workload"]["name"] == "order-ops-specialist"
     assert specialist_upstream.last.headers.get("x-envoy-original-path") != "/forged"
 
 
@@ -124,10 +124,10 @@ APEX_HOST = "esmeralda.internal"
 @pytest.mark.parametrize(
     "path, expected",
     [
-        ("/legacy-dms/mcp", "/mcp"),
-        ("/agents/legacy-dms/mcp", "/mcp"),
-        ("/legacy-dms", "/"),
-        ("/agents/legacy-dms", "/"),
+        ("/knowledge-base/mcp", "/mcp"),
+        ("/agents/knowledge-base/mcp", "/mcp"),
+        ("/knowledge-base", "/"),
+        ("/agents/knowledge-base", "/"),
     ],
 )
 def test_apex_routes_strip_the_target_prefix(gateway, mcp_upstream, path, expected):
@@ -138,7 +138,7 @@ def test_apex_routes_strip_the_target_prefix(gateway, mcp_upstream, path, expect
 
 
 def test_apex_specialist_route_keeps_a2a_prefix(gateway, specialist_upstream):
-    gateway.get(APEX_HOST, "/ai-coe-mortgage-specialist/v1/card")
+    gateway.get(APEX_HOST, "/order-ops-specialist/v1/card")
 
     assert specialist_upstream.last.path == "/v1beta1/projects/p/locations/l/reasoningEngines/123/a2a/v1/card"
 
@@ -161,7 +161,7 @@ def test_healthz_on_apex_returns_200_without_calling_upstreams(gateway, upstream
     assert all(not upstream.requests for upstream in upstreams.values())
 
 
-ORCHESTRATOR_HOST = "cx-mortgage-orchestrator.esmeralda.internal"
+ORCHESTRATOR_HOST = "support-assistant.esmeralda.internal"
 ORCHESTRATOR_STREAM_QUERY = "/v1beta1/projects/p/locations/l/reasoningEngines/456:streamQuery"
 
 
@@ -169,8 +169,8 @@ ORCHESTRATOR_STREAM_QUERY = "/v1beta1/projects/p/locations/l/reasoningEngines/45
     "host, path",
     [
         (ORCHESTRATOR_HOST, "/api/stream_reasoning_engine"),
-        (APEX_HOST, "/cx-mortgage-orchestrator/api/stream_reasoning_engine"),
-        (APEX_HOST, "/agents/cx-mortgage-orchestrator/api/stream_reasoning_engine"),
+        (APEX_HOST, "/support-assistant/api/stream_reasoning_engine"),
+        (APEX_HOST, "/agents/support-assistant/api/stream_reasoning_engine"),
     ],
 )
 def test_orchestrator_stream_path_maps_to_stream_query_sse(gateway, orchestrator_upstream, host, path):
@@ -192,7 +192,7 @@ def test_orchestrator_rejects_caller_query_strings(gateway, orchestrator_upstrea
     """Mapped paths bring their own ?alt=sse; Envoy would append the caller's query after it (?alt=sse?x)."""
     for host, path in [
         (ORCHESTRATOR_HOST, "/api/stream_reasoning_engine"),
-        (APEX_HOST, "/cx-mortgage-orchestrator/api/stream_reasoning_engine"),
+        (APEX_HOST, "/support-assistant/api/stream_reasoning_engine"),
     ]:
         assert gateway.post(host, path, params={"alt": "json"}, json={}).status_code == 400, (host, path)
     assert orchestrator_upstream.requests == []

@@ -44,20 +44,23 @@ module "dlp_inspection" {
 
 # 4. Submodule 3: Alert Policies, usage metrics, dashboards, SLOs & Pub/Sub notification channel
 module "alert_policies" {
-  source                           = "./modules/3_alert_policies"
-  environment                      = var.environment
-  governance_project_id            = var.governance_project_id
-  spoke_project_ids                = var.spoke_project_ids
-  alert_email_address              = var.alert_email_address
-  runaway_loop_token_threshold     = var.runaway_loop_token_threshold
-  gateway_service_name             = var.ingress_gateway_service_name
-  gateway_error_rate_threshold_pct = var.monitoring_config.error_rate_threshold_pct
-  slo_mcp_services                 = var.slo_mcp_services
-  slo_config                       = var.slo_config
-  alert_on_unattributed_usage      = var.alert_on_unattributed_usage
+  source                        = "./modules/3_alert_policies"
+  environment                   = var.environment
+  governance_project_id         = var.governance_project_id
+  spoke_project_ids             = var.spoke_project_ids
+  alert_email_address           = var.alert_email_address
+  runaway_loop_token_threshold  = var.runaway_loop_token_threshold
+  gateway_service_name          = var.ingress_gateway_service_name
+  monitoring_config             = var.monitoring_config
+  slo_mcp_services              = var.slo_mcp_services
+  slo_config                    = var.slo_config
+  alert_on_unattributed_usage   = var.alert_on_unattributed_usage
+  factory_hourly_budget_enabled = module.finops_analytics.factory_hourly_budget_enabled
+  factory_budget_marker         = module.finops_analytics.factory_budget_marker
 }
 
-# 5. Submodule 4: FinOps Analytics (usage_events, attribution table, normalized + chargeback views)
+# 5. Submodule 4: FinOps Analytics (usage_events, attribution table, normalized + chargeback views,
+# agent factory hourly cost view and budget check)
 # Agent Runtime reports project numbers (caller.declared.project_id); the views map them back to IDs.
 data "google_project" "usage_sources" {
   for_each   = toset(concat([var.governance_project_id], var.spoke_project_ids))
@@ -73,7 +76,13 @@ module "finops_analytics" {
   project_numbers               = { for p in data.google_project.usage_sources : p.number => p.project_id }
   principal_teams               = var.principal_teams
   principal_teams_extra_columns = var.principal_teams_extra_columns
-  depends_on                    = [module.telemetry_sinks]
+  bigquery_location             = module.telemetry_sinks.dataset_location
+  factory_project_id            = var.factory_project_id
+  factory_hourly_budget = {
+    default_usd = var.monitoring_config.factory_hourly_budget_usd
+    team_usd    = var.monitoring_config.factory_hourly_budget_team_usd
+  }
+  depends_on = [module.telemetry_sinks]
 }
 
 # 5b. Submodule 8: Agent Analytics views (per-event-type views over the agents' BigQuery Agent Analytics

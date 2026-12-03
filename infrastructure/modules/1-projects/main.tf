@@ -14,6 +14,7 @@ locals {
   mcps_id          = "${var.project_prefix}-mcps-${local.suffix}"
   ai_coe_agents_id = "${var.project_prefix}-ai-coe-agents-${local.suffix}"
   cx_agents_id     = "${var.project_prefix}-cx-agents-${local.suffix}"
+  factory_id       = var.enable_agent_factory ? "${var.project_prefix}-factory-${local.suffix}" : ""
 
   # Systematic project-specific labeling mapping for FinOps and Cost Center attribution
   common_labels = {
@@ -154,6 +155,33 @@ locals {
     "compute.googleapis.com",
     "networksecurity.googleapis.com",
     "aiplatform.googleapis.com"
+  ]
+
+  # Optional agent factory project: what a single-node sandbox host (a VM running the hub and a
+  # container runtime, fronted by a Cloud Run reverse proxy behind IAP) needs.
+  factory_apis = [
+    "serviceusage.googleapis.com",
+    "cloudresourcemanager.googleapis.com",
+    "compute.googleapis.com",
+    "run.googleapis.com",
+    "iap.googleapis.com",
+    "iam.googleapis.com",
+    "iamcredentials.googleapis.com",
+    "aiplatform.googleapis.com",
+    "artifactregistry.googleapis.com",
+    "cloudbuild.googleapis.com",
+    "logging.googleapis.com",
+    "monitoring.googleapis.com",
+    "cloudtrace.googleapis.com",
+  ]
+
+  # Additional APIs required when the Scion GKE runtime broker cluster is enabled on the factory
+  # project (Phase 3A: GKE Standard + Fleet + Workload/Agent Identity STS; SWP/Agent Gateway/Mesh
+  # APIs stay off until Phase 3C so normal NAT egress is untouched).
+  factory_gke_apis = [
+    "container.googleapis.com",
+    "gkehub.googleapis.com",
+    "sts.googleapis.com",
   ]
 }
 
@@ -470,4 +498,127 @@ removed {
   lifecycle {
     destroy = false
   }
+}
+
+# ====================================================================
+# 4. OPTIONAL AGENT FACTORY PROJECT (var.enable_agent_factory)
+# --------------------------------------------------------------------
+# A dedicated project for a self-hosted agent sandbox host (for example a Scion Hub on a single
+# VM). Such hubs may grant their own service account project-wide IAM admin roles, so they get a
+# project of their own that holds no other privileged identity. Layer 2 attaches it to the
+# Shared VPC (its own subnet), so its sandboxes resolve and reach *.<domain> (the entry point).
+# Everything here is separate from the shared bootstrap above: turning the flag on or off never
+# changes the other projects' resources.
+# ====================================================================
+
+resource "google_project" "factory" {
+  count               = var.enable_agent_factory ? 1 : 0
+  name                = local.factory_id
+  project_id          = local.factory_id
+  folder_id           = var.folder_id != "" ? var.folder_id : null
+  org_id              = var.folder_id == "" && var.org_id != "" ? var.org_id : null
+  billing_account     = var.billing_account
+  auto_create_network = true
+  deletion_policy     = "DELETE"
+
+  labels = merge(local.common_labels, {
+    "cost-center" = "agent-factory"
+    "team"        = "platformops"
+  })
+
+  lifecycle {
+    precondition {
+      condition     = var.factory_runtime == "vm"
+      error_message = "integrations.scion.runtime = ${var.factory_runtime} is not wired yet; only \"vm\" is. See infrastructure/modules/5-workloads/factories/scion-gke for the GKE path."
+    }
+  }
+}
+
+resource "null_resource" "factory_serviceusage_bootstrap" {
+  count = var.enable_agent_factory ? 1 : 0
+  triggers = {
+    factory_id = local.factory_id
+  }
+  depends_on = [google_project.factory]
+
+  provisioner "local-exec" {
+    command = <<EOT
+      gcloud services enable serviceusage.googleapis.com cloudresourcemanager.googleapis.com --project="${local.factory_id}" || true
+      sleep 15
+    EOT
+  }
+}
+
+resource "google_project_service" "factory" {
+  for_each                   = var.enable_agent_factory ? toset(local.factory_apis) : toset([])
+  project                    = local.factory_id
+  service                    = each.key
+  disable_on_destroy         = false
+  disable_dependent_services = false
+
+  depends_on = [google_project.factory, null_resource.factory_serviceusage_bootstrap]
+}
+
+resource "time_sleep" "factory_api_propagation" {
+  count           = var.enable_agent_factory ? 1 : 0
+  create_duration = "30s"
+
+  depends_on = [google_project_service.factory]
+}
+
+# Cloud Run service agent: the hub's reverse proxy uses Direct VPC egress on the factory subnet,
+# so layer 2 grants this agent compute.networkUser there.
+resource "google_project_service_identity" "factory_run" {
+  provider = google-beta
+  count    = var.enable_agent_factory ? 1 : 0
+  project  = local.factory_id
+  service  = "run.googleapis.com"
+
+  depends_on = [time_sleep.factory_api_propagation]
+}
+
+# Optional GKE + Fleet APIs and service agent for the Scion GKE runtime broker cluster (gated by
+# var.enable_factory_gke so existing VM-only factories see zero changes).
+resource "google_project_service" "factory_gke" {
+  for_each                   = var.enable_agent_factory && var.enable_factory_gke ? toset(local.factory_gke_apis) : toset([])
+  project                    = local.factory_id
+  service                    = each.key
+  disable_on_destroy         = false
+  disable_dependent_services = false
+
+  depends_on = [google_project.factory, null_resource.factory_serviceusage_bootstrap]
+}
+
+# Shared VPC GKE requires container.googleapis.com enabled on the host project as well so GKE can
+# generate its host service agent and configure Shared VPC subnet/firewall plumbing.
+resource "google_project_service" "net_host_factory_gke" {
+  count                      = var.enable_agent_factory && var.enable_factory_gke && !var.byo_net_host_project ? 1 : 0
+  project                    = local.net_host_id
+  service                    = "container.googleapis.com"
+  disable_on_destroy         = false
+  disable_dependent_services = false
+
+  depends_on = [google_project.net_host, null_resource.serviceusage_bootstrap]
+}
+
+resource "time_sleep" "factory_gke_api_propagation" {
+  count           = var.enable_agent_factory && var.enable_factory_gke ? 1 : 0
+  create_duration = "30s"
+
+  depends_on = [
+    google_project_service.factory_gke,
+    google_project_service.net_host_factory_gke,
+  ]
+}
+
+# GKE service agent (service-<number>@container-engine-robot.iam.gserviceaccount.com): layer 2
+# grants it compute.networkUser on the factory subnet and container.hostServiceAgentUser on the
+# Shared VPC host project.
+resource "google_project_service_identity" "factory_container" {
+  provider = google-beta
+  count    = var.enable_agent_factory && var.enable_factory_gke ? 1 : 0
+  project  = local.factory_id
+  service  = "container.googleapis.com"
+
+  depends_on = [time_sleep.factory_gke_api_propagation]
 }

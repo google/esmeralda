@@ -14,6 +14,13 @@ locals {
   # agents/<name>:agent_identity_principal references. The same list is the target's
   # roles/iap.egressor policy at the Central Agent Gateway (iap-egress unit).
   caller_refs = try(local.env.catalog_iap_egress.endpoints["llm-gateway"], [])
+
+  # Agent factory integration (env.yaml integrations.enabled contains "scion"): each (team x agent)
+  # service account calls models too, recorded as the workload <agent name> and billed through
+  # principal_teams to the team that runs it. When gke.enabled = true, the corresponding GKE
+  # SPIFFE Agent Identity principals (principal://...) are authorized alongside the GSA emails.
+  factory_enabled     = contains(try(local.env.integrations.enabled, []), "scion")
+  factory_gke_enabled = local.factory_enabled && try(local.env.integrations.scion.gke.enabled, false)
 }
 
 terraform {
@@ -66,24 +73,26 @@ dependency "security" {
   config_path = "../../../../layer-3-security"
   mock_outputs = {
     test_vm_sa_email = "sa-test-vm-mock@mock.iam.gserviceaccount.com"
+    factory_identity_emails = {}
+    factory_gke_identity_principals = {}
   }
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
   mock_outputs_merge_strategy_with_state  = "shallow"
 }
 
 # Agents call models as their own Agent Identity (unbound ID tokens, audience https://apigee.<domain>).
-dependency "cx_mortgage_orchestrator" {
-  config_path = "../../../agents/cx-mortgage-orchestrator"
+dependency "support_assistant" {
+  config_path = "../../../agents/support-assistant"
   mock_outputs = {
-    agent_identity_principal = "principal://agents.global.org-0000000000.system.id.goog/resources/aiplatform/projects/000000000000/locations/us-central1/reasoningEngines/mock-cx-mortgage-orchestrator"
+    agent_identity_principal = "principal://agents.global.org-0000000000.system.id.goog/resources/aiplatform/projects/000000000000/locations/us-central1/reasoningEngines/mock-support-assistant"
   }
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
 }
 
-dependency "ai_coe_mortgage_specialist" {
-  config_path = "../../../agents/ai-coe-mortgage-specialist"
+dependency "order_ops_specialist" {
+  config_path = "../../../agents/order-ops-specialist"
   mock_outputs = {
-    agent_identity_principal = "principal://agents.global.org-0000000000.system.id.goog/resources/aiplatform/projects/000000000000/locations/us-central1/reasoningEngines/mock-ai-coe-mortgage-specialist"
+    agent_identity_principal = "principal://agents.global.org-0000000000.system.id.goog/resources/aiplatform/projects/000000000000/locations/us-central1/reasoningEngines/mock-order-ops-specialist"
   }
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
 }
@@ -104,15 +113,63 @@ inputs = {
   agent_principals = {
     for ref in local.caller_refs :
     trimprefix(split(":", ref)[0], "agents/") => {
-      "agents/cx-mortgage-orchestrator:agent_identity_principal"   = dependency.cx_mortgage_orchestrator.outputs.agent_identity_principal
-      "agents/ai-coe-mortgage-specialist:agent_identity_principal" = dependency.ai_coe_mortgage_specialist.outputs.agent_identity_principal
+      "agents/support-assistant:agent_identity_principal"    = dependency.support_assistant.outputs.agent_identity_principal
+      "agents/order-ops-specialist:agent_identity_principal" = dependency.order_ops_specialist.outputs.agent_identity_principal
     }[ref]
   }
-  # Service account callers (Google ID tokens): the test VM, for probes.
-  allowed_callers = compact([try(dependency.security.outputs.test_vm_sa_email, "")])
+  # Service account callers (Google ID tokens) and GKE SPIFFE Agent Identity callers (STS ID tokens):
+  # the test VM for probes, plus the agent factory's (team x agent) GSA emails and GKE principals.
+  allowed_callers = compact(concat(
+    [try(dependency.security.outputs.test_vm_sa_email, "")],
+    local.factory_enabled ? sort(values(try(dependency.security.outputs.factory_identity_emails, {}))) : [],
+    local.factory_gke_enabled ? sort(values(try(dependency.security.outputs.factory_gke_identity_principals, {}))) : [],
+  ))
+  # Usage records name the agent (workload); the account/principal says which team pays (principal_teams).
+  caller_workloads = merge(
+    local.factory_enabled ? {
+      for key, email in try(dependency.security.outputs.factory_identity_emails, {}) : email => split("/", key)[1]
+    } : {},
+    local.factory_gke_enabled ? {
+      for key, principal in try(dependency.security.outputs.factory_gke_identity_principals, {}) : principal => split("/", key)[1]
+    } : {},
+  )
   model_projects = [
     dependency.projects.outputs.cx_agents_project_id,
     dependency.projects.outputs.ai_coe_agents_project_id,
   ]
   allowed_locations = distinct([local.env.region, "global"])
+
+  # Agent factory run origin (env.yaml attribution.run_origin): JS-Validate-Run-Origin checks the
+  # factory callers' X-Esmeralda-* run headers. The payer of each factory identity (GSA email or GKE
+  # SPIFFE principal) comes from its catalog principal_teams row, never a header; owner_team is the
+  # agent's owner (catalog factory_agents), recorded as the usage record's workload.team.
+  run_origin_mode = local.factory_enabled ? try(local.env.attribution.run_origin, "off") : "off"
+  caller_teams = merge(
+    local.factory_enabled ? {
+      for principal, rows in {
+        for row in try(local.env.catalog_attribution.principal_teams, []) :
+        lookup({
+          for key, email in try(dependency.security.outputs.factory_identity_emails, {}) :
+          "layer-3-security:factory_${replace(replace(key, "/", "_"), "-", "_")}_sa_email" => email
+          }, row.principal, "") => {
+          team         = row.team
+          cost_centers = row.cost_centers
+          owner_team   = try(local.env.catalog_factory_agents[row.caller].owner_team, "")
+        }...
+      } : principal => rows[0] if principal != ""
+    } : {},
+    local.factory_gke_enabled ? {
+      for principal, rows in {
+        for row in try(local.env.catalog_attribution.principal_teams, []) :
+        lookup({
+          for key, spiffe_principal in try(dependency.security.outputs.factory_gke_identity_principals, {}) :
+          "layer-3-security:factory_${replace(replace(key, "/", "_"), "-", "_")}_sa_email" => spiffe_principal
+          }, row.principal, "") => {
+          team         = row.team
+          cost_centers = row.cost_centers
+          owner_team   = try(local.env.catalog_factory_agents[row.caller].owner_team, "")
+        }...
+      } : principal => rows[0] if principal != ""
+    } : {},
+  )
 }

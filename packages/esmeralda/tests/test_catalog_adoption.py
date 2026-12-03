@@ -44,25 +44,25 @@ UNCHANGED = ("catalog", "external_targets", "google_apis", "attribution")
 
 ENGINE = "5550001"
 RESOURCE = f"//aiplatform.googleapis.com/projects/{{project_number:ai_coe_agents}}/locations/{{region}}/reasoningEngines/{ENGINE}"
-LOAN_ID = ("urn:agent:projects-{project_number:ai_coe_agents}:projects:{project_number:ai_coe_agents}:locations:"
+PRICING_ID = ("urn:agent:projects-{project_number:ai_coe_agents}:projects:{project_number:ai_coe_agents}:locations:"
            f"{{region}}:aiplatform:reasoningEngines:{ENGINE}")
 QUERY_URL = (f"https://{{region}}-aiplatform.googleapis.com/v1/projects/{{project_number:ai_coe_agents}}/locations/"
              f"{{region}}/reasoningEngines/{ENGINE}:query")
 QUOTE_ID = "urn:agent:projects-{project_number:ai_coe_agents}:projects:{project_number:ai_coe_agents}:locations:" \
            "{region}:run:services:quote-bot"
-ORCHESTRATOR = "agents/cx-mortgage-orchestrator:agent_identity_principal"
-ADOPTED = "adopted/loan-pricing:agent_identity_principal"
+ORCHESTRATOR = "agents/support-assistant:agent_identity_principal"
+ADOPTED = "adopted/vintage-pricing:agent_identity_principal"
 
 
 def _entries() -> list[dict[str, Any]]:
     return [
-        {"id": LOAN_ID, "name": "loan-helper", "inventory": {
+        {"id": PRICING_ID, "name": "pricing-helper", "inventory": {
             "kind": "a2a",
-            "description": "Loan pricing agent deployed by another team (synthetic).",
+            "description": "Vintage item pricing agent deployed by another team (synthetic).",
             "deploy": {"endpoint": QUERY_URL},
             "runtime": "agent_runtime",
             "runtime_resource": RESOURCE,
-            "registry": {"id": LOAN_ID, "interfaces": [{"url": QUERY_URL, "protocol_binding": "HTTP_JSON"}]},
+            "registry": {"id": PRICING_ID, "interfaces": [{"url": QUERY_URL, "protocol_binding": "HTTP_JSON"}]},
         }},
         {"id": QUOTE_ID, "name": "quote-bot", "inventory": {
             "kind": "a2a",
@@ -110,19 +110,19 @@ def _write(root: Path, rel: str, body: str) -> None:
 
 
 ADOPTION = f"""\
-name: loan-pricing
+name: vintage-pricing
 kind: a2a
 owner_team: ai-coe
 deploy:
   managed: false
-  registry: {{ source: agent-registry, id: "{LOAN_ID}" }}
+  registry: {{ source: agent-registry, id: "{PRICING_ID}" }}
 callers:
-  cx-mortgage-orchestrator: {{}}
+  support-assistant: {{}}
 """
 
 
 def _adopt(root: Path, body: str = ADOPTION) -> None:
-    _write(root, "teams/ai-coe/agents/loan-pricing.yaml", body)
+    _write(root, "teams/ai-coe/agents/vintage-pricing.yaml", body)
 
 
 def _compiled(root: Path, env: str = "dev") -> dict[str, Any]:
@@ -183,16 +183,16 @@ def test_adopted_agent_runtime_entry_compiles_to_a_governance_entry_with_exactly
     baseline = _compiled(repo)
     _adopt(repo)
     resolved = catalog.resolve(repo, "dev")
-    assert resolved.adopted == {"loan-pricing": "agent-registry"}
-    target = resolved.targets["loan-pricing"]
+    assert resolved.adopted == {"vintage-pricing": "agent-registry"}
+    target = resolved.targets["vintage-pricing"]
     assert target["runtime"] == "agent_runtime" and target["runtime_resource"] == RESOURCE
     assert target["deploy"]["endpoint"] == QUERY_URL
-    assert target["description"] == "Loan pricing agent deployed by another team (synthetic)."
+    assert target["description"] == "Vintage item pricing agent deployed by another team (synthetic)."
 
     data = json.loads(catalog.render_resolved_file(resolved))
-    assert data["adopted_targets"] == {"loan-pricing": {
+    assert data["adopted_targets"] == {"vintage-pricing": {
         "registry": "agent",
-        "registry_id": LOAN_ID,
+        "registry_id": PRICING_ID,
         "source": "agent-registry",
         "runtime": "agent_runtime",
         "runtime_resource": RESOURCE,
@@ -201,27 +201,27 @@ def test_adopted_agent_runtime_entry_compiles_to_a_governance_entry_with_exactly
         "engine": ENGINE,
         "urls": engine_urls(RESOURCE),
         "protocol_binding": "HTTP_JSON",
-        "description": "Loan pricing agent deployed by another team (synthetic). Adopted from agent-registry entry "
-                       f"{LOAN_ID}. Used by: cx-mortgage-orchestrator.",
+        "description": "Vintage item pricing agent deployed by another team (synthetic). Adopted from agent-registry entry "
+                       f"{PRICING_ID}. Used by: support-assistant.",
         "owner_team": "ai-coe",
         "principal": runtime_principal("agent_runtime", RESOURCE),
     }}
     # The grant: exactly the listed caller, on the adopted entry, and nowhere else.
-    assert data["iap_egress"]["agents"]["loan-pricing"] == [ORCHESTRATOR]
+    assert data["iap_egress"]["agents"]["vintage-pricing"] == [ORCHESTRATOR]
     expected = json.loads(json.dumps(baseline["iap_egress"]))
-    expected["agents"]["loan-pricing"] = [ORCHESTRATOR]
+    expected["agents"]["vintage-pricing"] = [ORCHESTRATOR]
     assert data["iap_egress"] == expected
     for block in UNCHANGED:
         assert data[block] == baseline[block], f"{block} changed by an adoption that isn't a caller"
-    assert "loan-pricing" not in data["external_targets"], "adoption is never a new external_targets entry"
+    assert "vintage-pricing" not in data["external_targets"], "adoption is never a new external_targets entry"
     assert data["inventory_summary"] == {"agent-registry": {"adopted": 1, "discovered": 1}}
 
 
 def test_adopted_target_with_no_callers_gets_an_empty_policy(repo):
     _adopt(repo, ADOPTION.split("callers:")[0])
     data = _compiled(repo)
-    assert data["iap_egress"]["agents"]["loan-pricing"] == []
-    assert data["adopted_targets"]["loan-pricing"]["description"].endswith("Used by: no caller declared.")
+    assert data["iap_egress"]["agents"]["vintage-pricing"] == []
+    assert data["adopted_targets"]["vintage-pricing"]["description"].endswith("Used by: no caller declared.")
 
 
 def test_discovered_entries_alone_compile_byte_identically(repo):
@@ -240,11 +240,11 @@ def test_files_only_catalog_has_no_adopted_targets_block(env):
 
 def test_adoption_needs_the_pin_and_the_pinned_id(repo):
     """I4: a name match without a pin is an error; a pinned id missing from the snapshot fails closed."""
-    _write(repo, "teams/ai-coe/agents/loan-helper.yaml", ADOPTION.replace("name: loan-pricing", "name: loan-helper")
-           .replace(f'  registry: {{ source: agent-registry, id: "{LOAN_ID}" }}\n', "  endpoint: https://x.example.com\n"))
-    assert "inventory.loan-helper has the name of catalog target 'loan-helper'" in _problems(repo)
+    _write(repo, "teams/ai-coe/agents/pricing-helper.yaml", ADOPTION.replace("name: vintage-pricing", "name: pricing-helper")
+           .replace(f'  registry: {{ source: agent-registry, id: "{PRICING_ID}" }}\n', "  endpoint: https://x.example.com\n"))
+    assert "inventory.pricing-helper has the name of catalog target 'pricing-helper'" in _problems(repo)
 
-    (repo / "catalog/teams/ai-coe/agents/loan-helper.yaml").unlink()
+    (repo / "catalog/teams/ai-coe/agents/pricing-helper.yaml").unlink()
     _adopt(repo, ADOPTION.replace(f"reasoningEngines:{ENGINE}", "reasoningEngines:999"))
     assert "which it doesn't report: re-fetch agent-registry or remove the pin" in _problems(repo)
 
@@ -253,21 +253,21 @@ def test_set_file_fields_must_equal_the_registry_and_unset_ones_are_filled(repo)
     same = ADOPTION + f"runtime: agent_runtime\nruntime_resource: \"{RESOURCE}\"\n"
     _adopt(repo, same.replace("  managed: false\n", f"  managed: false\n  endpoint: \"{QUERY_URL}\"\n"))
     resolved = catalog.resolve(repo, "dev")
-    assert resolved.targets["loan-pricing"]["runtime_resource"] == RESOURCE
-    assert resolved.provenance["targets.loan-pricing.description"]["source"] == "agent-registry"
+    assert resolved.targets["vintage-pricing"]["runtime_resource"] == RESOURCE
+    assert resolved.provenance["targets.vintage-pricing.description"]["source"] == "agent-registry"
 
     _adopt(repo, ADOPTION + f"runtime_resource: \"{RESOURCE.replace(ENGINE, '7770007')}\"\n")
     problems = _problems(repo)
-    assert "targets.loan-pricing.runtime_resource: agent-registry" in problems and "strict field" in problems
+    assert "targets.vintage-pricing.runtime_resource: agent-registry" in problems and "strict field" in problems
     _adopt(repo, ADOPTION.replace("  managed: false\n", "  managed: false\n  endpoint: https://other.example.com\n"))
-    assert "targets.loan-pricing.deploy.endpoint: agent-registry" in _problems(repo)
+    assert "targets.vintage-pricing.deploy.endpoint: agent-registry" in _problems(repo)
     _adopt(repo, ADOPTION + "runtime: gke\n")
-    assert "targets.loan-pricing.runtime: agent-registry" in _problems(repo)
+    assert "targets.vintage-pricing.runtime: agent-registry" in _problems(repo)
 
 
 def test_cloud_run_and_gke_adoption_is_refused(repo):
     """Nothing is granted silently for a runtime adoption doesn't support yet."""
-    _adopt(repo, ADOPTION.replace(LOAN_ID, QUOTE_ID))
+    _adopt(repo, ADOPTION.replace(PRICING_ID, QUOTE_ID))
     problems = _problems(repo)
     assert "which reports runtime 'cloud_run': only agent_runtime entries are supported for adoption yet" in problems
 
@@ -282,11 +282,11 @@ def test_cloud_run_and_gke_adoption_is_refused(repo):
     (repo / SNAPSHOT).write_text(_snapshot(snapshot))
     data = _compiled(repo)
     assert "adopted_targets" not in data
-    assert data["external_targets"]["loan-pricing"]["url"] == "https://quote-bot.{domain}"
-    assert data["iap_egress"]["agents"]["loan-pricing"] == [ORCHESTRATOR]
+    assert data["external_targets"]["vintage-pricing"]["url"] == "https://quote-bot.{domain}"
+    assert data["iap_egress"]["agents"]["vintage-pricing"] == [ORCHESTRATOR]
 
     # An example adoption compiles nothing, so it may pin any entry (inventory metadata only).
-    _adopt(repo, ADOPTION.replace(LOAN_ID, QUOTE_ID).replace("owner_team: ai-coe\n", "owner_team: ai-coe\nexample: true\n"))
+    _adopt(repo, ADOPTION.replace(PRICING_ID, QUOTE_ID).replace("owner_team: ai-coe\n", "owner_team: ai-coe\nexample: true\n"))
     assert "adopted_targets" not in _compiled(repo)
 
 
@@ -309,7 +309,7 @@ owner_team: ai-coe
 description: Pricing API the adopted agent calls (synthetic).
 deploy: { managed: false, endpoint: "https://pricing.{domain}" }
 callers:
-  loan-pricing: {}
+  vintage-pricing: {}
 """
 
 
@@ -319,11 +319,11 @@ def test_adopted_agent_that_calls_gets_its_derived_principal_and_a_team_row(repo
     _write(repo, "external/legacy/pricing-api.yaml", PRICING_API)
     data = _compiled(repo)
     assert data["iap_egress"]["endpoints"]["pricing-api"] == [ADOPTED]
-    rows = [r for r in data["attribution"]["principal_teams"] if r["caller"] == "loan-pricing"]
-    assert rows == [{"principal": ADOPTED, "principal_type": "agent_runtime", "caller": "loan-pricing",
+    rows = [r for r in data["attribution"]["principal_teams"] if r["caller"] == "vintage-pricing"]
+    assert rows == [{"principal": ADOPTED, "principal_type": "agent_runtime", "caller": "vintage-pricing",
                      "team": "ai-coe", "cost_centers": rows[0]["cost_centers"]}]
     assert rows[0]["cost_centers"] == catalog.resolve(repo, "dev").teams["ai-coe"]["cost_centers"]
-    assert data["adopted_targets"]["loan-pricing"]["principal"].startswith("principal://{trust_domain:ai_coe_agents}/")
+    assert data["adopted_targets"]["vintage-pricing"]["principal"].startswith("principal://{trust_domain:ai_coe_agents}/")
     # No IAM grant, no allowlist: the adopted agent only appears where the gateway enforces it.
     assert data["catalog"] == baseline["catalog"]
     assert data["attribution"]["allowlists"] == baseline["attribution"]["allowlists"]
@@ -347,11 +347,11 @@ def test_allowed_implies_attributable_with_adopted_callers(repo, monkeypatch):
 
 def test_adopted_agent_may_not_call_a_deployed_target(repo):
     _adopt(repo)
-    path = repo / "catalog/teams/ai-coe/mcp/legacy-dms.yaml"
+    path = repo / "catalog/teams/ai-coe/mcp/orders.yaml"
     text = path.read_text()
     assert "callers:\n" in text
-    path.write_text(text.replace("callers:\n", "callers:\n  loan-pricing: {}\n", 1))
-    assert "caller 'loan-pricing' is an adopted agent; it may call external and adopted targets" in _problems(repo)
+    path.write_text(text.replace("callers:\n", "callers:\n  vintage-pricing: {}\n", 1))
+    assert "caller 'vintage-pricing' is an adopted agent; it may call external and adopted targets" in _problems(repo)
 
 
 # ------------------------------------------------------------------------------------------
@@ -369,11 +369,11 @@ def test_registry_contributes_inventory_fields_only(repo):
         section, name, *path = key.split(".", 2)
         if section == "inventory":
             continue
-        assert section == "targets" and name == "loan-pricing" and path, key
+        assert section == "targets" and name == "vintage-pricing" and path, key
         assert any(path[0] == a or path[0].startswith(a + ".") for a in allowed), key
     # The callers (the grant) come from the catalog file.
-    assert resolved.provenance["targets.loan-pricing"]["source"] == "catalog-files"
-    assert not any(k.startswith("targets.loan-pricing.callers") for k in external)
+    assert resolved.provenance["targets.vintage-pricing"]["source"] == "catalog-files"
+    assert not any(k.startswith("targets.vintage-pricing.callers") for k in external)
 
 
 def test_adoption_resolves_to_identical_bytes(repo):
@@ -392,7 +392,7 @@ def test_adoption_resolves_to_identical_bytes(repo):
 
 def test_show_marks_the_adopted_grant_enforced(repo):
     _adopt(repo)
-    rows = catalog.show(catalog.resolve(repo, "dev"), target="loan-pricing")["targets"]
+    rows = catalog.show(catalog.resolve(repo, "dev"), target="vintage-pricing")["targets"]
     assert rows[0]["adopted_from"] == "agent-registry"
     assert rows[0]["registry"].startswith("agents (adopted:")
-    assert [(c["caller"], c["enforced"]) for c in rows[0]["callers"]] == [("cx-mortgage-orchestrator", True)]
+    assert [(c["caller"], c["enforced"]) for c in rows[0]["callers"]] == [("support-assistant", True)]

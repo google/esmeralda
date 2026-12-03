@@ -1,0 +1,25 @@
+# catalog/teams/cx/agents/support-assistant.yaml
+schema: esmeralda.catalog
+schema_version: 1
+
+name: support-assistant
+kind: adk
+description: Customer-facing ADK support orchestrator for Garimpo; answers FAQs via knowledge-base and delegates order operations to order-ops-specialist.
+owner_team: cx
+deploy: { unit: agents/support-assistant }
+# No `identity`: it calls out with its own Agent Identity (the unit's agent_identity_principal).
+serving: { token: access, probe: query, timeout: 600 }
+models: [gemini-flash]
+# Google APIs beyond policy.agent_gateway.google_apis.baseline (the Agent Gateway denies the rest).
+google_apis:
+  - aiplatform  # Gemini generateContent (MODEL_LOCATION=global)
+
+# No callers yet: it is the entry agent (reached by its own team's front ends and `esmeralda query`).
+
+observability:
+  usage_sources: [gateway, workload]
+  framework: adk
+  content_capture: none
+  dimensions: [support_category]
+  slo: { latency_p95_ms: 15000, availability: 0.995 }
+  alerts: { route_to: cx-oncall }

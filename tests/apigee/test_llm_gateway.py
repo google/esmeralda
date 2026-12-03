@@ -212,6 +212,7 @@ def test_caller_credentials_never_reach_vertex() -> None:
     assigned = {(a.findtext("Name") or "").strip(): a for a in set_url.findall("./AssignVariable")}
     assert (assigned["target.url"].findtext("Ref") or "").strip() == "llm.target.url"
     assert (assigned["target.copy.pathsuffix"].findtext("Value") or "").strip() == "false"
+    assert (assigned["target.copy.queryparams"].findtext("Value") or "").strip() == "false"
 
 
 def _authorize(**overrides: Any) -> dict[str, Any]:
@@ -247,6 +248,32 @@ def test_authorize_streaming_and_global_location() -> None:
     assert state["llmgw.denied.reason"] == ""
     assert state["llm.stream"] is True
     assert state["llm.target.url"] == f"https://aiplatform.googleapis.com{path}"
+
+
+@pytest.mark.parametrize(
+    ("method", "querystring", "expected_query"),
+    [
+        ("streamGenerateContent", "alt=sse", "?alt=sse"),
+        ("streamGenerateContent", "fields=candidates&alt=sse&key=evil", "?alt=sse"),
+        ("streamGenerateContent", "alt=sse&access_token=secret", "?alt=sse"),
+        ("streamGenerateContent", "", ""),
+        ("streamGenerateContent", None, ""),
+        ("streamGenerateContent", "fields=candidates", ""),
+        ("streamGenerateContent", "alt=json", ""),
+        ("streamGenerateContent", "alt=sse#fragment", ""),
+        ("generateContent", None, ""),
+        ("generateContent", "", ""),
+        ("generateContent", "alt=sse", ""),
+        ("generateContent", "fields=candidates&access_token=secret", ""),
+        ("countTokens", "alt=sse&key=evil", ""),
+    ],
+)
+def test_authorize_querystring_allowlist(method: str, querystring: str | None, expected_query: str) -> None:
+    """Only `alt=sse` on streamGenerateContent is forwarded; all other query parameters are stripped."""
+    path = f"{MODEL_PATH}:{method}"
+    state = _authorize(**{"proxy.pathsuffix": path, "request.querystring": querystring})
+    assert state["llmgw.denied.reason"] == ""
+    assert state["llm.target.url"] == f"https://us-central1-aiplatform.googleapis.com{path}{expected_query}"
 
 
 def test_authorize_project_number_in_the_path() -> None:
@@ -327,7 +354,7 @@ def _agent_identity(**overrides: Any) -> dict[str, Any]:
         "jwt.VJ-Verify-Caller-Token.claim.email": None,
         "jwt.VJ-Verify-Caller-Token.claim.email_verified": None,
         "llmgw.allowed_callers": f"{AGENT_PRINCIPAL},{CALLER}",
-        "llmgw.caller_workloads": f"{AGENT_PRINCIPAL}=cx-mortgage-orchestrator,{AGENT_PRINCIPAL[:-1]}9=other-agent",
+        "llmgw.caller_workloads": f"{AGENT_PRINCIPAL}=support-assistant,{AGENT_PRINCIPAL[:-1]}9=other-agent",
     }
     flow.update(overrides)
     return _authorize(**flow)
@@ -339,7 +366,7 @@ def test_authorize_agent_identity_principal_and_workload() -> None:
     assert state["llmgw.denied.reason"] == ""
     assert state["llmgw.caller.principal"] == AGENT_PRINCIPAL
     assert state["consumer.app.name"] == AGENT_PRINCIPAL
-    assert state["llmgw.caller.workload"] == "cx-mortgage-orchestrator"
+    assert state["llmgw.caller.workload"] == "support-assistant"
 
 
 @pytest.mark.parametrize(
@@ -366,7 +393,7 @@ def test_extract_tokens_gemini_generate_content_json() -> None:
         {
             "candidates": [
                 {
-                    "content": {"role": "model", "parts": [{"text": "Julian Sterling qualifies."}]},
+                    "content": {"role": "model", "parts": [{"text": "The refund qualifies."}]},
                     "finishReason": "STOP",
                 }
             ],
@@ -395,9 +422,9 @@ def test_extract_tokens_gemini_generate_content_json() -> None:
 def test_extract_tokens_gemini_stream_generate_content_sse() -> None:
     """streamGenerateContent?alt=sse: one event per chunk; only the final chunk (finishReason) is final."""
     chunks = [
-        'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Income "}]}}],'
+        'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"Refund "}]}}],'
         '"usageMetadata":{"promptTokenCount":300},"modelVersion":"gemini-2.5-flash-001"}\r\n\r\n',
-        'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"verified."}]},"finishReason":"STOP"}],'
+        'data: {"candidates":[{"content":{"role":"model","parts":[{"text":"approved."}]},"finishReason":"STOP"}],'
         '"usageMetadata":{"promptTokenCount":300,"candidatesTokenCount":25,"thoughtsTokenCount":12,'
         '"totalTokenCount":337},"modelVersion":"gemini-2.5-flash-001"}\r\n\r\n',
     ]

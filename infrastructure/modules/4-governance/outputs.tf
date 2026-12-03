@@ -24,6 +24,31 @@ output "chargeback_view_id" {
   description = "BigQuery FinOps monthly chargeback view ID"
 }
 
+output "factory_hourly_cost_view_id" {
+  value       = module.finops_analytics.factory_hourly_cost_view_id
+  description = "BigQuery view (in governance_dataset_id) of the agent factory's token usage and estimated cost per hour, billed team, agent, owner team and model"
+}
+
+output "factory_hourly_budget_enabled" {
+  value       = module.finops_analytics.factory_hourly_budget_enabled
+  description = "Whether an agent factory hourly budget is set (env.yaml monitoring_config): scheduled spend check, factory_hourly_spend table and alert"
+}
+
+output "factory_issue_outcomes_table_id" {
+  value       = module.finops_analytics.factory_issue_outcomes_table_id
+  description = "BigQuery table (in governance_dataset_id) of GitHub issue outcomes synced by esmeralda factory outcomes"
+}
+
+output "factory_cost_per_issue_view_id" {
+  value       = module.finops_analytics.factory_cost_per_issue_view_id
+  description = "BigQuery view (in governance_dataset_id) of agent factory cost per issue across all attempts, role split, cache hit ratio, and resolution outcome"
+}
+
+output "factory_cost_per_issue_monthly_view_id" {
+  value       = module.finops_analytics.factory_cost_per_issue_monthly_view_id
+  description = "BigQuery view (in governance_dataset_id) of monthly agent factory cost per issue summary (median, p90, effective cost per resolved issue) by billing_team and owner_team"
+}
+
 output "usage_dataset_id" {
   value       = module.telemetry_sinks.usage_dataset_id
   description = "BigQuery dataset holding the esmeralda.usage landing tables"

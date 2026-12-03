@@ -1,0 +1,21 @@
+{
+  "tools": [
+    {
+      "name": "get_sample_record",
+      "description": "Fetch a synthetic sample record by ID.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "record_id": {
+            "type": "string",
+            "description": "Sample record identifier (for example, REC-1001)."
+          }
+        },
+        "required": [
+          "record_id"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

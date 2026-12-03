@@ -58,7 +58,7 @@ IDS = {
     "gateway": "demo-gateway-c3d4",
 }
 NUMBERS = {alias: str(200000000000 + i * 7777) for i, alias in enumerate(sorted(IDS), start=1)}
-ENGINES = {"ai-coe-mortgage-specialist": "4440001", "cx-mortgage-orchestrator": "4440002"}
+ENGINES = {"order-ops-specialist": "4440001", "support-assistant": "4440002"}
 WORKSPACE_AGENT = "urn:agent:googleapis.com:locations:global:workspaceagent:workspaceagent--a2a"
 
 
@@ -119,13 +119,13 @@ def _service_entry(kind: str, id_field: str, sid: str, url: str, binding: str, d
 
 def _registry() -> dict[tuple[str, str], list[dict[str, Any]]]:
     """Recorded list responses per (project alias, collection) (synthetic, shaped like the API)."""
-    loan_helper = _engine_agent(
-        "ai_coe_agents", "5550001", "Loan Helper",
-        description="Discovered loan helper agent (synthetic).",
-        card={"content": {"name": "loan-helper", "description": "Card description",
-                          "skills": [{"id": "quote", "name": "Quote"}, {"id": "amortize", "name": "Amortize"}],
+    pricing_helper = _engine_agent(
+        "ai_coe_agents", "5550001", "Pricing Helper",
+        description="Discovered pricing helper agent (synthetic).",
+        card={"content": {"name": "pricing-helper", "description": "Card description",
+                          "skills": [{"id": "quote", "name": "Quote"}, {"id": "appraise", "name": "Amortize"}],
                           "supportedInterfaces": [{"protocolBinding": "HTTP+JSON",
-                                                   "url": f"https://loan-helper.{DOMAIN}/a2a"}]}},
+                                                   "url": f"https://pricing-helper.{DOMAIN}/a2a"}]}},
     )
     quote_bot = {
         "agentId": _urn("agent", "ai_coe_agents", "run:services:quote-bot"),
@@ -141,12 +141,12 @@ def _registry() -> dict[tuple[str, str], list[dict[str, Any]]]:
     return {
         ("governance", "agents"): [
             _workspace_agent("governance"),
-            _service_entry("agent", "agentId", "ai-coe-mortgage-specialist",
-                           f"https://ai-coe-mortgage-specialist.{DOMAIN}", "HTTP+JSON", "Specialist. Used by: x."),
+            _service_entry("agent", "agentId", "order-ops-specialist",
+                           f"https://order-ops-specialist.{DOMAIN}", "HTTP+JSON", "Specialist. Used by: x."),
         ],
         ("governance", "mcp-servers"): [
-            _service_entry("mcpServer", "mcpServerId", "legacy-dms", f"https://legacy-dms.{DOMAIN}/mcp", "JSONRPC",
-                           "Legacy DMS. Used by: x."),
+            _service_entry("mcpServer", "mcpServerId", "orders", f"https://orders.{DOMAIN}/mcp", "JSONRPC",
+                           "Orders MCP. Used by: x."),
             _service_entry("mcpServer", "mcpServerId", "pricing-tools", f"https://pricing-tools.{DOMAIN}/mcp",
                            "JSONRPC", "Pricing tools registered by another team (synthetic)."),
         ],
@@ -162,8 +162,8 @@ def _registry() -> dict[tuple[str, str], list[dict[str, Any]]]:
         ],
         ("ai_coe_agents", "agents"): [
             _workspace_agent("ai_coe_agents"),
-            _engine_agent("ai_coe_agents", ENGINES["ai-coe-mortgage-specialist"], "ai-coe-mortgage-specialist-dev"),
-            loan_helper,
+            _engine_agent("ai_coe_agents", ENGINES["order-ops-specialist"], "order-ops-specialist-dev"),
+            pricing_helper,
             quote_bot,
         ],
         ("ai_coe_agents", "endpoints"): [
@@ -171,7 +171,7 @@ def _registry() -> dict[tuple[str, str], list[dict[str, Any]]]:
                            "JSONRPC", "Core Google APIs for the runtime."),
         ],
         ("cx_agents", "agents"): [
-            _engine_agent("cx_agents", ENGINES["cx-mortgage-orchestrator"], "cx-mortgage-orchestrator-dev"),
+            _engine_agent("cx_agents", ENGINES["support-assistant"], "support-assistant-dev"),
         ],
         ("mcps", "agents"): [_workspace_agent("mcps")],
     }
@@ -252,7 +252,7 @@ def _entries(root: Path) -> dict[str, dict[str, Any]]:
     return {e["name"]: e for e in json.loads((root / SNAPSHOT).read_text())["entries"]}
 
 
-LOAN_ID = "urn:agent:projects-{project_number:ai_coe_agents}:projects:{project_number:ai_coe_agents}:locations:" \
+HELPER_ID = "urn:agent:projects-{project_number:ai_coe_agents}:projects:{project_number:ai_coe_agents}:locations:" \
           "{region}:aiplatform:reasoningEngines:5550001"
 PRICING_ID = "urn:mcpServer:projects-{project_number:governance}:projects:{project_number:governance}:locations:" \
              "{region}:agentregistry:services:pricing-tools"
@@ -265,19 +265,19 @@ PRICING_ID = "urn:mcpServer:projects-{project_number:governance}:projects:{proje
 
 def test_fetch_keeps_only_what_esmeralda_did_not_register(repo, live):
     entries = _entries(repo)
-    assert sorted(entries) == ["loan-helper", "pricing-tools", "quote-bot"]
-    assert entries["loan-helper"] == {
-        "id": LOAN_ID,
-        "name": "loan-helper",
+    assert sorted(entries) == ["pricing-helper", "pricing-tools", "quote-bot"]
+    assert entries["pricing-helper"] == {
+        "id": HELPER_ID,
+        "name": "pricing-helper",
         "inventory": {
             "kind": "a2a",
-            "description": "Discovered loan helper agent (synthetic).",
-            "deploy": {"endpoint": "https://loan-helper.{domain}/a2a"},
+            "description": "Discovered pricing helper agent (synthetic).",
+            "deploy": {"endpoint": "https://pricing-helper.{domain}/a2a"},
             "runtime": "agent_runtime",
             "runtime_resource": "//aiplatform.googleapis.com/projects/{project_number:ai_coe_agents}/locations/"
                                 "{region}/reasoningEngines/5550001",
-            "registry": {"id": LOAN_ID, "skills": ["amortize", "quote"],
-                         "interfaces": [{"url": "https://loan-helper.{domain}/a2a", "protocol_binding": "HTTP+JSON"}]},
+            "registry": {"id": HELPER_ID, "skills": ["appraise", "quote"],
+                         "interfaces": [{"url": "https://pricing-helper.{domain}/a2a", "protocol_binding": "HTTP+JSON"}]},
         },
     }
     assert entries["pricing-tools"]["inventory"]["kind"] == "mcp" and entries["pricing-tools"]["id"] == PRICING_ID
@@ -310,13 +310,13 @@ def test_fetch_is_idempotent_and_independent_of_response_order(repo, live):
 def test_derived_name_collisions_fail_and_options_names_resolve_them(repo, live):
     clone = copy.deepcopy(live["registry"][("ai_coe_agents", "agents")][2])
     clone["agentId"] = clone["agentId"].replace("5550001", "5550009")
-    clone["description"] = "Another loan helper."
+    clone["description"] = "Another pricing helper."
     live["registry"][("cx_agents", "agents")].append(clone)
-    with pytest.raises(CatalogError, match="two entries have the name 'loan-helper'"):
+    with pytest.raises(CatalogError, match="two entries have the name 'pricing-helper'"):
         commands.fetch_sources(repo, "dev", "agent-registry", dry_run=True)
 
-    other = LOAN_ID.replace("5550001", "5550009")
-    _enable_options(repo, "      names: { " + json.dumps(other) + ": loan-helper-two }\n")
+    other = HELPER_ID.replace("5550001", "5550009")
+    _enable_options(repo, "      names: { " + json.dumps(other) + ": pricing-helper-two }\n")
     assert commands.fetch_sources(repo, "dev", "agent-registry", dry_run=True)["sources"][0]["added"] == [other]
 
 
@@ -354,7 +354,7 @@ def test_unknown_project_alias_is_reported(repo, live):
 
 
 def test_derive_name():
-    assert derive_name("Loan Helper") == "loan-helper"
+    assert derive_name("Pricing Helper") == "pricing-helper"
     assert derive_name("  pricing_tools--v2 ") == "pricing-tools-v2"
 
 
@@ -365,10 +365,10 @@ def test_derive_name():
 
 def test_discovered_entries_are_inventory_and_never_compiled(repo):
     resolved = catalog.resolve(repo, "dev")
-    assert sorted(resolved.inventory) == ["loan-helper", "pricing-tools", "quote-bot"]
+    assert sorted(resolved.inventory) == ["pricing-helper", "pricing-tools", "quote-bot"]
     assert resolved.adopted == {}
-    assert resolved.provenance["inventory.loan-helper"] == {
-        "source": "agent-registry", "origin": f"snapshots/agent-registry/dev.json#{LOAN_ID}"}
+    assert resolved.provenance["inventory.pricing-helper"] == {
+        "source": "agent-registry", "origin": f"snapshots/agent-registry/dev.json#{HELPER_ID}"}
     data = json.loads(catalog.render_resolved_file(resolved))
     files_only = json.loads((REPO / "catalog/.resolved/dev.json").read_text())
     for block in COMPILED:
@@ -442,10 +442,10 @@ def test_project_labels_fill_the_owner_of_discovered_agents(repo):
                              "      cost_center_map: { central-developer-tools: cc-platform }"))
     shutil.copytree(LABELS_GOLDEN.parent, repo / "catalog/snapshots/project-labels")
     resolved = catalog.resolve(repo, "dev")
-    assert resolved.inventory["loan-helper"]["owner_team"] == "ai-coe"  # {project_number:ai_coe_agents}
+    assert resolved.inventory["pricing-helper"]["owner_team"] == "ai-coe"  # {project_number:ai_coe_agents}
     assert resolved.inventory["quote-bot"]["owner_team"] == "ai-coe"  # {project:ai_coe_agents}
     assert "owner_team" not in resolved.inventory["pricing-tools"], "no runtime project, no owner"
-    assert resolved.provenance["inventory.loan-helper.owner_team"]["source"] == "project-labels"
+    assert resolved.provenance["inventory.pricing-helper.owner_team"]["source"] == "project-labels"
 
 
 # ------------------------------------------------------------------------------------------
@@ -457,12 +457,12 @@ def test_cli_show_inventory_lists_discovered_entries(repo, capsys):
     assert cli.main(["catalog", "show", "--env", "dev", "--inventory", "--json", "--repo", str(repo)]) == 0
     rows = json.loads(capsys.readouterr().out)["inventory"]
     assert [(r["name"], r["kind"], r["source"], r["compiled"]) for r in rows] == [
-        ("loan-helper", "a2a", "agent-registry", False),
+        ("pricing-helper", "a2a", "agent-registry", False),
         ("pricing-tools", "mcp", "agent-registry", False),
         ("quote-bot", "a2a", "agent-registry", False),
     ]
     assert cli.main(["catalog", "show", "--env", "dev", "--inventory", "--repo", str(repo)]) == 0
-    assert "loan-helper (a2a) id=" + LOAN_ID + " from agent-registry runtime=agent_runtime" in capsys.readouterr().out
+    assert "pricing-helper (a2a) id=" + HELPER_ID + " from agent-registry runtime=agent_runtime" in capsys.readouterr().out
 
 
 def test_cli_diff_reports_discovered_and_live_missing_entries(repo, live, capsys):
@@ -470,15 +470,15 @@ def test_cli_diff_reports_discovered_and_live_missing_entries(repo, live, capsys
     assert cli.main(args) == 3
     findings = json.loads(capsys.readouterr().out)["findings"]
     assert {(f["kind"], f["subject"]) for f in findings} == {
-        ("discovered", "inventory.loan-helper"), ("discovered", "inventory.pricing-tools"),
+        ("discovered", "inventory.pricing-helper"), ("discovered", "inventory.pricing-tools"),
         ("discovered", "inventory.quote-bot")}
 
     live["registry"][("governance", "mcp-servers")] = [
-        e for e in live["registry"][("governance", "mcp-servers")] if "legacy-dms" not in e["mcpServerId"]]
+        e for e in live["registry"][("governance", "mcp-servers")] if "orders" not in e["mcpServerId"]]
     assert cli.main([*args, "--live"]) == 3
     findings = json.loads(capsys.readouterr().out)["findings"]
     missing = {f["subject"] for f in findings if f["kind"] == "missing"}
-    assert "service legacy-dms" in missing and "service external-probe" not in missing
+    assert "service orders" in missing and "service external-probe" not in missing
     assert all(f["source"] == "agent-registry" for f in findings if f["kind"] == "missing")
 
 

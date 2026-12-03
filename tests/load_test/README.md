@@ -3,7 +3,7 @@
 
 This directory provides a load testing framework for Esmeralda's deployed agents, built on [Locust](https://locust.io), a leading open-source load testing tool: you describe a simulated user's behaviour in Python, and Locust runs many of those users concurrently while recording latencies and failures.
 
-[`load_test.py`](./load_test.py) simulates multi-turn users against a **Vertex AI Agent Engine (Reasoning Engine)**, typically the CX team's `cx-mortgage-orchestrator`. Each simulated user:
+[`load_test.py`](./load_test.py) simulates multi-turn users against a **Vertex AI Agent Engine (Reasoning Engine)**, typically the CX team's `support-assistant`. Each simulated user:
 
 - creates a session (`class_method: async_create_session` on `:query`), then sends 1 to 5 turns (`async_stream_query` on `:streamQuery?alt=sse`) before rotating to a new session;
 - reports **Time to First Event (TTFE)**, per-MCP-tool latency and total turn latency, parsed from the SSE stream;
@@ -27,7 +27,7 @@ Follow these steps to execute load tests:
    The script reads the engine's full resource name (`projects/<project>/locations/<region>/reasoningEngines/<id>`) from `REMOTE_AGENT_ENGINE_ID`, or from a `REMOTE_AGENT_ENGINE_ID=` line in the repository's root `.env`. Get it from the Layer 5 Terragrunt output:
 
    ```bash
-   cd infrastructure/live/dev/layer-5-workloads/agents/cx-mortgage-orchestrator
+   cd infrastructure/live/dev/layer-5-workloads/agents/support-assistant
    terragrunt output -raw engine_id   # copy the value
    cd -
    export REMOTE_AGENT_ENGINE_ID=projects/esm-dev-cx-agents-<sfx>/locations/us-central1/reasoningEngines/<id>
@@ -53,7 +53,7 @@ Follow these steps to execute load tests:
 `make load-test` resolves the engine from the Layer 5 Terragrunt output and runs the same script, writing the CSV and HTML reports to `tests/load_test/.results/`:
 
 ```bash
-make load-test ENV=dev                                   # cx-mortgage-orchestrator, 5 users, 1 minute
+make load-test ENV=dev                                   # support-assistant, 5 users, 1 minute
 make load-test ENV=dev USERS=20 DURATION=5m
 make load-test ENV=dev LOAD_AGENT=<another ADK agent>
 ```
@@ -64,7 +64,7 @@ The script speaks the ADK query API (`:query`, `:streamQuery`), so it targets AD
 
 ## Through the Apigee partner front door: `make load-test-partner`
 
-[`partner_load_test.py`](./partner_load_test.py) sends partner traffic to `https://partner.<domain>` with the partner API key, so every request goes through the `partner-agents` and `partner-mcp` proxies. Its traffic mix is the scenario catalog [`tests/partner/scenarios.py`](../partner/scenarios.py), the same catalog behind `esmeralda verify --partner`: real orchestrator questions about Julian Sterling over SSE, plus deliberate rejections (no key, unknown key, internal specialist, restricted MCP tool). Expected rejections count as successes under their scenario name; SSE scenarios also report time to first event and total stream time.
+[`partner_load_test.py`](./partner_load_test.py) sends partner traffic to `https://partner.<domain>` with the partner API key, so every request goes through the `partner-agents` and `partner-mcp` proxies. Its traffic mix is the scenario catalog [`tests/partner/scenarios.py`](../partner/scenarios.py), the same catalog behind `esmeralda verify --partner`: real orchestrator questions about Garimpo orders over SSE, plus deliberate rejections (no key, unknown key, internal specialist, restricted MCP tool). Expected rejections count as successes under their scenario name; SSE scenarios also report time to first event and total stream time.
 
 The partner host only resolves inside the VPC, so `make load-test-partner` (`esmeralda.ops.partner_load`) runs Locust on the test VM over IAP SSH with [`scripts/vm/partner_load.sh`](../../scripts/vm/partner_load.sh) (installing it there on first use with `uv`, which needs outbound HTTPS from the VM) and copies the CSV and HTML reports back to `tests/load_test/.results/partner/`:
 

@@ -35,19 +35,34 @@ locals {
   #   principal://agents.global.org-<n>.system.id.goog/...  -> iss https://sts.googleapis.com/v1/organizations/<n>/locations/global/workloadIdentityPools/agents.global.org-<n>.system.id.goog
   #   principal://agents.global.proj-<n>.system.id.goog/... -> iss https://sts.googleapis.com/v1/projects/<n>/locations/global/workloadIdentityPools/agents.global.proj-<n>.system.id.goog
   # (JWKS: <iss>/openid/jwks, from the issuer's /.well-known/openid-configuration).
-  agent_trust_domains = {
-    for name, principal in var.agent_principals :
-    name => regex("^principal://(agents\\.global\\.(org|proj)-([0-9]+)\\.system\\.id\\.goog)/", principal)
-  }
+  # Covers both Agent Runtime agent_principals and GKE Agent Identity principals in allowed_callers.
+  callers = distinct(concat(values(var.agent_principals), var.allowed_callers))
+  spiffe_callers = [
+    for principal in local.callers :
+    principal if startswith(principal, "principal://")
+  ]
+  agent_trust_domains = [
+    for principal in local.spiffe_callers :
+    regex("^principal://(agents\\.global\\.(org|proj)-([0-9]+)\\.system\\.id\\.goog)/", principal)
+  ]
   agent_issuers = distinct([
-    for name, td in local.agent_trust_domains :
+    for td in local.agent_trust_domains :
     "https://sts.googleapis.com/v1/${td[1] == "org" ? "organizations" : "projects"}/${td[2]}/locations/global/workloadIdentityPools/${td[0]}"
   ])
-  callers = distinct(concat(values(var.agent_principals), var.allowed_callers))
+  caller_workload_pairs = concat(
+    [for name, principal in var.agent_principals : "${principal}=${name}"],
+    [for principal, name in var.caller_workloads : "${principal}=${name}"],
+  )
 
   # The project in the request path is the agent's GOOGLE_CLOUD_PROJECT, which Agent Runtime sets to
   # the project NUMBER (elsewhere it's usually the ID): allow both forms of each model project.
   model_project_refs = distinct(concat(var.model_projects, [for p in data.google_project.model : p.number]))
+
+  # Agent factory run origin (JS-Validate-Run-Origin): "<principal>=<team>/<cc>|<cc>/<owner team>".
+  caller_team_entries = [
+    for principal, t in var.caller_teams :
+    "${principal}=${t.team}/${join("|", t.cost_centers)}/${t.owner_team}"
+  ]
 
   # kvm-llm-gateway, read by KVM-Get-LLM-Gateway-Config. Apigee rejects empty KVM values, so an
   # empty allowlist is written as "none" (matches no caller, issuer, project, location or model:
@@ -56,12 +71,14 @@ locals {
     audience          = local.audience
     allowed_callers   = length(local.callers) > 0 ? join(",", sort(local.callers)) : "none"
     agent_issuers     = length(local.agent_issuers) > 0 ? join(",", sort(local.agent_issuers)) : "none"
-    caller_workloads  = length(var.agent_principals) > 0 ? join(",", sort([for name, principal in var.agent_principals : "${principal}=${name}"])) : "none"
+    caller_workloads  = length(local.caller_workload_pairs) > 0 ? join(",", sort(local.caller_workload_pairs)) : "none"
     allowed_projects  = length(local.model_project_refs) > 0 ? join(",", sort(local.model_project_refs)) : "none"
     allowed_locations = length(var.allowed_locations) > 0 ? join(",", sort(distinct(var.allowed_locations))) : "none"
     allowed_models    = length(var.allowed_models) > 0 ? join(",", var.allowed_models) : "none"
     quota_limit       = tostring(var.quota_tokens_per_interval)
     quota_timeunit    = var.quota_time_unit
+    caller_teams      = length(local.caller_team_entries) > 0 ? join(",", sort(local.caller_team_entries)) : "none"
+    run_origin_mode   = var.run_origin_mode
   }
 }
 

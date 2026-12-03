@@ -209,23 +209,23 @@ module "gateway" {
 
   agent_endpoints = {
     # ID token for a Cloud Run upstream, like the MCP servers.
-    legacy-dms = {
-      logical_name = "legacy-dms"
+    knowledge-base = {
+      logical_name = "knowledge-base"
       engine_id    = google_cloud_run_v2_service.upstream.name
       endpoint_url = google_cloud_run_v2_service.upstream.uri
       audience     = google_cloud_run_v2_service.upstream.uri
       probe        = "mcp"
     }
     # OAuth2 access token for Vertex AI, like the A2A specialist (here: list reasoning engines).
-    ai-coe-mortgage-specialist = {
-      logical_name = "ai-coe-mortgage-specialist"
+    order-ops-specialist = {
+      logical_name = "order-ops-specialist"
       engine_id    = "vertex-ai"
       endpoint_url = "https://${var.region}-aiplatform.googleapis.com/v1/projects/${local.project}/locations/${var.region}"
       audience     = "https://${var.region}-aiplatform.googleapis.com"
     }
     # SSE stream through the path_map route, like the orchestrator's :streamQuery?alt=sse.
-    cx-mortgage-orchestrator = {
-      logical_name = "cx-mortgage-orchestrator"
+    support-assistant = {
+      logical_name = "support-assistant"
       engine_id    = google_cloud_run_v2_service.upstream.name
       endpoint_url = "${google_cloud_run_v2_service.upstream.uri}/v1beta1/projects/sandbox/locations/${var.region}/reasoningEngines/456"
       audience     = google_cloud_run_v2_service.upstream.uri
@@ -305,9 +305,9 @@ module "entrypoint" {
   ssl_certificate_id = google_compute_region_ssl_certificate.entrypoint.id
   # Every host goes to the Envoy adapter (no direct backends in the sandbox), so callers send ID tokens.
   catalog = {
-    legacy-dms                 = { kind = "mcp", token = "id", probe = "mcp" }
-    ai-coe-mortgage-specialist = { kind = "a2a", token = "access", probe = "none" }
-    cx-mortgage-orchestrator   = { kind = "adk", token = "access", probe = "none" }
+    knowledge-base       = { kind = "mcp", token = "id", probe = "mcp" }
+    order-ops-specialist = { kind = "a2a", token = "access", probe = "none" }
+    support-assistant    = { kind = "adk", token = "access", probe = "none" }
   }
   adapters        = { envoy = module.gateway.backend_service_id }
   default_backend = "envoy"

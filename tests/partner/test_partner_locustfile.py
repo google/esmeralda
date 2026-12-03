@@ -101,27 +101,27 @@ def test_unexpected_status_is_a_failure() -> None:
 
 
 def test_sse_records_time_to_first_event_and_total() -> None:
-    s = sc.by_name("orchestrator-income")
-    user, fired = _user({s.name: FakeResponse(200, [b"data: thinking\n\n", b"data: Julian Sterling\n\n"])})
+    s = sc.by_name("orchestrator-order-status")
+    user, fired = _user({s.name: FakeResponse(200, [b"data: thinking\n\n", b"data: ORD-2026-4102\n\n"])})
     lt.run_scenario(user, s)
     assert user.client.responses[s.name].result == "success"
     assert user.client.calls[0]["headers"]["x-api-key"] == "secret-key"
     assert user.client.calls[0]["stream"] is True
     names = [f["name"] for f in fired]
     assert names == [
-        "orchestrator-income [time to first event]",
+        "orchestrator-order-status [time to first event]",
         "ALL SSE [time to first event]",
-        "orchestrator-income [stream total]",
+        "orchestrator-order-status [stream total]",
         "ALL SSE [stream total]",
     ]
     assert all(f["request_type"] == "SSE" for f in fired)
 
 
 def test_sse_without_the_answer_is_a_failure() -> None:
-    s = sc.by_name("orchestrator-income")
+    s = sc.by_name("orchestrator-order-status")
     user, _ = _user({s.name: FakeResponse(200, [b"data: error\n\n"])})
     lt.run_scenario(user, s)
-    assert "without 'Sterling'" in user.client.responses[s.name].result
+    assert "without 'ORD-2026-4102'" in user.client.responses[s.name].result
 
 
 def test_quota_scenario_accepts_200_until_429() -> None:

@@ -18,6 +18,15 @@ dependency "projects" {
 locals {
   env_vars       = read_terragrunt_config(find_in_parent_folders("env.yaml"))
   byo_networking = lookup(local.env_vars.locals, "byo_networking", false)
+
+  factory_enabled = contains(try(local.env_vars.locals.integrations.enabled, []), "scion")
+  factory_hub     = try(local.env_vars.locals.integrations.scion.hub, {})
+  # Terraform-managed hub VM (runtime "vm", hub.vm.enabled): layer-5 unit factories/scion-hub.
+  factory_hub_vm = (
+    local.factory_enabled &&
+    try(local.env_vars.locals.integrations.scion.runtime, "vm") == "vm" &&
+    try(local.factory_hub.vm.enabled, false)
+  )
 }
 
 dependency "networking" {
@@ -64,5 +73,34 @@ inputs = {
   internal_domain = trimsuffix(dependency.networking.outputs.dns_zone_dns_name, ".")
 
   governance_secrets_service_agent = dependency.projects.outputs.governance_secrets_service_agent
+
+  # Agent factory identities (env.yaml integrations.enabled contains "scion"), in the factory project:
+  # one service account per (paying team x catalog factory agent) (env.yaml catalog_factory_identities),
+  # and the hub's own account (integrations.scion.hub.service_account_id) with
+  # roles/iam.serviceAccountTokenCreator on each agent account. Off until layer 1 has created the
+  # project, so this unit plans before layer 1 applies and a fresh env applies layers 1-5 in one pass.
+  enable_agent_factory = local.factory_enabled && try(dependency.projects.outputs.factory_project_id, "") != ""
+  factory_runtime      = try(local.env_vars.locals.integrations.scion.runtime, "vm")
+  factory_project_id   = try(dependency.projects.outputs.factory_project_id, "")
+  # One account per (paying team x agent), billed to the team (catalog factory_identities).
+  factory_identities = {
+    for key, identity in try(local.env_vars.locals.catalog_factory_identities, {}) : key => {
+      account_id = identity.service_account_id
+      team       = identity.team
+      agent      = identity.agent
+      owner_team = identity.owner_team
+    }
+  }
+  factory_hub_sa_id         = try(local.factory_hub.service_account_id, "")
+  factory_run_service_agent = local.factory_hub_vm ? try(dependency.projects.outputs.factory_run_service_agent, "") : ""
+  # Hub telemetry (hub.vm.agent_telemetry, default on): agent accounts write logs, metrics and traces to
+  # the factory project; the hub account reads logs and metrics back for the hub UI.
+  factory_agent_telemetry = try(local.factory_hub.vm.agent_telemetry, true)
+
+  # Optional Phase 3A GKE SPIFFE Agent Identity principals (deterministic principal://... per KSA).
+  enable_factory_gke            = try(local.env_vars.locals.integrations.scion.gke.enabled, false)
+  factory_gke_cluster_name      = try(local.env_vars.locals.integrations.scion.gke.cluster_name, "gke-scion-factory")
+  factory_gke_cluster_location  = try(local.env_vars.locals.integrations.scion.gke.cluster_location, local.env_vars.locals.region)
+  factory_gke_runtime_namespace = try(local.env_vars.locals.integrations.scion.gke.runtime_namespace, "scion-agents")
 }
 

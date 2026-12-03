@@ -7,10 +7,10 @@ description: "How the projects, networking and security layers bootstrap a green
 
 ## 1. How Layered Contracts Unlock Parallel Teams
 
-Imagine a bank preparing to launch its AI-assisted mortgage underwriting assistant for applicants like **Julian Sterling**. Before the Customer Experience (CX) team's orchestrator agent can answer a single question—or delegate a task to the AI Center of Excellence (AI CoE) specialist agent to inspect Julian's W-2s and tax returns—dozens of foundational questions must be answered:
+Imagine **Garimpo**, a curated online secondhand and vintage store, preparing to launch an AI-assisted customer support platform for customers like **Camila Rocha**. Before the Customer Experience (CX) team's orchestrator agent can answer a single question—or delegate a task to the AI Center of Excellence (AI CoE) specialist agent to look up Camila's order and check whether it is eligible for a refund—dozens of foundational questions must be answered:
 
-* *Which department pays for the Gemini tokens consumed during Julian's underwriting check?*
-* *How does an AI agent running inside Google's managed runtime reach the bank's private document management system (`legacy-dms.esmeralda.internal`) without exposing a single public IP address to the internet?*
+* *Which department pays for the Gemini tokens consumed during Camila's order support request?*
+* *How does an AI agent running inside Google's managed runtime reach the store's private customer profile service (`customers.esmeralda.internal`) without exposing a single public IP address to the internet?*
 * *Who holds the encryption keys and TLS certificates, and how do we guarantee that an application developer can never accidentally weaken a firewall rule or read another team's secrets?*
 
 In many organizations, answering these questions turns into a months-long serialization bottleneck: the AI developers wait on the Security team, the Security team waits on Network Operations, and Network Operations waits on Cloud Landing Zone engineers.
@@ -66,8 +66,8 @@ The foundational layers exist to give each team its own secure boundary while sh
 
 | Team | Builds | Lives in | Example |
 | :--- | :--- | :--- | :--- |
-| **CX team** | User-facing **orchestrator** agents (ADK). They *consume* reusable agents and tools; they don't re-implement them. | `esm-<env>-cx-agents-<sfx>` | `cx-mortgage-orchestrator` |
-| **AI CoE team** | **Reusable A2A specialist** agents that any team can call over the [A2A protocol](https://a2a-protocol.org/) through the Agent Gateway and the private entry point. | `esm-<env>-ai-coe-agents-<sfx>` | `ai-coe-mortgage-specialist` |
+| **CX team** | User-facing **orchestrator** agents (ADK). They *consume* reusable agents and tools; they don't re-implement them. | `esm-<env>-cx-agents-<sfx>` | `support-assistant` |
+| **AI CoE team** | **Reusable A2A specialist** agents that any team can call over the [A2A protocol](https://a2a-protocol.org/) through the Agent Gateway and the private entry point. | `esm-<env>-ai-coe-agents-<sfx>` | `order-ops-specialist` |
 
 Platform teams own the shared foundational projects around them: NetOps (`net-host`), PlatformOps (`gateway`), AppDev Tools (`mcps`), Security & PlatformOps (`governance`), and Platform Engineering (shared `cicd`).
 
@@ -81,6 +81,10 @@ Every unit across Layers 1–5 reads `infrastructure/live/<env>/env.yaml` throug
 * **Bring-Your-Own-Infrastructure (`byo_*`) Toggles:** Enterprises rarely start from an empty Google Cloud organization in production. When `byo_net_host_project`, `byo_gateway_project`, `byo_governance_project`, `byo_networking`, or `byo_security` are flipped to `true` alongside their `existing_*` IDs, Layers 1–3 seamlessly skip resource creation and wire existing corporate VPCs, projects, and KMS keys into downstream outputs.
 * **Container Promotion Policy:** `image_repository` (`dev` vs. `release`) and `container_tag`, ensuring `dev` pulls mutable `:dev-latest` builds while `prd` pulls immutable `:vX.Y.Z` release images from Layer 0.
 * **Service Catalog & Ingress Routing:** The declarative `catalog` and `gateways` blocks that wire Layer 2 DNS, Layer 3 IAM invokers, and Layer 5 load-balancer routing together.
+
+### Central Terraform Provider Pinning (`infrastructure/versions.yaml`)
+
+Every Terragrunt unit across `dev`, `prd`, and `shared` runs with one exact set of Terraform provider versions declared in [`infrastructure/versions.yaml`](../../../infrastructure/versions.yaml). `infrastructure/live/root.hcl` generates a `versions_override.tf` and copies the single committed lock file (`infrastructure/.terraform.lock.hcl`, with checksums for `linux_amd64`, `darwin_arm64`, and `darwin_amd64`) into each unit before `terraform init`, preventing state skew across checkouts, worktrees, and CI. To upgrade a provider, edit `infrastructure/versions.yaml`, run `uv run esmeralda lock --terraform`, verify with `make test-guards` and `uv run esmeralda plan --all --env dev`, and commit both files.
 
 ---
 

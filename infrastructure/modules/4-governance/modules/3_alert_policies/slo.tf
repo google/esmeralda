@@ -3,7 +3,7 @@
 # ------------------------------------------------------------------------------
 # Custom services with explicit request-based SLIs, evaluated over the governance metrics scope (the
 # workloads run in the spoke projects). The old CLOUD_RUN basic service pointed at
-# cx-mortgage-orchestrator, which runs on Agent Engine (not Cloud Run), so its SLOs never had data: the
+# support-assistant, which runs on Agent Engine (not Cloud Run), so its SLOs never had data: the
 # agents now get their own SLOs on the Agent Engine platform metrics below.
 
 locals {
@@ -21,6 +21,14 @@ locals {
   agent_requests = join(" AND ", [
     "resource.type = \"aiplatform.googleapis.com/ReasoningEngine\"",
     "metric.type = \"aiplatform.googleapis.com/reasoning_engine/request_count\"",
+  ])
+
+  # The entry point: the regional internal Application Load Balancer of the entrypoint unit
+  # (modules/5-workloads/entrypoint, forwarding rule ilb-esmeralda-rule-<env>, gateway project).
+  entrypoint_requests = join(" AND ", [
+    "resource.type = \"internal_http_lb_rule\"",
+    "resource.labels.forwarding_rule_name = \"ilb-esmeralda-rule-${var.environment}\"",
+    "metric.type = \"loadbalancing.googleapis.com/https/internal/request_count\"",
   ])
 }
 
@@ -120,3 +128,30 @@ resource "google_monitoring_slo" "agent_latency" {
     }
   }
 }
+
+# 3. Entry point load balancer: availability (non-5xx share) of everything callers send to
+# *.<domain>, whatever the backend (direct, an adapter, Apigee). Unlike Cloud Run, the load balancer's
+# response_code_class label is an INT64 (200, 300, 400, 500, or 0 for no response), not "5xx".
+resource "google_monitoring_custom_service" "entrypoint" {
+  project      = var.governance_project_id
+  service_id   = "esmeralda-entrypoint-${var.environment}"
+  display_name = "Esmeralda Entry Point Load Balancer (${var.environment})"
+}
+
+resource "google_monitoring_slo" "entrypoint_availability" {
+  project      = var.governance_project_id
+  service      = google_monitoring_custom_service.entrypoint.service_id
+  slo_id       = "availability"
+  display_name = "Entry Point: ${var.slo_config.entrypoint_availability_goal * 100}% non-5xx requests - 30-Day Rolling Window"
+
+  goal                = var.slo_config.entrypoint_availability_goal
+  rolling_period_days = 30
+
+  request_based_sli {
+    good_total_ratio {
+      bad_service_filter   = "${local.entrypoint_requests} AND metric.labels.response_code_class = 500"
+      total_service_filter = local.entrypoint_requests
+    }
+  }
+}
+

@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "income-verification": {
+      "httpUrl": "http://127.0.0.1:8788/income-verification/mcp"
+    },
+    "legacy-dms": {
+      "httpUrl": "http://127.0.0.1:8788/legacy-dms/mcp"
+    },
+    "corporate-email": {
+      "httpUrl": "http://127.0.0.1:8788/corporate-email/mcp"
+    }
+  }
+}

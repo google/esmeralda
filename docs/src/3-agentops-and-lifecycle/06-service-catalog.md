@@ -46,19 +46,19 @@ An example target:
 ```yaml
 schema: esmeralda.catalog
 schema_version: 1
-name: ai-coe-mortgage-specialist
+name: order-ops-specialist
 kind: a2a
 owner_team: ai-coe
-deploy: { unit: agents/ai-coe-mortgage-specialist }
+deploy: { unit: agents/order-ops-specialist }
 serving: { token: access, probe: a2a }
 models: [gemini-flash]
 callers:
-  cx-mortgage-orchestrator: { cost_centers: [cc-cx-br, cc-cx-mx] }
+  support-assistant: { cost_centers: [cc-cx-br, cc-cx-mx] }
   test-vm: {}
 observability:
   usage_sources: [gateway, workload]
   framework: adk
-  dimensions: [loan_product]
+  dimensions: [support_category]
   slo: { latency_p95_ms: 10000, availability: 0.995 }
 ```
 
@@ -151,9 +151,9 @@ flowchart LR
 
     ```json
     "iap_egress": {
-      "agents":      { "ai-coe-mortgage-specialist": ["agents/cx-mortgage-orchestrator:agent_identity_principal",
+      "agents":      { "order-ops-specialist": ["agents/support-assistant:agent_identity_principal",
                                                       "layer-3-security:test_vm_sa_email"] },
-      "mcp_servers": { "legacy-dms": ["agents/ai-coe-mortgage-specialist:agent_identity_principal",
+      "mcp_servers": { "customers": ["agents/order-ops-specialist:agent_identity_principal",
                                       "layer-3-security:test_vm_sa_email"] }
     }
     ```
@@ -197,7 +197,7 @@ flowchart LR
       owner_team: platform
       deploy: { managed: false, endpoint: "https://external-probe.{domain}" }
       callers:
-        ai-coe-mortgage-specialist: {}
+        order-ops-specialist: {}
     ```
 
     - **Hostnames.** The Agent Registry matches exact hostnames (no wildcards), so `endpoint` is an
@@ -217,7 +217,7 @@ flowchart LR
     - **Callee authentication** is the target's business: the Agent Gateway neither adds nor swaps
       credentials. `serving.token` records what agents send (`id`: a Google ID token for the
       endpoint, as the Apigee model gateway, Cloud Run or API Gateway expect; `access`; or omitted).
-    - **Examples** (`example: true`, such as `external/legacy/example-core-banking.yaml`) stay
+    - **Examples** (`example: true`, such as `external/legacy/example-legacy-warehouse.yaml`) stay
       illustrative: they are never registered.
     - **The Apigee model gateway** is one: with `governance.capabilities.model_gateway = "apigee"`,
       dev's overrides declare `llm-gateway` (`kind: http`, `https://apigee.{domain}/llm`,
@@ -249,7 +249,7 @@ flowchart LR
         google_apis:
           baseline: [telemetry, aiplatform_runtime_region, cloudresourcemanager, iamcredentials]
 
-    # catalog/teams/ai-coe/agents/ai-coe-mortgage-specialist.yaml: this agent only
+    # catalog/teams/ai-coe/agents/order-ops-specialist.yaml: this agent only
     google_apis: [aiplatform, bigquery, bigquerystorage, storage]
     ```
 
@@ -355,7 +355,7 @@ resolved_dir: .resolved
   `environments/<env>.yaml` overrides stay repo-reviewed too.
 - Any other source contributes only what the **capability allowlist** of its type permits (a code
   constant, never configuration). Anything else fails the resolve with a message naming the source
-  and the field, for example `my-cmdb: may not set targets.legacy-dms.callers`. `options.fields` in
+  and the field, for example `my-cmdb: may not set targets.customers.callers`. `options.fields` in
   `sources.yaml` can narrow a source, never widen it.
 
   | Source type | May contribute |
@@ -576,7 +576,7 @@ Discovered inventory, never authorization.
   type: agent_registry
   options:
     projects: [governance, ai_coe_agents, cx_agents, mcps]
-    names: { "<registry id>": loan-helper }
+    names: { "<registry id>": pricing-helper }
 ```
 
 ### Adopting a discovered agent
@@ -591,17 +591,17 @@ as discovered inventory after a `catalog fetch`. Its lifecycle in the catalog:
 | **granted** | the catalog file lists `callers` | exactly those callers may call the agent through the gateway |
 
 ```yaml
-# catalog/teams/ai-coe/agents/loan-pricing.yaml (synthetic)
+# catalog/teams/ai-coe/agents/resale-pricing.yaml (synthetic)
 schema: esmeralda.catalog
 schema_version: 1
-name: loan-pricing
+name: resale-pricing
 kind: a2a
 owner_team: ai-coe
 deploy:
   managed: false
   registry: { source: agent-registry, id: "urn:agent:projects-{project_number:ai_coe_agents}:projects:{project_number:ai_coe_agents}:locations:{region}:aiplatform:reasoningEngines:5550001" }
 callers:
-  cx-mortgage-orchestrator: {}
+  support-assistant: {}
 ```
 
 - **Fields.** The snapshot fills `deploy.endpoint`, `runtime`, `runtime_resource` and `description`
@@ -692,23 +692,23 @@ is the reference adapter for enterprise catalogs: a CMDB or API Hub adapter can 
     base_url: https://backstage.example.com
     token_env: ESMERALDA_BACKSTAGE_TOKEN
     component_types: [agent, mcp-server, service]
-    team_map: { mortgage-squad: ai-coe }        # Backstage group -> catalog team
-    names: { "Component:default/loan-helper": loan-helper-bs }
+    team_map: { order-ops-squad: ai-coe }        # Backstage group -> catalog team
+    names: { "Component:default/pricing-helper": pricing-helper-bs }
     placeholders: [domain]                      # entry point domain in endpoints -> {domain}
 ```
 
 ```yaml
-# teams/ai-coe/agents/loan-helper.yaml (synthetic): one catalog entry joins two sources
-name: loan-helper
+# teams/ai-coe/agents/pricing-helper.yaml (synthetic): one catalog entry joins two sources
+name: pricing-helper
 kind: a2a
 owner_team: ai-coe
 deploy:
   managed: false
-  endpoint: https://loan-helper.example.com/a2a
+  endpoint: https://pricing-helper.example.com/a2a
   registry: { source: agent-registry, id: "<registry id>" }
-backstage: { source: backstage, ref: Component:default/loan-helper }
+backstage: { source: backstage, ref: Component:default/pricing-helper }
 callers:
-  cx-mortgage-orchestrator: {}
+  support-assistant: {}
 ```
 
 To try it without a Backstage instance, point `options.file` at a JSON export (the tests use the

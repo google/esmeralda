@@ -7,11 +7,11 @@ description: "The esmeralda runtime library (ADK plugin, telemetry, gateway trus
 
 ## 1. Keeping Every Agent at ~30 Lines of Pure Domain Logic
 
-Suppose an AI engineer on the CX team wants to add a new skill to `cx-mortgage-orchestrator` to help **Julian Sterling** compare mortgage rates, or the AI CoE team wants to launch a second specialist agent. What should that engineer's workday look like?
+Suppose an AI engineer on the CX team wants to add a new skill to `support-assistant` to help **Camila Rocha** check vintage item authenticity or order status, or the AI CoE team wants to launch a second specialist agent. What should that engineer's workday look like?
 
 Ideally, the engineer writes **~30 lines of pure domain logic**: an `agent/agent.py` file declaring the ADK `Agent`, its system instructions, and its tools or sub-agents, alongside a concise `agent.yaml` manifest.
 
-In reality, running an enterprise agent inside a zero-trust bank environment requires solving half a dozen thorny operational problems on every single container startup and request:
+In reality, running an enterprise agent inside a zero-trust enterprise environment requires solving half a dozen thorny operational problems on every single container startup and request:
 * Installing the Layer 3 internal Root CA (`AGENT_GATEWAY_ROOT_CERTIFICATES`) into the Linux system trust store and Python's `certifi` bundle before any TLS connection opens.
 * Patching `google-genai` onto `httpx` and configuring `aiohttp` so every outbound call honors the Central Agent Gateway's HTTPS egress proxy.
 * Minting and caching Google ID tokens or OAuth2 access tokens, forwarding end-user OAuth tokens (`User-Auth-Token`), attaching the engine's SPIFFE identity (`X-Agent-Spiffe-Id`), and brokering 3-legged OAuth (3LO) credentials through Agent Identity Auth Manager (`esmeralda.auth_manager`).
@@ -32,7 +32,7 @@ flowchart TB
 
     subgraph RuntimeLib["What esmeralda Handles Automatically"]
         R1["Container & Process Lifecycle<br/>• esmeralda run (installs Gateway Root CA)<br/>• esmeralda.prepare() (httpx/aiohttp proxy patches)<br/>• esmeralda serve (ADK API server or A2A server)"]
-        R2["Zero-Trust Auth & Delegation<br/>• esmeralda.mcp & esmeralda.a2a headers<br/>• esmeralda.auth_manager (3LO Auth Manager + SPIFFE)<br/>• esmeralda.mcp_authz (zero-latency JWT verification)"]
+        R2["Zero-Trust Auth & Delegation<br/>• esmeralda.mcp & esmeralda.a2a headers<br/>• esmeralda.auth_manager (3LO Auth Manager + SPIFFE)<br/>• esmeralda.mcp_authz (local JWT verification)"]
         R3["FinOps & Trace Telemetry<br/>• EsmeraldaTelemetryPlugin (token & tool JSON events)<br/>• BaggageSpanProcessor (caller.project_id / agent_name)"]
         R4["Platform Operations CLI & MCP<br/>• esmeralda query (in-process, localhost, or remote engine)<br/>• esmeralda status / doctor / units / plan / apply / verify / logs<br/>• esmeralda contracts / guard / mcp (read-only agent server)"]
     end

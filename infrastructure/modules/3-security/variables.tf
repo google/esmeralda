@@ -124,3 +124,97 @@ variable "enable_unregistered_probe" {
   type        = bool
   default     = false
 }
+
+variable "enable_agent_factory" {
+  description = "When true, provision one GCP Service Account per (paying team x agent) (var.factory_identities) in the factory project (env.yaml integrations.enabled contains \"scion\")."
+  type        = bool
+  default     = false
+}
+
+variable "factory_hub_sa_id" {
+  description = "Account ID of the agent factory hub's service account (env.yaml integrations.scion.hub.service_account_id). Layer 3 creates it in the factory project and grants it roles/iam.serviceAccountTokenCreator on each factory agent SA. Empty: no hub account, no bindings."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.factory_hub_sa_id == "" || can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", var.factory_hub_sa_id))
+    error_message = "factory_hub_sa_id must be a service account ID (6-30 chars, lower case, digits, hyphens), not an email."
+  }
+}
+
+variable "factory_project_id" {
+  description = "Optional project ID where factory agent service accounts are created when enable_agent_factory is true. Defaults to governance_project_id when empty."
+  type        = string
+  default     = ""
+}
+
+variable "factory_identities" {
+  description = "One service account per (paying team x agent) when enable_agent_factory is true, from the catalog (env.yaml catalog_factory_identities): \"<team>/<agent>\" => account_id (fa-<team code>-<agent code>-<env>), team (who pays), agent (workload name), owner_team."
+  type = map(object({
+    account_id = string
+    team       = string
+    agent      = string
+    owner_team = string
+  }))
+  default = {}
+
+  validation {
+    condition = alltrue([
+      for key, identity in var.factory_identities :
+      key == "${identity.team}/${identity.agent}" && can(regex("^[a-z][a-z0-9-]{4,28}[a-z0-9]$", identity.account_id))
+    ])
+    error_message = "factory_identities keys must be <team>/<agent> and account_id valid GCP service account ids (6-30 characters)."
+  }
+
+  validation {
+    condition     = length(distinct([for i in values(var.factory_identities) : i.account_id])) == length(var.factory_identities)
+    error_message = "factory_identities account_id values must be unique."
+  }
+}
+
+variable "factory_run_service_agent" {
+  description = "Cloud Run service agent of the agent factory project (layer-1 output factory_run_service_agent). Gets repository-scoped Artifact Registry reader for the hub's IAP proxy image when there is a hub account. Empty: not granted."
+  type        = string
+  default     = ""
+}
+
+variable "factory_agent_telemetry" {
+  description = "Agent factory telemetry (env.yaml integrations.scion.hub.vm.agent_telemetry): each factory agent account gets logging.logWriter, monitoring.metricWriter and cloudtrace.agent on the factory project (sciontool exports the agent's logs, metrics and traces as the agent), and the hub account gets logging.viewer and monitoring.viewer there (the hub UI's Logs and Metrics tabs). Only when enable_agent_factory."
+  type        = bool
+  default     = true
+}
+
+variable "factory_runtime" {
+  description = "Agent factory runtime (env.yaml integrations.scion.runtime): \"vm\" (single-node hub, the only wired path) or \"gke\" (not wired yet: fails the plan when enable_agent_factory is true)."
+  type        = string
+  default     = "vm"
+
+  validation {
+    condition     = contains(["vm", "gke"], var.factory_runtime)
+    error_message = "factory_runtime must be \"vm\" or \"gke\"."
+  }
+}
+
+variable "enable_factory_gke" {
+  description = "When true alongside enable_agent_factory, derive deterministic GKE SPIFFE Agent Identity principals (principal://...) for each factory identity and grant them the same write-only telemetry roles on the factory project. Off by default."
+  type        = bool
+  default     = false
+}
+
+variable "factory_gke_cluster_name" {
+  description = "Name of the factory GKE Standard cluster (used to compute deterministic SPIFFE Agent Identity principals)."
+  type        = string
+  default     = "gke-scion-factory"
+}
+
+variable "factory_gke_cluster_location" {
+  description = "Region or zone of the factory GKE Standard cluster (used to compute deterministic SPIFFE Agent Identity principals). Defaults to var.region when empty."
+  type        = string
+  default     = ""
+}
+
+variable "factory_gke_runtime_namespace" {
+  description = "Kubernetes namespace hosting Scion coding agent Pods and per-(team x agent) KSAs."
+  type        = string
+  default     = "scion-agents"
+}

@@ -61,9 +61,11 @@ class Server:
 
 
 SERVERS: tuple[Server, ...] = (
-    Server("corporate-email", "corporate-email", "main:app", "apps/services/corporate-email", 8001),
-    Server("income-verification", "income-verification-api", "main:app", "apps/services/income-verification", 8002),
-    Server("legacy-dms", "legacy-dms", "server:app", "apps/services/legacy-dms", 8003),
+    Server("knowledge-base", "knowledge-base", "main:app", "apps/services/knowledge-base", 8011),
+    Server("orders", "orders", "main:app", "apps/services/orders", 8012),
+    Server("customers", "customers", "main:app", "apps/services/customers", 8013),
+    Server("refunds", "refunds", "main:app", "apps/services/refunds", 8014),
+    Server("notifications", "notifications", "main:app", "apps/services/notifications", 8015),
 )
 
 _LOCAL_URL_RE = re.compile(r"^https?://(?:localhost|127\.0\.0\.1):(\d+)(?:/|$)")

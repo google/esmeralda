@@ -99,3 +99,76 @@ resource "google_compute_region_ssl_certificate" "entrypoint" {
     create_before_destroy = true
   }
 }
+
+# --------------------------------------------------------------------
+# Agent factory Hub internal VPC TLS leaf: scion-hub.<internal_domain>
+# --------------------------------------------------------------------
+# Signed here so the Root CA private key never leaves Layer 3, and stored in Secret Manager
+# (gateway project, alongside the public CA secret) so the leaf private key never passes through
+# Terragrunt outputs or GCE instance metadata. Only the factory Hub VM's service account is
+# granted roles/secretmanager.secretAccessor on this single secret.
+locals {
+  factory_hub_internal_tls_enabled = local.factory_hub_enabled && var.enable_factory_gke
+}
+
+resource "tls_private_key" "factory_hub_tls" {
+  count     = local.factory_hub_internal_tls_enabled ? 1 : 0
+  algorithm = "RSA"
+  rsa_bits  = 2048
+}
+
+resource "tls_cert_request" "factory_hub_tls" {
+  count           = local.factory_hub_internal_tls_enabled ? 1 : 0
+  private_key_pem = tls_private_key.factory_hub_tls[0].private_key_pem
+
+  subject {
+    common_name  = "scion-hub.${var.internal_domain}"
+    organization = "Esmeralda Internal"
+  }
+
+  dns_names = [
+    "scion-hub.${var.internal_domain}",
+  ]
+}
+
+resource "tls_locally_signed_cert" "factory_hub_tls" {
+  count              = local.factory_hub_internal_tls_enabled ? 1 : 0
+  cert_request_pem   = tls_cert_request.factory_hub_tls[0].cert_request_pem
+  ca_private_key_pem = tls_private_key.internal_ca.private_key_pem
+  ca_cert_pem        = tls_self_signed_cert.internal_ca.cert_pem
+
+  validity_period_hours = 8760 # 1 year
+
+  allowed_uses = [
+    "key_encipherment",
+    "digital_signature",
+    "server_auth",
+  ]
+}
+
+resource "google_secret_manager_secret" "factory_hub_tls" {
+  count     = local.factory_hub_internal_tls_enabled ? 1 : 0
+  secret_id = "esmeralda-scion-hub-tls-${var.environment}"
+  project   = var.gateway_project_id
+
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_version" "factory_hub_tls" {
+  count  = local.factory_hub_internal_tls_enabled ? 1 : 0
+  secret = google_secret_manager_secret.factory_hub_tls[0].id
+  secret_data = jsonencode({
+    cert_pem = "${tls_locally_signed_cert.factory_hub_tls[0].cert_pem}${tls_self_signed_cert.internal_ca.cert_pem}"
+    key_pem  = tls_private_key.factory_hub_tls[0].private_key_pem
+  })
+}
+
+resource "google_secret_manager_secret_iam_member" "factory_hub_tls_accessor" {
+  count     = local.factory_hub_internal_tls_enabled ? 1 : 0
+  project   = var.gateway_project_id
+  secret_id = google_secret_manager_secret.factory_hub_tls[0].secret_id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${google_service_account.factory_hub[0].email}"
+}

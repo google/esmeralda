@@ -5,7 +5,7 @@ description: "Pick the gateway for each cross-cloud hop (Apigee, Envoy, direct, 
 
 # 5.2 Cross-Cloud Connectivity & Protocols
 
-In **[5.1 Identity Across Clouds](./01-identity-across-clouds.md)**, the underwriting agent on another cloud learned how to prove who it is. Its request still has to *get somewhere*: across a network boundary between two providers, through a gateway that can verify, authorize, meter and log it, and in a protocol both sides understand.
+In **[5.1 Identity Across Clouds](./01-identity-across-clouds.md)**, the payments partner's installments agent on another cloud learned how to prove who it is. Its request still has to *get somewhere*: across a network boundary between two providers, through a gateway that can verify, authorize, meter and log it, and in a protocol both sides understand.
 
 Esmeralda treats each of those as a separate, swappable decision:
 
@@ -55,7 +55,7 @@ Identity is verified the same way on every network path, so the network choice i
 ```mermaid
 flowchart LR
     subgraph OC["Other cloud network"]
-        UW["Underwriting agent"]
+        UW["Installments agent"]
     end
     subgraph GCP["Esmeralda Shared VPC"]
         AX["Inbound gateway<br/>(Apigee / Envoy)"]
@@ -83,7 +83,7 @@ A gateway and a network path are only useful if both sides speak the same langua
 | **A2A (Agent2Agent)** | Agent-to-agent delegation: discovery through an agent card, then task messages | Agent card at `https://<agent>.esmeralda.internal/v1/card`; messages at `/v1/message:send` and `/v1/message:stream` | [a2a-protocol.org](https://a2a-protocol.org/) |
 | **MCP (Model Context Protocol)** | Agent-to-tool calls: listing and calling tools | `https://<server>.esmeralda.internal/mcp` (Streamable HTTP) | [modelcontextprotocol.io](https://modelcontextprotocol.io/) |
 
-Because both are plain HTTPS with JSON payloads, an agent written in LangGraph on another cloud can call `ai-coe-mortgage-specialist` exactly the way `cx-mortgage-orchestrator` does, and an Esmeralda agent can call an MCP server written in any language anywhere. Neither side needs to know the other's runtime, framework or cloud.
+Because both are plain HTTPS with JSON payloads, an agent written in LangGraph on another cloud can call `order-ops-specialist` exactly the way `support-assistant` does, and an Esmeralda agent can call an MCP server written in any language anywhere. Neither side needs to know the other's runtime, framework or cloud.
 
 Two supporting standards keep the conversation observable and governable across the boundary:
 

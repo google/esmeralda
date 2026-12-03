@@ -1,14 +1,77 @@
 {
   "attribution": {
     "allowlists": {
-      "ai-coe-mortgage-specialist": [
+      "customers": [
         {
-          "caller": "cx-mortgage-orchestrator",
+          "caller": "order-ops-specialist",
+          "cost_centers": [
+            "cc-ai-coe"
+          ],
+          "principal": "agents/order-ops-specialist:agent_identity_principal",
+          "team": "ai-coe"
+        },
+        {
+          "caller": "test-vm",
+          "cost_centers": [
+            "cc-platform"
+          ],
+          "principal": "layer-3-security:test_vm_sa_email",
+          "team": "platform"
+        }
+      ],
+      "knowledge-base": [
+        {
+          "caller": "support-assistant",
           "cost_centers": [
             "cc-cx-br",
             "cc-cx-mx"
           ],
-          "principal": "agents/cx-mortgage-orchestrator:agent_identity_principal",
+          "principal": "agents/support-assistant:agent_identity_principal",
+          "team": "cx"
+        },
+        {
+          "caller": "order-ops-specialist",
+          "cost_centers": [
+            "cc-ai-coe"
+          ],
+          "principal": "agents/order-ops-specialist:agent_identity_principal",
+          "team": "ai-coe"
+        },
+        {
+          "caller": "test-vm",
+          "cost_centers": [
+            "cc-platform"
+          ],
+          "principal": "layer-3-security:test_vm_sa_email",
+          "team": "platform"
+        }
+      ],
+      "notifications": [
+        {
+          "caller": "order-ops-specialist",
+          "cost_centers": [
+            "cc-ai-coe"
+          ],
+          "principal": "agents/order-ops-specialist:agent_identity_principal",
+          "team": "ai-coe"
+        },
+        {
+          "caller": "test-vm",
+          "cost_centers": [
+            "cc-platform"
+          ],
+          "principal": "layer-3-security:test_vm_sa_email",
+          "team": "platform"
+        }
+      ],
+      "order-ops-specialist": [
+        {
+          "caller": "support-assistant",
+          "cost_centers": [
+            "cc-cx-br",
+            "cc-cx-mx"
+          ],
+          "principal": "agents/support-assistant:agent_identity_principal",
           "team": "cx"
         },
         {
@@ -20,13 +83,13 @@
           "team": "platform"
         }
       ],
-      "corporate-email": [
+      "orders": [
         {
-          "caller": "ai-coe-mortgage-specialist",
+          "caller": "order-ops-specialist",
           "cost_centers": [
             "cc-ai-coe"
           ],
-          "principal": "agents/ai-coe-mortgage-specialist:agent_identity_principal",
+          "principal": "agents/order-ops-specialist:agent_identity_principal",
           "team": "ai-coe"
         },
         {
@@ -38,31 +101,13 @@
           "team": "platform"
         }
       ],
-      "income-verification": [
+      "refunds": [
         {
-          "caller": "ai-coe-mortgage-specialist",
+          "caller": "order-ops-specialist",
           "cost_centers": [
             "cc-ai-coe"
           ],
-          "principal": "agents/ai-coe-mortgage-specialist:agent_identity_principal",
-          "team": "ai-coe"
-        },
-        {
-          "caller": "test-vm",
-          "cost_centers": [
-            "cc-platform"
-          ],
-          "principal": "layer-3-security:test_vm_sa_email",
-          "team": "platform"
-        }
-      ],
-      "legacy-dms": [
-        {
-          "caller": "ai-coe-mortgage-specialist",
-          "cost_centers": [
-            "cc-ai-coe"
-          ],
-          "principal": "agents/ai-coe-mortgage-specialist:agent_identity_principal",
+          "principal": "agents/order-ops-specialist:agent_identity_principal",
           "team": "ai-coe"
         },
         {
@@ -81,21 +126,21 @@
     },
     "principal_teams": [
       {
-        "caller": "ai-coe-mortgage-specialist",
+        "caller": "order-ops-specialist",
         "cost_centers": [
           "cc-ai-coe"
         ],
-        "principal": "agents/ai-coe-mortgage-specialist:agent_identity_principal",
+        "principal": "agents/order-ops-specialist:agent_identity_principal",
         "principal_type": "agent_runtime",
         "team": "ai-coe"
       },
       {
-        "caller": "cx-mortgage-orchestrator",
+        "caller": "support-assistant",
         "cost_centers": [
           "cc-cx-br",
           "cc-cx-mx"
         ],
-        "principal": "agents/cx-mortgage-orchestrator:agent_identity_principal",
+        "principal": "agents/support-assistant:agent_identity_principal",
         "principal_type": "agent_runtime",
         "team": "cx"
       },
@@ -121,71 +166,97 @@
     "shared_principals": []
   },
   "catalog": {
-    "ai-coe-mortgage-specialist": {
+    "customers": {
       "callers": [
-        "cx-mortgage-orchestrator",
+        "order-ops-specialist",
         "test-vm"
       ],
-      "description": "A2A mortgage underwriting specialist on Agent Runtime; calls the three MCP servers. Used by: cx-mortgage-orchestrator, test-vm.",
-      "kind": "a2a",
-      "probe": "a2a",
-      "token": "access",
-      "unit": "agents/ai-coe-mortgage-specialist"
-    },
-    "corporate-email": {
-      "callers": [
-        "ai-coe-mortgage-specialist",
-        "test-vm"
-      ],
-      "description": "MCP server on Cloud Run that drafts and sends applicant emails (synthetic data). Used by: ai-coe-mortgage-specialist, test-vm.",
+      "description": "MCP server on Cloud Run serving Garimpo customer profiles with delegated user credential support (synthetic data). Used by: order-ops-specialist, test-vm.",
       "kind": "mcp",
       "probe": "mcp",
       "token": "id",
-      "unit": "services/corporate-email"
+      "unit": "services/customers"
     },
-    "cx-mortgage-orchestrator": {
-      "description": "Customer-facing ADK mortgage orchestrator on Agent Runtime; delegates to the AI CoE specialist. Used by: no caller declared.",
+    "knowledge-base": {
+      "callers": [
+        "support-assistant",
+        "order-ops-specialist",
+        "test-vm"
+      ],
+      "description": "MCP server on Cloud Run serving Garimpo support policies and FAQs (synthetic data). Used by: support-assistant, order-ops-specialist, test-vm.",
+      "kind": "mcp",
+      "probe": "mcp",
+      "token": "id",
+      "unit": "services/knowledge-base"
+    },
+    "notifications": {
+      "callers": [
+        "order-ops-specialist",
+        "test-vm"
+      ],
+      "description": "MCP server on Cloud Run recording synthetic customer updates and support ticket audit notes (synthetic data). Used by: order-ops-specialist, test-vm.",
+      "kind": "mcp",
+      "probe": "mcp",
+      "token": "id",
+      "unit": "services/notifications"
+    },
+    "order-ops-specialist": {
+      "callers": [
+        "support-assistant",
+        "test-vm"
+      ],
+      "description": "A2A order operations specialist on Agent Runtime; calls orders, customers, refunds, and notifications MCP servers. Used by: support-assistant, test-vm.",
+      "kind": "a2a",
+      "probe": "a2a",
+      "token": "access",
+      "unit": "agents/order-ops-specialist"
+    },
+    "orders": {
+      "callers": [
+        "order-ops-specialist",
+        "test-vm"
+      ],
+      "description": "MCP server on Cloud Run providing order lookup, history, and shipment tracking (synthetic data). Used by: order-ops-specialist, test-vm.",
+      "kind": "mcp",
+      "probe": "mcp",
+      "token": "id",
+      "unit": "services/orders"
+    },
+    "refunds": {
+      "callers": [
+        "order-ops-specialist",
+        "test-vm"
+      ],
+      "description": "MCP server on Cloud Run checking refund eligibility and initiating refunds with approval thresholds (synthetic data). Used by: order-ops-specialist, test-vm.",
+      "kind": "mcp",
+      "probe": "mcp",
+      "token": "id",
+      "unit": "services/refunds"
+    },
+    "support-assistant": {
+      "description": "Customer-facing ADK support orchestrator for Garimpo; answers FAQs via knowledge-base and delegates order operations to order-ops-specialist. Used by: no caller declared.",
       "kind": "adk",
       "probe": "query",
       "timeout": 600,
       "token": "access",
-      "unit": "agents/cx-mortgage-orchestrator"
-    },
-    "income-verification": {
-      "callers": [
-        "ai-coe-mortgage-specialist",
-        "test-vm"
-      ],
-      "description": "MCP server on Cloud Run that verifies applicant income (synthetic data). Used by: ai-coe-mortgage-specialist, test-vm.",
-      "kind": "mcp",
-      "probe": "mcp",
-      "token": "id",
-      "unit": "services/income-verification"
-    },
-    "legacy-dms": {
-      "callers": [
-        "ai-coe-mortgage-specialist",
-        "test-vm"
-      ],
-      "description": "MCP server on Cloud Run over the legacy document management system (synthetic data). Used by: ai-coe-mortgage-specialist, test-vm.",
-      "kind": "mcp",
-      "probe": "mcp",
-      "token": "id",
-      "unit": "services/legacy-dms"
+      "unit": "agents/support-assistant"
     }
   },
   "comment": "Generated from catalog/ (see catalog/README.md). Do not edit by hand.",
   "environment": "prd",
   "external_targets": {},
+  "factory_agents": {},
+  "factory_identities": {},
+  "factory_projects": {},
   "generated_by": "esmeralda catalog resolve --env prd --write",
   "google_apis": {
     "aiplatform": {
       "api": "aiplatform",
       "callers": [
-        "ai-coe-mortgage-specialist",
-        "cx-mortgage-orchestrator"
+        "order-ops-specialist",
+        "support-assistant"
       ],
-      "description": "Gemini model calls (generateContent) from agents through the Vertex AI global endpoint. Used by: ai-coe-mortgage-specialist, cx-mortgage-orchestrator.",
+      "description": "Gemini model calls (generateContent) from agents through the Vertex AI global endpoint. Used by: order-ops-specialist, support-assistant.",
       "display_name": "Vertex AI Platform",
       "grant": "callers",
       "protocol_binding": "HTTP_JSON",
@@ -194,9 +265,9 @@
     "bigquery": {
       "api": "bigquery",
       "callers": [
-        "ai-coe-mortgage-specialist"
+        "order-ops-specialist"
       ],
-      "description": "BigQuery Agent Analytics plugin setup: checks or creates the events table (table reads and updates, no query jobs), at agent startup. Its analytics views are created by layer 4 Terraform. Used by: ai-coe-mortgage-specialist.",
+      "description": "BigQuery Agent Analytics plugin setup: checks or creates the events table (table reads and updates, no query jobs), at agent startup. Its analytics views are created by layer 4 Terraform. Used by: order-ops-specialist.",
       "display_name": "BigQuery",
       "grant": "callers",
       "protocol_binding": "HTTP_JSON",
@@ -205,9 +276,9 @@
     "bigquerystorage": {
       "api": "bigquerystorage",
       "callers": [
-        "ai-coe-mortgage-specialist"
+        "order-ops-specialist"
       ],
-      "description": "Streams agent analytics events from the BigQuery Agent Analytics plugin to BigQuery through the Storage Write API (gRPC AppendRows). Used by: ai-coe-mortgage-specialist.",
+      "description": "Streams agent analytics events from the BigQuery Agent Analytics plugin to BigQuery through the Storage Write API (gRPC AppendRows). Used by: order-ops-specialist.",
       "display_name": "BigQuery Storage",
       "grant": "callers",
       "protocol_binding": "GRPC",
@@ -216,10 +287,10 @@
     "cloudresourcemanager": {
       "api": "cloudresourcemanager",
       "callers": [
-        "ai-coe-mortgage-specialist",
-        "cx-mortgage-orchestrator"
+        "order-ops-specialist",
+        "support-assistant"
       ],
-      "description": "Project lookup (GetProject) at agent startup by the agent framework's Google Cloud telemetry exporters, to detect the Google Cloud resource they report. Used by every agent (baseline): ai-coe-mortgage-specialist, cx-mortgage-orchestrator.",
+      "description": "Project lookup (GetProject) at agent startup by the agent framework's Google Cloud telemetry exporters, to detect the Google Cloud resource they report. Used by every agent (baseline): order-ops-specialist, support-assistant.",
       "display_name": "Cloud Resource Manager",
       "grant": "baseline",
       "protocol_binding": "HTTP_JSON",
@@ -228,10 +299,10 @@
     "iamcredentials": {
       "api": "iamcredentials",
       "callers": [
-        "ai-coe-mortgage-specialist",
-        "cx-mortgage-orchestrator"
+        "order-ops-specialist",
+        "support-assistant"
       ],
-      "description": "Credential calls of the Google auth libraries for the agent's runtime identity (regional access boundary lookups), and service account impersonation (generateIdToken, generateAccessToken) when an agent sets the deprecated SERVICE_ACCOUNT_EMAIL opt-in. Used by every agent (baseline): ai-coe-mortgage-specialist, cx-mortgage-orchestrator.",
+      "description": "Credential calls of the Google auth libraries for the agent's runtime identity (regional access boundary lookups), and service account impersonation (generateIdToken, generateAccessToken) when an agent sets the deprecated SERVICE_ACCOUNT_EMAIL opt-in. Used by every agent (baseline): order-ops-specialist, support-assistant.",
       "display_name": "IAM Credentials",
       "grant": "baseline",
       "protocol_binding": "HTTP_JSON",
@@ -240,9 +311,9 @@
     "storage": {
       "api": "storage",
       "callers": [
-        "ai-coe-mortgage-specialist"
+        "order-ops-specialist"
       ],
-      "description": "Offloads large or multimodal analytics payloads from the BigQuery Agent Analytics plugin to Cloud Storage. Used by: ai-coe-mortgage-specialist.",
+      "description": "Offloads large or multimodal analytics payloads from the BigQuery Agent Analytics plugin to Cloud Storage. Used by: order-ops-specialist.",
       "display_name": "Cloud Storage",
       "grant": "callers",
       "protocol_binding": "HTTP_JSON",
@@ -251,10 +322,10 @@
     "telemetry": {
       "api": "telemetry",
       "callers": [
-        "ai-coe-mortgage-specialist",
-        "cx-mortgage-orchestrator"
+        "order-ops-specialist",
+        "support-assistant"
       ],
-      "description": "Exports agent traces, logs and metrics (OpenTelemetry, OTLP) to Google Cloud Observability. Used by every agent (baseline): ai-coe-mortgage-specialist, cx-mortgage-orchestrator.",
+      "description": "Exports agent traces, logs and metrics (OpenTelemetry, OTLP) to Google Cloud Observability. Used by every agent (baseline): order-ops-specialist, support-assistant.",
       "display_name": "Telemetry",
       "grant": "baseline",
       "protocol_binding": "HTTP_JSON",
@@ -263,10 +334,10 @@
     "{region}-aiplatform": {
       "api": "aiplatform_runtime_region",
       "callers": [
-        "ai-coe-mortgage-specialist",
-        "cx-mortgage-orchestrator"
+        "order-ops-specialist",
+        "support-assistant"
       ],
-      "description": "Regional Vertex AI / Agent Runtime APIs: the agent's managed sessions (VertexAiSessionService) on every request, and regional Vertex AI calls such as models in the runtime region. Used by every agent (baseline): ai-coe-mortgage-specialist, cx-mortgage-orchestrator.",
+      "description": "Regional Vertex AI / Agent Runtime APIs: the agent's managed sessions (VertexAiSessionService) on every request, and regional Vertex AI calls such as models in the runtime region. Used by every agent (baseline): order-ops-specialist, support-assistant.",
       "display_name": "Vertex AI Platform Regional",
       "grant": "baseline",
       "protocol_binding": "HTTP_JSON",
@@ -275,37 +346,46 @@
   },
   "iap_egress": {
     "agents": {
-      "ai-coe-mortgage-specialist": [
-        "agents/cx-mortgage-orchestrator:agent_identity_principal",
+      "order-ops-specialist": [
+        "agents/support-assistant:agent_identity_principal",
         "layer-3-security:test_vm_sa_email"
       ]
     },
     "endpoints": {
       "aiplatform": [
-        "agents/ai-coe-mortgage-specialist:agent_identity_principal",
-        "agents/cx-mortgage-orchestrator:agent_identity_principal"
+        "agents/order-ops-specialist:agent_identity_principal",
+        "agents/support-assistant:agent_identity_principal"
       ],
       "bigquery": [
-        "agents/ai-coe-mortgage-specialist:agent_identity_principal"
+        "agents/order-ops-specialist:agent_identity_principal"
       ],
       "bigquerystorage": [
-        "agents/ai-coe-mortgage-specialist:agent_identity_principal"
+        "agents/order-ops-specialist:agent_identity_principal"
       ],
       "storage": [
-        "agents/ai-coe-mortgage-specialist:agent_identity_principal"
+        "agents/order-ops-specialist:agent_identity_principal"
       ]
     },
     "mcp_servers": {
-      "corporate-email": [
-        "agents/ai-coe-mortgage-specialist:agent_identity_principal",
+      "customers": [
+        "agents/order-ops-specialist:agent_identity_principal",
         "layer-3-security:test_vm_sa_email"
       ],
-      "income-verification": [
-        "agents/ai-coe-mortgage-specialist:agent_identity_principal",
+      "knowledge-base": [
+        "agents/support-assistant:agent_identity_principal",
+        "agents/order-ops-specialist:agent_identity_principal",
         "layer-3-security:test_vm_sa_email"
       ],
-      "legacy-dms": [
-        "agents/ai-coe-mortgage-specialist:agent_identity_principal",
+      "notifications": [
+        "agents/order-ops-specialist:agent_identity_principal",
+        "layer-3-security:test_vm_sa_email"
+      ],
+      "orders": [
+        "agents/order-ops-specialist:agent_identity_principal",
+        "layer-3-security:test_vm_sa_email"
+      ],
+      "refunds": [
+        "agents/order-ops-specialist:agent_identity_principal",
         "layer-3-security:test_vm_sa_email"
       ]
     }

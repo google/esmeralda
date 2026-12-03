@@ -1,0 +1,17 @@
+# catalog/teams/security/factory/esmeralda-security-reviewer.yaml: a factory agent maintained by team security.
+schema: esmeralda.catalog
+schema_version: 1
+
+kind: factory_agent
+name: esmeralda-security-reviewer
+description: >-
+  Reviews pull requests that touch IAM, gateways or data: least privilege, threat model,
+  public-repository hygiene and the sensitive-content guard; writes a review draft only.
+owner_team: security
+# Agent code in service account ids: each team that runs the factory gets
+# fa-<team code>-secrev-<env> for this agent (billed to that team).
+short: secrev
+quota: { tokens_per_minute: 60000, requests_per_minute: 30 }
+runtime:
+  scion:
+    template: apps/factory/agents/esmeralda-security-reviewer

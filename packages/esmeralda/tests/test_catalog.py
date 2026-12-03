@@ -28,26 +28,30 @@ from esmeralda.catalog import CatalogError
 REPO = Path(__file__).resolve().parents[3]
 
 # The inline env.yaml `catalog` map before it moved to catalog/ (dev and prd were identical), minus
-# cx-mortgage-orchestrator on the MCP servers: it only calls the specialist (A2A), so the catalog
-# no longer lists it there (it was never on their Agent Gateway lists either).
+# the front-door agent on the MCP servers it must not reach directly: it calls the specialist (A2A)
+# instead, so the catalog does not list it there.
 LEGACY_MAP = {
-    "legacy-dms": {"kind": "mcp", "unit": "services/legacy-dms", "token": "id", "probe": "mcp",
-                   "callers": ["ai-coe-mortgage-specialist", "test-vm"]},
-    "income-verification": {"kind": "mcp", "unit": "services/income-verification", "token": "id", "probe": "mcp",
-                            "callers": ["ai-coe-mortgage-specialist", "test-vm"]},
-    "corporate-email": {"kind": "mcp", "unit": "services/corporate-email", "token": "id", "probe": "mcp",
-                        "callers": ["ai-coe-mortgage-specialist", "test-vm"]},
-    "ai-coe-mortgage-specialist": {"kind": "a2a", "unit": "agents/ai-coe-mortgage-specialist", "token": "access",
-                                   "probe": "a2a", "callers": ["cx-mortgage-orchestrator", "test-vm"]},
-    "cx-mortgage-orchestrator": {"kind": "adk", "unit": "agents/cx-mortgage-orchestrator", "token": "access",
-                                 "probe": "query", "timeout": 600},
+    "knowledge-base": {"kind": "mcp", "unit": "services/knowledge-base", "token": "id", "probe": "mcp",
+                       "callers": ["support-assistant", "order-ops-specialist", "test-vm"]},
+    "orders": {"kind": "mcp", "unit": "services/orders", "token": "id", "probe": "mcp",
+               "callers": ["order-ops-specialist", "test-vm"]},
+    "customers": {"kind": "mcp", "unit": "services/customers", "token": "id", "probe": "mcp",
+                  "callers": ["order-ops-specialist", "test-vm"]},
+    "refunds": {"kind": "mcp", "unit": "services/refunds", "token": "id", "probe": "mcp",
+                "callers": ["order-ops-specialist", "test-vm"]},
+    "notifications": {"kind": "mcp", "unit": "services/notifications", "token": "id", "probe": "mcp",
+                      "callers": ["order-ops-specialist", "test-vm"]},
+    "order-ops-specialist": {"kind": "a2a", "unit": "agents/order-ops-specialist", "token": "access",
+                             "probe": "a2a", "callers": ["support-assistant", "test-vm"]},
+    "support-assistant": {"kind": "adk", "unit": "agents/support-assistant", "token": "access",
+                          "probe": "query", "timeout": 600},
 }
 
 # dev also lets the Apigee partner-mcp proxy call the MCP servers it exposes (catalog/environments/dev.yaml).
 DEV_MAP = {
     name: (
         {**entry, "callers": [*entry["callers"], "apigee-partner-mcp"]}
-        if name in ("income-verification", "corporate-email")
+        if name in ("orders", "notifications")
         else entry
     )
     for name, entry in LEGACY_MAP.items()
@@ -56,37 +60,51 @@ ENV_MAPS = {"dev": DEV_MAP, "prd": LEGACY_MAP}
 
 # The per-target Agent Gateway lists, as catalog refs. Agents call out with their own Agent Identity
 # (no shared workload identity, no agent service account).
-_SPECIALIST_ON_MCP = [
-    "agents/ai-coe-mortgage-specialist:agent_identity_principal",
+_ORDER_OPS_ON_MCP = [
+    "agents/order-ops-specialist:agent_identity_principal",
     "layer-3-security:test_vm_sa_email",
 ]
-_SPECIALIST = ["agents/ai-coe-mortgage-specialist:agent_identity_principal"]
-_BOTH_AGENTS = [*_SPECIALIST, "agents/cx-mortgage-orchestrator:agent_identity_principal"]
+_KB_ON_MCP = [
+    "agents/support-assistant:agent_identity_principal",
+    "agents/order-ops-specialist:agent_identity_principal",
+    "layer-3-security:test_vm_sa_email",
+]
+_SPECIALIST = ["agents/order-ops-specialist:agent_identity_principal"]
+_SPECIALISTS = ["agents/order-ops-specialist:agent_identity_principal"]
+_ALL_AGENTS = [
+    "agents/order-ops-specialist:agent_identity_principal",
+    "agents/support-assistant:agent_identity_principal",
+]
 # The Google APIs single agents declare (catalog google_apis, beyond the policy baseline): each
 # entry lists only the agents that declare it.
 GOOGLE_API_IAP = {
-    "aiplatform": _BOTH_AGENTS,
-    "bigquery": _SPECIALIST,
-    "bigquerystorage": _SPECIALIST,
-    "storage": _SPECIALIST,
+    "aiplatform": _ALL_AGENTS,
+    "bigquery": _SPECIALISTS,
+    "bigquerystorage": _SPECIALISTS,
+    "storage": _SPECIALISTS,
 }
 LEGACY_IAP_EGRESS = {
     "agents": {
-        "ai-coe-mortgage-specialist": [
-            "agents/cx-mortgage-orchestrator:agent_identity_principal",
+        "order-ops-specialist": [
+            "agents/support-assistant:agent_identity_principal",
             "layer-3-security:test_vm_sa_email",
         ],
     },
     "mcp_servers": {
-        "corporate-email": _SPECIALIST_ON_MCP,
-        "income-verification": _SPECIALIST_ON_MCP,
-        "legacy-dms": _SPECIALIST_ON_MCP,
+        "customers": _ORDER_OPS_ON_MCP,
+        "knowledge-base": _KB_ON_MCP,
+        "notifications": _ORDER_OPS_ON_MCP,
+        "orders": _ORDER_OPS_ON_MCP,
+        "refunds": _ORDER_OPS_ON_MCP,
     },
     "endpoints": GOOGLE_API_IAP,
 }
 # dev also declares the synthetic external target external-probe and, with model_gateway = "apigee",
 # the Apigee model gateway llm-gateway (catalog/environments/dev.yaml).
-_AGENTS = ["agents/cx-mortgage-orchestrator:agent_identity_principal", *_SPECIALIST]
+_AGENTS = [
+    "agents/support-assistant:agent_identity_principal",
+    "agents/order-ops-specialist:agent_identity_principal",
+]
 ENV_IAP_EGRESS = {
     "prd": LEGACY_IAP_EGRESS,
     "dev": {
@@ -144,7 +162,7 @@ def test_repo_catalog_compiles_to_the_legacy_env_yaml_map(env):
     assert all(entry["description"] for entry in compiled.values())
     assert {n: {k: v for k, v in e.items() if k != "description"} for n, e in compiled.items()} == ENV_MAPS[env]
     # Caller order is preserved (list attributes in the units).
-    assert compiled["legacy-dms"]["callers"] == LEGACY_MAP["legacy-dms"]["callers"]
+    assert compiled["customers"]["callers"] == LEGACY_MAP["customers"]["callers"]
 
 
 def test_repo_catalog_resolved_files_are_up_to_date():
@@ -155,32 +173,32 @@ def test_repo_catalog_resolved_files_are_up_to_date():
 
 def test_examples_are_resolved_but_not_compiled():
     resolved = catalog.resolve(REPO, "dev")
-    assert resolved.targets["example-core-banking"]["example"] is True
-    assert resolved.callers["aws-underwriter"]["identity"]["type"] == "federated"
+    assert resolved.targets["example-legacy-warehouse"]["example"] is True
+    assert resolved.callers["aws-installments-agent"]["identity"]["type"] == "federated"
     assert resolved.teams["example-partner"]["external"] is True
-    assert "example-core-banking" not in catalog.compile_terraform(resolved)
+    assert "example-legacy-warehouse" not in catalog.compile_terraform(resolved)
     assert "gemini-flash" not in catalog.compile_terraform(resolved)
 
 
 def test_policy_defaults_fill_the_resolved_view_only():
-    resolved = catalog.resolve(REPO, "dev")
-    assert resolved.targets["legacy-dms"]["gateway"] == "direct"
-    assert resolved.targets["legacy-dms"]["user_credential"] == {"accept": False}
+    resolved = catalog.resolve(REPO, "prd")
+    assert resolved.targets["orders"]["gateway"] == "direct"
+    assert resolved.targets["orders"]["user_credential"] == {"accept": False}
     # Explicit values win over defaults.
-    assert resolved.targets["ai-coe-mortgage-specialist"]["observability"]["usage_sources"] == ["gateway", "workload"]
-    assert resolved.targets["ai-coe-mortgage-specialist"]["observability"]["sampling"] == 1.0
-    assert "gateway" not in catalog.compile_terraform(resolved)["legacy-dms"]
+    assert resolved.targets["order-ops-specialist"]["observability"]["usage_sources"] == ["gateway", "workload"]
+    assert resolved.targets["order-ops-specialist"]["observability"]["sampling"] == 1.0
+    assert "gateway" not in catalog.compile_terraform(resolved)["orders"]
 
 
 def test_render_hcl_matches_the_former_inline_form():
     hcl = catalog.render_hcl(catalog.resolve(REPO, "dev"))
     assert hcl.startswith("catalog = {\n")
     assert (
-        '  cx-mortgage-orchestrator   = { kind = "adk", unit = "agents/cx-mortgage-orchestrator", token = "access", '
+        '  support-assistant    = { kind = "adk", unit = "agents/support-assistant", token = "access", '
         'probe = "query", description = "' in hcl
     )
     assert 'timeout = 600 }' in hcl
-    assert 'callers = ["cx-mortgage-orchestrator", "test-vm"]' in hcl
+    assert 'callers = ["support-assistant", "test-vm"]' in hcl
 
 
 # ------------------------------------------------------------------------------------------
@@ -199,27 +217,28 @@ def test_repo_catalog_compiles_the_former_hand_written_iap_lists(env):
 
 def test_iap_lists_keep_least_privilege():
     iap = catalog.compile_iap_egress(catalog.resolve(REPO, "dev"))
-    for members in iap["mcp_servers"].values():
-        assert not any("cx-mortgage-orchestrator" in m or "cx_mortgage_orchestrator" in m for m in members)
+    for name, members in iap["mcp_servers"].items():
+        if name != "knowledge-base":
+            assert not any("support-assistant" in m or "support_assistant" in m for m in members), name
     for name, members in iap["agents"].items():
         assert not any(name in m or name.replace("-", "_") in m for m in members), name
 
 
 def test_adding_a_caller_updates_invokers_and_gateway_lists(repo):
-    path = repo / "catalog/teams/ai-coe/mcp/legacy-dms.yaml"
-    path.write_text(path.read_text().replace("  test-vm: {}\n", "  test-vm: {}\n  cx-mortgage-orchestrator: {}\n"))
+    path = repo / "catalog/teams/ai-coe/mcp/customers.yaml"
+    path.write_text(path.read_text().replace("  test-vm: {}\n", "  test-vm: {}\n  support-assistant: {}\n"))
     resolved = catalog.resolve(repo, "dev")
-    assert catalog.compile_terraform(resolved)["legacy-dms"]["callers"] == [
-        "ai-coe-mortgage-specialist", "test-vm", "cx-mortgage-orchestrator"
+    assert catalog.compile_terraform(resolved)["customers"]["callers"] == [
+        "order-ops-specialist", "test-vm", "support-assistant"
     ]
     # Agent callers first (their Agent Identity principal), then the rest.
-    assert catalog.compile_iap_egress(resolved)["mcp_servers"]["legacy-dms"] == [
-        "agents/ai-coe-mortgage-specialist:agent_identity_principal",
-        "agents/cx-mortgage-orchestrator:agent_identity_principal",
+    assert catalog.compile_iap_egress(resolved)["mcp_servers"]["customers"] == [
+        "agents/order-ops-specialist:agent_identity_principal",
+        "agents/support-assistant:agent_identity_principal",
         "layer-3-security:test_vm_sa_email",
     ]
     # Other targets are untouched.
-    assert catalog.compile_iap_egress(resolved)["mcp_servers"]["corporate-email"] == _SPECIALIST_ON_MCP
+    assert catalog.compile_iap_egress(resolved)["mcp_servers"]["orders"] == _ORDER_OPS_ON_MCP
 
 
 _SHARED_POLICY = """  agent_gateway:
@@ -250,24 +269,24 @@ def test_repo_policy_has_no_shared_workload_identity():
 def test_shared_workload_identity_comes_from_the_policy(repo):
     _with_shared_identity(repo)
     iap = catalog.compile_iap_egress(catalog.resolve(repo, "dev"))
-    assert iap["mcp_servers"]["legacy-dms"] == [
-        "agents/ai-coe-mortgage-specialist:agent_identity_principal",
+    assert iap["mcp_servers"]["customers"] == [
+        "agents/order-ops-specialist:agent_identity_principal",
         "layer-3-security:mcp_invoker_sa_email",
         "layer-3-security:test_vm_sa_email",
     ]
     # Only added where an agent calls: a target with only non-agent callers never gets it.
     _write(repo, "environments/dev.yaml",
-           "environment: dev\noverrides:\n  targets:\n    legacy-dms:\n"
-           "      callers: { ai-coe-mortgage-specialist: null }\n")
+           "environment: dev\noverrides:\n  targets:\n    customers:\n"
+           "      callers: { order-ops-specialist: null }\n")
     iap = catalog.compile_iap_egress(catalog.resolve(repo, "dev"))
-    assert iap["mcp_servers"]["legacy-dms"] == ["layer-3-security:test_vm_sa_email"]
+    assert iap["mcp_servers"]["customers"] == ["layer-3-security:test_vm_sa_email"]
 
 
 def test_shared_workload_identity_kinds_are_honoured(repo):
     _with_shared_identity(repo, "[mcp, a2a]")
     iap = catalog.compile_iap_egress(catalog.resolve(repo, "dev"))
-    assert iap["agents"]["ai-coe-mortgage-specialist"] == [
-        "agents/cx-mortgage-orchestrator:agent_identity_principal",
+    assert iap["agents"]["order-ops-specialist"] == [
+        "agents/support-assistant:agent_identity_principal",
         "layer-3-security:mcp_invoker_sa_email",
         "layer-3-security:test_vm_sa_email",
     ]
@@ -277,14 +296,14 @@ def test_iap_lists_skip_unenforced_callers_and_keep_literal_ids(repo):
     _write(repo, "teams/platform/more-callers.yaml",
            "callers:\n  batch-job:\n    team: platform\n"
            "    identity: { type: service_account, id: batch-job@example.iam.gserviceaccount.com }\n")
-    path = repo / "catalog/teams/ai-coe/mcp/legacy-dms.yaml"
+    path = repo / "catalog/teams/ai-coe/mcp/customers.yaml"
     path.write_text(path.read_text().replace("  test-vm: {}\n", "  test-vm: {}\n  platform-ops: {}\n  batch-job: {}\n"))
     resolved = catalog.resolve(repo, "dev")
-    assert catalog.compile_terraform(resolved)["legacy-dms"]["callers"] == [
-        "ai-coe-mortgage-specialist", "test-vm", "batch-job"
+    assert catalog.compile_terraform(resolved)["customers"]["callers"] == [
+        "order-ops-specialist", "test-vm", "batch-job"
     ]
-    assert catalog.compile_iap_egress(resolved)["mcp_servers"]["legacy-dms"] == [
-        *_SPECIALIST_ON_MCP, "batch-job@example.iam.gserviceaccount.com"
+    assert catalog.compile_iap_egress(resolved)["mcp_servers"]["customers"] == [
+        *_ORDER_OPS_ON_MCP, "batch-job@example.iam.gserviceaccount.com"
     ]
 
 
@@ -294,9 +313,9 @@ def test_direct_callers_keep_iam_but_are_never_on_gateway_lists():
     assert resolved.callers["apigee-partner-mcp"]["agent_gateway"] is False
     compiled = catalog.compile_terraform(resolved)
     iap = catalog.compile_iap_egress(resolved)
-    for name in ("corporate-email", "income-verification"):
+    for name in ("orders", "notifications"):
         assert "apigee-partner-mcp" in compiled[name]["callers"]  # run.invoker
-        assert iap["mcp_servers"][name] == _SPECIALIST_ON_MCP  # but no roles/iap.egressor
+        assert iap["mcp_servers"][name] == _ORDER_OPS_ON_MCP  # but no roles/iap.egressor
     assert not any("apigee" in m for lists in iap.values() for members in lists.values() for m in members)
 
 
@@ -315,17 +334,17 @@ def test_iap_lists_cover_only_registry_targets():
     assert set(iap) == {"agents", "endpoints", "mcp_servers"}
     # adk agents (the orchestrator), examples and models on Google APIs have no Agent Registry entry
     # of their own.
-    assert "cx-mortgage-orchestrator" not in iap["agents"]
+    assert "support-assistant" not in iap["agents"]
     for group in iap.values():
-        assert "example-core-banking" not in group and "gemini-flash" not in group
+        assert "example-legacy-warehouse" not in group and "gemini-flash" not in group
 
 
 # ------------------------------------------------------------------------------------------
 # Google API egress (google_apis): declared in the catalog, least privilege per agent
 # ------------------------------------------------------------------------------------------
 
-_ORCH_FILE = "catalog/teams/cx/agents/cx-mortgage-orchestrator.yaml"
-_SPEC_FILE = "catalog/teams/ai-coe/agents/ai-coe-mortgage-specialist.yaml"
+_ORCH_FILE = "catalog/teams/cx/agents/support-assistant.yaml"
+_SPEC_FILE = "catalog/teams/ai-coe/agents/order-ops-specialist.yaml"
 
 
 def _edit(repo: Path, rel: str, old: str, new: str) -> None:
@@ -339,9 +358,13 @@ def _edit(repo: Path, rel: str, old: str, new: str) -> None:
 def test_repo_catalog_compiles_the_least_privilege_google_apis(env):
     google = catalog.compile_google_apis(catalog.resolve(REPO, env))
     assert {sid: (e["grant"], e["url"], e["protocol_binding"]) for sid, e in google.items()} == GOOGLE_API_ENTRIES
-    both = ["ai-coe-mortgage-specialist", "cx-mortgage-orchestrator"]
+    all_agents = [
+        "order-ops-specialist",
+        "support-assistant",
+    ]
+    specialists = ["order-ops-specialist"]
     for sid, entry in google.items():
-        expected = both if entry["grant"] == "baseline" or sid == "aiplatform" else ["ai-coe-mortgage-specialist"]
+        expected = all_agents if entry["grant"] == "baseline" or sid == "aiplatform" else specialists
         assert entry["callers"] == expected, sid
     data = json.loads((REPO / "catalog/.resolved" / f"{env}.json").read_text())
     assert data["google_apis"] == google
@@ -353,16 +376,19 @@ def test_no_agent_reaches_a_google_api_it_doesnt_declare():
     google = catalog.compile_google_apis(resolved)
     endpoints = catalog.compile_iap_egress(resolved)["endpoints"]
     baseline = set(catalog.resolver.google_api_baseline(resolved.policy))
-    for name in ("cx-mortgage-orchestrator", "ai-coe-mortgage-specialist"):
+    for name in (
+        "support-assistant",
+        "order-ops-specialist",
+    ):
         principal = f"agents/{name}:agent_identity_principal"
         declared = set(resolved.targets[name].get("google_apis") or []) - baseline
         reachable = {google[sid]["api"] for sid, members in endpoints.items() if sid in google and principal in members}
         assert reachable == declared, name
     for sid, entry in google.items():
         assert (sid in endpoints) == (entry["grant"] == "callers"), sid
-    # The orchestrator never reaches BigQuery or Cloud Storage.
+    # Orchestrators never reach BigQuery or Cloud Storage.
     for sid in ("bigquery", "bigquerystorage", "storage"):
-        assert endpoints[sid] == _SPECIALIST
+        assert endpoints[sid] == _SPECIALISTS
 
 
 def test_an_unknown_google_api_fails(repo):
@@ -376,7 +402,7 @@ def test_an_unknown_baseline_api_fails(repo):
 
 
 def test_google_apis_are_for_agents_only(repo):
-    _edit(repo, "catalog/teams/ai-coe/mcp/legacy-dms.yaml", "\ncallers:", "\ngoogle_apis: [storage]\ncallers:")
+    _edit(repo, "catalog/teams/ai-coe/mcp/orders.yaml", "\ncallers:", "\ngoogle_apis: [storage]\ncallers:")
     assert "google_apis is only for agents" in _problems(repo)
 
 
@@ -400,8 +426,8 @@ def test_a_baseline_api_an_agent_also_declares_stays_a_baseline_entry(repo):
 
 
 def test_an_api_no_agent_declares_is_not_registered(repo):
-    _edit(repo, _SPEC_FILE, "  - storage          # the same plugin's offload of large or multimodal content "
-                            "(GCS_BUCKET)\n", "")
+    storage_line = "  - storage          # the same plugin's offload of large or multimodal content (GCS_BUCKET)\n"
+    _edit(repo, _SPEC_FILE, storage_line, "")
     resolved = catalog.resolve(repo, "dev")
     assert "storage" not in catalog.compile_google_apis(resolved)
     assert "storage" not in catalog.compile_iap_egress(resolved)["endpoints"]
@@ -428,18 +454,18 @@ def test_registry_descriptions_say_why_and_who():
     resolved = catalog.resolve(REPO, "dev")
     google = catalog.compile_google_apis(resolved)
     assert google["bigquery"]["description"] == (
-        catalog.GOOGLE_APIS["bigquery"].description + " Used by: ai-coe-mortgage-specialist."
+        catalog.GOOGLE_APIS["bigquery"].description + " Used by: order-ops-specialist."
     )
     assert google["telemetry"]["description"].endswith(
-        " Used by every agent (baseline): ai-coe-mortgage-specialist, cx-mortgage-orchestrator."
+        " Used by every agent (baseline): order-ops-specialist, support-assistant."
     )
     external = catalog.compile_external_targets(resolved)["external-probe"]
     assert external["description"].startswith("Synthetic test target with no backend.")
-    assert external["description"].endswith(" Used by: ai-coe-mortgage-specialist.")
+    assert external["description"].endswith(" Used by: order-ops-specialist.")
     compiled = catalog.compile_terraform(resolved)
-    assert compiled["legacy-dms"]["description"].endswith(" Used by: ai-coe-mortgage-specialist, test-vm.")
-    assert compiled["ai-coe-mortgage-specialist"]["description"].endswith(
-        " Used by: cx-mortgage-orchestrator, test-vm."
+    assert compiled["customers"]["description"].endswith(" Used by: order-ops-specialist, test-vm.")
+    assert compiled["order-ops-specialist"]["description"].endswith(
+        " Used by: support-assistant, test-vm."
     )
 
 
@@ -453,15 +479,15 @@ def test_registry_description_format_and_limit():
 
 
 def test_a_target_with_a_registry_entry_needs_a_description(repo):
-    _edit(repo, "catalog/teams/ai-coe/mcp/legacy-dms.yaml",
-          "description: MCP server on Cloud Run over the legacy document management system (synthetic data).\n", "")
-    assert "target 'legacy-dms'" in _problems(repo)
+    _edit(repo, "catalog/teams/ai-coe/mcp/orders.yaml",
+          "description: MCP server on Cloud Run providing order lookup, history, and shipment tracking (synthetic data).\n", "")
+    assert "target 'orders'" in _problems(repo)
     assert "description is required" in _problems(repo)
 
 
 def test_show_lists_the_google_apis_of_each_agent():
     resolved = catalog.resolve(REPO, "dev")
-    (row,) = catalog.show(resolved, target="cx-mortgage-orchestrator")["targets"]
+    (row,) = catalog.show(resolved, target="support-assistant")["targets"]
     assert row["google_apis"] == [
         "telemetry", "aiplatform_runtime_region", "cloudresourcemanager", "iamcredentials", "aiplatform",
     ]
@@ -471,18 +497,18 @@ def test_show_lists_the_google_apis_of_each_agent():
 
 def test_show_answers_who_calls_via_which_gateway_and_who_pays():
     resolved = catalog.resolve(REPO, "dev")
-    data = catalog.show(resolved, target="ai-coe-mortgage-specialist", ingress={"default": "direct", "host_rules": {}})
+    data = catalog.show(resolved, target="order-ops-specialist", ingress={"default": "direct", "host_rules": {}})
     (row,) = data["targets"]
     assert row["ingress_backend"] == "direct"
     by_caller = {c["caller"]: c for c in row["callers"]}
-    assert by_caller["cx-mortgage-orchestrator"]["pays"] == {"team": "cx", "cost_centers": ["cc-cx-br", "cc-cx-mx"]}
+    assert by_caller["support-assistant"]["pays"] == {"team": "cx", "cost_centers": ["cc-cx-br", "cc-cx-mx"]}
     assert by_caller["test-vm"]["identity"] == "service_account"
     assert by_caller["test-vm"]["pays"]["team"] == "platform"
     assert all(c["enforced"] for c in row["callers"])
 
     what_vm_calls = catalog.show(resolved, caller="test-vm")
     assert {r["target"] for r in what_vm_calls["targets"]} == {
-        "legacy-dms", "income-verification", "corporate-email", "ai-coe-mortgage-specialist"
+        "knowledge-base", "orders", "customers", "refunds", "notifications", "order-ops-specialist",
     }
     with pytest.raises(CatalogError):
         catalog.show(resolved, target="nope")
@@ -515,8 +541,8 @@ def test_unknown_dimension_fails(repo):
 
 
 def test_duplicate_target_across_files_fails(repo):
-    shutil.copy(repo / "catalog/teams/ai-coe/mcp/legacy-dms.yaml", repo / "catalog/teams/cx/legacy-dms-copy.yaml")
-    assert "duplicate target 'legacy-dms'" in _problems(repo)
+    shutil.copy(repo / "catalog/teams/ai-coe/mcp/orders.yaml", repo / "catalog/teams/cx/orders-copy.yaml")
+    assert "duplicate target 'orders'" in _problems(repo)
 
 
 def test_duplicate_yaml_key_fails(repo):
@@ -528,8 +554,8 @@ def test_duplicate_yaml_key_fails(repo):
 
 def test_caller_and_target_with_the_same_name_fail(repo):
     _write(repo, "teams/cx/callers.yaml",
-           "callers:\n  legacy-dms: { team: cx, identity: { type: group, id: a@example.com } }\n")
-    assert "duplicate name 'legacy-dms'" in _problems(repo)
+           "callers:\n  orders: { team: cx, identity: { type: group, id: a@example.com } }\n")
+    assert "duplicate name 'orders'" in _problems(repo)
 
 
 def test_duplicate_policy_leaf_fails(repo):
@@ -538,22 +564,22 @@ def test_duplicate_policy_leaf_fails(repo):
 
 
 def test_cost_centre_outside_the_callers_team_fails(repo):
-    path = repo / "catalog/teams/ai-coe/agents/ai-coe-mortgage-specialist.yaml"
+    path = repo / "catalog/teams/ai-coe/agents/order-ops-specialist.yaml"
     path.write_text(path.read_text().replace("[cc-cx-br, cc-cx-mx]", "[cc-cx-br, cc-ai-coe]"))
     assert "may not bill cost centre 'cc-ai-coe'" in _problems(repo)
 
 
 def test_unit_must_match_target_name(repo):
-    path = repo / "catalog/teams/ai-coe/mcp/legacy-dms.yaml"
-    path.write_text(path.read_text().replace("unit: services/legacy-dms", "unit: services/dms"))
+    path = repo / "catalog/teams/ai-coe/mcp/orders.yaml"
+    path.write_text(path.read_text().replace("unit: services/orders", "unit: services/ord"))
     assert "must end with the target name" in _problems(repo)
 
 
 def test_schema_violation_names_the_file(repo):
-    path = repo / "catalog/teams/ai-coe/mcp/legacy-dms.yaml"
+    path = repo / "catalog/teams/ai-coe/mcp/orders.yaml"
     path.write_text(path.read_text().replace("kind: mcp", "kind: grpc"))
     problems = _problems(repo)
-    assert "catalog/teams/ai-coe/mcp/legacy-dms.yaml" in problems
+    assert "catalog/teams/ai-coe/mcp/orders.yaml" in problems
 
 
 def test_wrong_header_fails(repo):
@@ -573,19 +599,19 @@ def test_unknown_environment_fails(repo):
 
 def test_environment_overrides_merge_maps_and_null_deletes(repo):
     _write(repo, "environments/prd.yaml",
-           "environment: prd\noverrides:\n  targets:\n    legacy-dms:\n      callers: { test-vm: null }\n"
-           "    cx-mortgage-orchestrator:\n      serving: { timeout: 900 }\n")
+           "environment: prd\noverrides:\n  targets:\n    orders:\n      callers: { test-vm: null }\n"
+           "    support-assistant:\n      serving: { timeout: 900 }\n")
     compiled = catalog.compile_terraform(catalog.resolve(repo, "prd"))
-    assert compiled["legacy-dms"]["callers"] == ["ai-coe-mortgage-specialist"]
-    assert compiled["cx-mortgage-orchestrator"]["timeout"] == 900
-    assert compiled["cx-mortgage-orchestrator"]["token"] == "access"  # merged, not replaced
+    assert compiled["orders"]["callers"] == ["order-ops-specialist"]
+    assert compiled["support-assistant"]["timeout"] == 900
+    assert compiled["support-assistant"]["token"] == "access"  # merged, not replaced
     dev = catalog.compile_terraform(catalog.resolve(repo, "dev"))
     assert {n: {k: v for k, v in e.items() if k != "description"} for n, e in dev.items()} == DEV_MAP
 
 
 def test_override_is_validated(repo):
     _write(repo, "environments/dev.yaml",
-           "environment: dev\noverrides:\n  targets:\n    legacy-dms:\n      callers: { ghost: {} }\n")
+           "environment: dev\noverrides:\n  targets:\n    orders:\n      callers: { ghost: {} }\n")
     assert "unknown caller 'ghost'" in _problems(repo)
 
 
@@ -609,7 +635,7 @@ def test_registered_adapter_never_merges_into_a_target_by_name(repo, monkeypatch
 
         def load(self) -> Layer:
             layer = Layer(source=self.name)
-            layer.targets["legacy-dms"] = {"description": "from inventory"}
+            layer.targets["orders"] = {"description": "from inventory"}
             return layer
 
     path = repo / "catalog/sources.yaml"
@@ -619,21 +645,21 @@ def test_registered_adapter_never_merges_into_a_target_by_name(repo, monkeypatch
     )
     assert "type: test_inventory" in text
     path.write_text(text)
-    assert "inventory: may not set targets.legacy-dms: " in _problems(repo)
+    assert "inventory: may not set targets.orders: " in _problems(repo)
     assert "never by name" in _problems(repo)
 
 
 def test_check_resolved_detects_stale_file(repo):
     ok, _ = catalog.check_resolved(repo, "dev")
     assert ok
-    path = repo / "catalog/teams/ai-coe/mcp/legacy-dms.yaml"
+    path = repo / "catalog/teams/ai-coe/mcp/orders.yaml"
     path.write_text(path.read_text().replace("  test-vm: {}\n", ""))
     ok, message = catalog.check_resolved(repo, "dev")
     assert not ok and "out of date" in message
     catalog.write_resolved(repo, "dev")
     assert catalog.check_resolved(repo, "dev")[0]
     data = json.loads((repo / "catalog/.resolved/dev.json").read_text())
-    assert "test-vm" not in data["catalog"]["legacy-dms"]["callers"]
+    assert "test-vm" not in data["catalog"]["orders"]["callers"]
 
 
 # ------------------------------------------------------------------------------------------
@@ -660,9 +686,9 @@ def test_cli_show_json_and_text(capsys):
     assert cli.main(["catalog", "show", "--env", "dev", "--json", "--repo", str(REPO)]) == 0
     data = json.loads(capsys.readouterr().out)
     assert {t["target"] for t in data["targets"]} >= set(LEGACY_MAP)
-    assert cli.main(["catalog", "show", "--env", "dev", "--target", "legacy-dms", "--repo", str(REPO)]) == 0
+    assert cli.main(["catalog", "show", "--env", "dev", "--target", "orders", "--repo", str(REPO)]) == 0
     out = capsys.readouterr().out
-    assert "legacy-dms" in out and "platform / cc-platform" in out
+    assert "orders" in out and "platform / cc-platform" in out
 
 
 def test_cli_reports_catalog_errors(capsys):
@@ -677,11 +703,11 @@ def test_cli_reports_catalog_errors(capsys):
 
 def test_principal_teams_maps_every_verified_identity_to_its_team():
     rows = {r["principal"]: r for r in catalog.compile_principal_teams(catalog.resolve(REPO, "dev"))}
-    assert rows["agents/cx-mortgage-orchestrator:agent_identity_principal"] == {
-        "principal": "agents/cx-mortgage-orchestrator:agent_identity_principal", "principal_type": "agent_runtime",
-        "caller": "cx-mortgage-orchestrator", "team": "cx", "cost_centers": ["cc-cx-br", "cc-cx-mx"],
+    assert rows["agents/support-assistant:agent_identity_principal"] == {
+        "principal": "agents/support-assistant:agent_identity_principal", "principal_type": "agent_runtime",
+        "caller": "support-assistant", "team": "cx", "cost_centers": ["cc-cx-br", "cc-cx-mx"],
     }
-    assert rows["agents/ai-coe-mortgage-specialist:agent_identity_principal"]["team"] == "ai-coe"
+    assert rows["agents/order-ops-specialist:agent_identity_principal"]["team"] == "ai-coe"
     assert rows["layer-3-security:test_vm_sa_email"]["principal_type"] == "service_account"
     assert rows["group:platform-ops@example.com"] == {
         "principal": "group:platform-ops@example.com", "principal_type": "group", "caller": "platform-ops",
@@ -689,10 +715,8 @@ def test_principal_teams_maps_every_verified_identity_to_its_team():
     }
     # Agents call out with their own Agent Identity: no shared invoker, no agent service account rows.
     assert "layer-3-security:mcp_invoker_sa_email" not in rows
-    assert "layer-3-security:ai_coe_mortgage_specialist_sa_email" not in rows
-    assert "layer-3-security:cx_mortgage_orchestrator_sa_email" not in rows
     # Examples never become attribution rows.
-    assert not any(r["caller"] == "aws-underwriter" for r in rows.values())
+    assert not any(r["caller"] == "aws-installments-agent" for r in rows.values())
     # A unit-output identity no target of the environment lists is left out (it may not exist there).
     assert "layer-5-workloads/apigee/platform:proxy_runtime_sa_email" in rows
     prd = {r["principal"] for r in catalog.compile_principal_teams(catalog.resolve(REPO, "prd"))}
@@ -716,30 +740,32 @@ def test_attribution_block_is_in_the_committed_resolved_files():
 def test_caller_allowlists_follow_the_iam_callers():
     resolved = catalog.resolve(REPO, "dev")
     allowlists = catalog.compile_caller_allowlists(resolved)
-    assert set(allowlists) == {"legacy-dms", "income-verification", "corporate-email", "ai-coe-mortgage-specialist"}
-    by_principal = {e["principal"]: e for e in allowlists["corporate-email"]}
+    assert set(allowlists) == {
+        "knowledge-base", "orders", "customers", "refunds", "notifications", "order-ops-specialist",
+    }
+    by_principal = {e["principal"]: e for e in allowlists["orders"]}
     assert by_principal["layer-5-workloads/apigee/platform:proxy_runtime_sa_email"]["caller"] == "apigee-partner-mcp"
     # Agent callers are allowlisted by their Agent Identity principal (the guard maps spiffe:// to it).
-    assert by_principal["agents/ai-coe-mortgage-specialist:agent_identity_principal"] == {
-        "principal": "agents/ai-coe-mortgage-specialist:agent_identity_principal",
-        "caller": "ai-coe-mortgage-specialist", "team": "ai-coe", "cost_centers": ["cc-ai-coe"],
+    assert by_principal["agents/order-ops-specialist:agent_identity_principal"] == {
+        "principal": "agents/order-ops-specialist:agent_identity_principal",
+        "caller": "order-ops-specialist", "team": "ai-coe", "cost_centers": ["cc-ai-coe"],
     }
     assert not any(e.get("shared") for entries in allowlists.values() for e in entries)
     # The orchestrator's grant limits the cost centres it may declare on the specialist.
-    spec = {e["principal"]: e for e in allowlists["ai-coe-mortgage-specialist"]}
-    assert spec["agents/cx-mortgage-orchestrator:agent_identity_principal"]["cost_centers"] == ["cc-cx-br", "cc-cx-mx"]
+    spec = {e["principal"]: e for e in allowlists["order-ops-specialist"]}
+    assert spec["agents/support-assistant:agent_identity_principal"]["cost_centers"] == ["cc-cx-br", "cc-cx-mx"]
     # Groups get no IAM grant, so no allowlist entry; the ADK orchestrator has no guard.
-    assert "cx-mortgage-orchestrator" not in allowlists
+    assert "support-assistant" not in allowlists
 
 
 def test_shared_identity_across_teams_is_verified_without_a_team(repo):
     _with_shared_identity(repo)
-    path = repo / "catalog/teams/ai-coe/mcp/legacy-dms.yaml"
-    path.write_text(path.read_text().replace("  test-vm: {}\n", "  test-vm: {}\n  cx-mortgage-orchestrator: {}\n"))
+    path = repo / "catalog/teams/ai-coe/mcp/customers.yaml"
+    path.write_text(path.read_text().replace("  test-vm: {}\n", "  test-vm: {}\n  support-assistant: {}\n"))
     allowlists = catalog.compile_caller_allowlists(catalog.resolve(repo, "dev"))
-    (shared,) = [e for e in allowlists["legacy-dms"] if e.get("shared")]
+    (shared,) = [e for e in allowlists["customers"] if e.get("shared")]
     assert shared["team"] is None and shared["cost_centers"] == []
-    assert shared["caller"] == "ai-coe-mortgage-specialist+cx-mortgage-orchestrator"
+    assert shared["caller"] == "order-ops-specialist+support-assistant"
 
 
 def test_unmapped_caller_flag_is_refused_outside_flag_environments(repo):
@@ -757,7 +783,7 @@ def test_principal_mapped_to_two_teams_fails(repo):
            "    identity: { type: service_account, ref: \"layer-3-security:test_vm_sa_email\" }\n")
     # Unreferenced unit-output identities get no row; once a target lists it, the conflict shows.
     catalog.compile_principal_teams(catalog.resolve(repo, "dev"))
-    path = repo / "catalog/teams/ai-coe/mcp/legacy-dms.yaml"
+    path = repo / "catalog/teams/ai-coe/mcp/orders.yaml"
     path.write_text(path.read_text().replace("  test-vm: {}\n", "  test-vm: {}\n  cx-batch: {}\n"))
     with pytest.raises(CatalogError) as exc:
         catalog.compile_principal_teams(catalog.resolve(repo, "dev"))
@@ -796,7 +822,7 @@ def test_dev_external_targets_are_registered_with_their_callers_only():
             "url": "https://external-probe.{domain}",
             "protocol_binding": "HTTP_JSON",
             "description": " ".join(resolved.targets["external-probe"]["description"].split())
-            + " Used by: ai-coe-mortgage-specialist.",
+            + " Used by: order-ops-specialist.",
             "owner_team": "platform",
         },
         "llm-gateway": {
@@ -805,7 +831,7 @@ def test_dev_external_targets_are_registered_with_their_callers_only():
             "url": "https://apigee.{domain}/llm",
             "protocol_binding": "HTTP_JSON",
             "description": " ".join(resolved.targets["llm-gateway"]["description"].split())
-            + " Used by: cx-mortgage-orchestrator, ai-coe-mortgage-specialist.",
+            + " Used by: support-assistant, order-ops-specialist.",
             "owner_team": "platform",
         },
     }
@@ -832,7 +858,7 @@ def test_external_targets_are_in_the_committed_resolved_files():
 def test_examples_and_google_api_hosts_are_never_registered():
     resolved = catalog.resolve(REPO, "dev")
     external = catalog.compile_external_targets(resolved)
-    assert "example-core-banking" not in external  # example: true wins
+    assert "example-legacy-warehouse" not in external  # example: true wins
     assert "gemini-flash" not in external  # aiplatform.googleapis.com: a layer-4 Google API entry
     rows = {r["target"]: r for r in catalog.show(resolved)["targets"]}
     assert rows["gemini-flash"]["registry"].startswith("Google API entry")
@@ -854,7 +880,7 @@ def test_examples_and_google_api_hosts_are_never_registered():
 def test_each_kind_maps_to_its_registry_entry(repo, kind, registry, group, binding):
     _external(repo, "brownfield", f"kind: {kind}\nowner_team: platform\ndescription: Brownfield {kind} target.\n"
               "deploy: { managed: false, endpoint: \"https://brownfield.example.com/api\" }\n"
-              "callers:\n  ai-coe-mortgage-specialist: {}\n  test-vm: {}\n")
+              "callers:\n  order-ops-specialist: {}\n  test-vm: {}\n")
     resolved = catalog.resolve(repo, "prd")
     entry = catalog.compile_external_targets(resolved)["brownfield"]
     assert (entry["registry"], entry["protocol_binding"], entry["url"]) == (
@@ -880,7 +906,7 @@ def test_external_target_with_no_callers_grants_nothing(repo):
 
 def test_removing_an_external_target_revokes_its_entry_and_list(repo):
     _external(repo, "legacy-crm", _HTTP.format(endpoint="https://crm.example.com")
-              + "callers:\n  ai-coe-mortgage-specialist: {}\n")
+              + "callers:\n  order-ops-specialist: {}\n")
     assert "legacy-crm" in catalog.compile_iap_egress(catalog.resolve(repo, "prd"))["endpoints"]
     (repo / "catalog/external/legacy/legacy-crm.yaml").unlink()
     resolved = catalog.resolve(repo, "prd")
@@ -890,9 +916,9 @@ def test_removing_an_external_target_revokes_its_entry_and_list(repo):
 
 def test_only_listed_callers_are_on_an_external_list(repo):
     _external(repo, "legacy-crm", _HTTP.format(endpoint="https://crm.example.com")
-              + "callers:\n  ai-coe-mortgage-specialist: {}\n")
+              + "callers:\n  order-ops-specialist: {}\n")
     members = catalog.compile_iap_egress(catalog.resolve(repo, "prd"))["endpoints"]["legacy-crm"]
-    assert not any("cx-mortgage-orchestrator" in m or "cx_mortgage_orchestrator" in m for m in members)
+    assert not any("support-assistant" in m or "support_assistant" in m for m in members)
 
 
 def test_external_callers_are_attributable(repo):
@@ -901,7 +927,7 @@ def test_external_callers_are_attributable(repo):
            "callers:\n  batch-job:\n    team: platform\n"
            "    identity: { type: service_account, id: batch-job@example.iam.gserviceaccount.com }\n")
     _external(repo, "legacy-crm", _HTTP.format(endpoint="https://crm.example.com")
-              + "callers:\n  batch-job: {}\n  ai-coe-mortgage-specialist: {}\n")
+              + "callers:\n  batch-job: {}\n  order-ops-specialist: {}\n")
     resolved = catalog.resolve(repo, "prd")
     rows = {r["principal"]: r for r in catalog.compile_attribution(resolved)["principal_teams"]}
     for member in catalog.compile_iap_egress(resolved)["endpoints"]["legacy-crm"]:
@@ -936,10 +962,10 @@ def test_bad_external_endpoints_fail(repo, body, message):
 def test_external_hosts_must_be_unique_and_not_shadow_entry_point_hosts(repo):
     _external(repo, "crm-a", _HTTP.format(endpoint="https://crm.example.com/a"))
     _external(repo, "crm-b", _HTTP.format(endpoint="https://crm.example.com/b"))
-    _external(repo, "fake-dms", _HTTP.format(endpoint="https://legacy-dms.{domain}"))
+    _external(repo, "fake-orders", _HTTP.format(endpoint="https://orders.{domain}"))
     problems = _problems(repo, "prd")
     assert "endpoint host 'crm.example.com' is also the host of target 'crm-a'" in problems
-    assert "is the entry point host of deployed target 'legacy-dms'" in problems
+    assert "is the entry point host of deployed target 'orders'" in problems
 
 
 def test_external_gateway_caller_with_an_unmapped_ref_fails(repo):
@@ -958,13 +984,13 @@ def test_model_gateway_declaration_compiles(repo):
            "description: Model gateway proxy (agent -> model).\n"
            "deploy: { managed: false, endpoint: \"https://apigee.{domain}/llm\" }\n"
            "serving: { token: id }\ngateway: apigee\n"
-           "callers:\n  ai-coe-mortgage-specialist: { cost_centers: [cc-ai-coe] }\n"
-           "  cx-mortgage-orchestrator: { cost_centers: [cc-cx-br, cc-cx-mx] }\n")
+           "callers:\n  order-ops-specialist: { cost_centers: [cc-ai-coe] }\n"
+           "  support-assistant: { cost_centers: [cc-cx-br, cc-cx-mx] }\n")
     resolved = catalog.resolve(repo, "prd")
     assert catalog.compile_external_targets(resolved)["llm-gateway"]["url"] == "https://apigee.{domain}/llm"
     assert catalog.compile_iap_egress(resolved)["endpoints"]["llm-gateway"] == [
         *_SPECIALIST,
-        "agents/cx-mortgage-orchestrator:agent_identity_principal",
+        "agents/support-assistant:agent_identity_principal",
     ]
 
 
@@ -972,17 +998,17 @@ def test_envoy_agent_host_warning_in_resolve_and_doctor(repo):
     from esmeralda.catalog import commands as catalog_commands
     from esmeralda.ops import repo as ops_repo
 
-    # Default dev config routes only an MCP host to Envoy: no agent-host warning.
+    # Default dev config routes only MCP hosts to Envoy: no agent-host warning.
     assert catalog.resolve(repo, "dev").gateway_warnings == []
 
     env_yaml = repo / "infrastructure/live/dev/env.yaml"
     env_yaml.parent.mkdir(parents=True, exist_ok=True)
     env_yaml.write_text(
         'locals {\n  gateways = {\n    default = "direct"\n    enabled = ["envoy"]\n'
-        '    host_rules = { "ai-coe-mortgage-specialist" = "envoy" }\n  }\n}\n'
+        '    host_rules = { "order-ops-specialist" = "envoy" }\n  }\n}\n'
     )
     resolved = catalog.resolve(repo, "dev")
-    assert any("ai-coe-mortgage-specialist" in w and "Agent Runtime" in w for w in resolved.gateway_warnings)
+    assert any("order-ops-specialist" in w and "Agent Runtime" in w for w in resolved.gateway_warnings)
     assert not any("Agent host(s) routed through Envoy" in w for w in resolved.warnings)
 
     diff = catalog_commands.diff_catalog(repo, "dev")
@@ -993,4 +1019,4 @@ def test_envoy_agent_host_warning_in_resolve_and_doctor(repo):
     resolved_file.write_text(catalog.render_resolved_file(resolved))
     doctor_warnings = ops_repo._check_envoy_agent_hosts(repo, "dev")
     assert len(doctor_warnings) == 1
-    assert "ai-coe-mortgage-specialist" in doctor_warnings[0] and "Agent Runtime" in doctor_warnings[0]
+    assert "order-ops-specialist" in doctor_warnings[0] and "Agent Runtime" in doctor_warnings[0]

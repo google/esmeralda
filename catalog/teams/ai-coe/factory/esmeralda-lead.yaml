@@ -1,0 +1,17 @@
+# catalog/teams/ai-coe/factory/esmeralda-lead.yaml: a factory agent maintained by team ai-coe.
+schema: esmeralda.catalog
+schema_version: 1
+
+kind: factory_agent
+name: esmeralda-lead
+description: >-
+  Reads an upstream issue, plans and splits it, and dispatches the other factory agents (each with
+  its own service account), then reports to the maintainers.
+owner_team: ai-coe
+# Agent code in service account ids: each team that runs the factory gets
+# fa-<team code>-lead-<env> for this agent (billed to that team).
+short: lead
+quota: { tokens_per_minute: 200000, requests_per_minute: 90 }
+runtime:
+  scion:
+    template: apps/factory/agents/esmeralda-lead

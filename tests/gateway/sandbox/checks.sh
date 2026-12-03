@@ -51,11 +51,11 @@ done
 ((READY >= 5)) || { echo "FAIL gateway not ready after 10 minutes"; exit 1; }
 
 # 1. Private DNS resolves every name to the load balancer.
-VIP=$(getent hosts "legacy-dms.$APEX" | awk '{print $1}')
+VIP=$(getent hosts "knowledge-base.$APEX" | awk '{print $1}')
 [[ -n "$VIP" && "$(getent hosts "$APEX" | awk '{print $1}')" == "$VIP" ]] && pass "dns: *.$APEX and $APEX -> $VIP" || fail "dns" "got '$VIP'"
 
 # 2. MCP route: path kept, caller headers passed, caller token replaced by an ID token for the upstream.
-BODY=$(gw "legacy-dms.$APEX" /mcp -X POST -H "X-API-Key: sandbox-agent" -H "User-Auth-Token: user-1" -d '{}')
+BODY=$(gw "knowledge-base.$APEX" /mcp -X POST -H "X-API-Key: sandbox-agent" -H "User-Auth-Token: user-1" -d '{}')
 [[ "$(echo "$BODY" | json 'd["path"]')" == "/mcp" ]] && pass "mcp route keeps /mcp" || fail "mcp path" "$BODY"
 [[ "$(echo "$BODY" | json 'd["headers"].get("x-api-key")')" == "sandbox-agent" && "$(echo "$BODY" | json 'd["headers"].get("user-auth-token")')" == "user-1" ]] && pass "caller headers passed through" || fail "headers" "$BODY"
 AUD=$(echo "$BODY" | json 'd["authorization"].get("aud")')
@@ -63,24 +63,24 @@ EMAIL=$(echo "$BODY" | json 'd["authorization"].get("email")')
 [[ "$AUD" == "$UPSTREAM_URL" ]] && pass "upstream got an ID token for its own audience ($EMAIL)" || fail "id token" "aud=$AUD"
 
 # 3. Cloud Run IAM still gates the gateway.
-CODE=$(curl -s -o /dev/null -w '%{http_code}' --cacert "$CA" "https://legacy-dms.$APEX/mcp")
+CODE=$(curl -s -o /dev/null -w '%{http_code}' --cacert "$CA" "https://knowledge-base.$APEX/mcp")
 [[ "$CODE" == "403" || "$CODE" == "401" ]] && pass "no token -> $CODE" || fail "no token" "got $CODE"
-CODE=$(curl -s -o /dev/null -w '%{http_code}' --cacert "$CA" -H "Authorization: Bearer $(token https://wrong.example)" "https://legacy-dms.$APEX/mcp")
+CODE=$(curl -s -o /dev/null -w '%{http_code}' --cacert "$CA" -H "Authorization: Bearer $(token https://wrong.example)" "https://knowledge-base.$APEX/mcp")
 [[ "$CODE" == "401" || "$CODE" == "403" ]] && pass "wrong audience -> $CODE" || fail "wrong audience" "got $CODE"
 
 # 4. Vertex AI route: a real OAuth2 access token minted by gcp_authn from the metadata server.
-CODE=$(gw "ai-coe-mortgage-specialist.$APEX" /reasoningEngines -o /tmp/vertex.json -w '%{http_code}')
+CODE=$(gw "order-ops-specialist.$APEX" /reasoningEngines -o /tmp/vertex.json -w '%{http_code}')
 [[ "$CODE" == "200" ]] && pass "vertex route: access token accepted by aiplatform (200)" || fail "vertex route" "got $CODE: $(head -c 300 /tmp/vertex.json)"
 
 # 5. A blocking call longer than Envoy's 15 s default route timeout.
 START=$(date +%s)
-CODE=$(gw "legacy-dms.$APEX" "/mcp?delay=20" -X POST -d '{}' -o /dev/null -w '%{http_code}' --max-time 60)
+CODE=$(gw "knowledge-base.$APEX" "/mcp?delay=20" -X POST -d '{}' -o /dev/null -w '%{http_code}' --max-time 60)
 ELAPSED=$(($(date +%s) - START))
 [[ "$CODE" == "200" && $ELAPSED -ge 20 ]] && pass "20 s blocking call -> 200 after ${ELAPSED}s" || fail "long call" "code=$CODE after ${ELAPSED}s"
 
 # 6. SSE through the LB and Envoy: events arrive as produced and outlive 15 s (times in ms).
 START_NS=$(date +%s%N)
-TIMES=$(gw "cx-mortgage-orchestrator.$APEX" /api/stream_reasoning_engine -X POST -d '{}' -N --max-time 60 |
+TIMES=$(gw "support-assistant.$APEX" /api/stream_reasoning_engine -X POST -d '{}' -N --max-time 60 |
   while IFS= read -r line; do [[ "$line" == data:* ]] && echo $((($(date +%s%N) - START_NS) / 1000000)); done)
 COUNT=$(echo "$TIMES" | grep -c . || true)
 FIRST=$(echo "$TIMES" | head -1)
@@ -92,7 +92,7 @@ else
 fi
 
 # 7. Apex path route and health endpoint.
-[[ "$(gw "$APEX" /legacy-dms/mcp -X POST -d '{}' | json 'd["path"]')" == "/mcp" ]] && pass "apex /legacy-dms/mcp -> /mcp" || fail "apex route" ""
+[[ "$(gw "$APEX" /knowledge-base/mcp -X POST -d '{}' | json 'd["path"]')" == "/mcp" ]] && pass "apex /knowledge-base/mcp -> /mcp" || fail "apex route" ""
 [[ "$(gw "$APEX" /healthz)" == "ok" ]] && pass "apex /healthz -> ok" || fail "healthz" ""
 
 # 8. Unknown host behind a valid token: Envoy answers 404.
@@ -100,7 +100,7 @@ CODE=$(curl -s -o /dev/null -w '%{http_code}' --cacert "$CA" -H "Authorization: 
 [[ "$CODE" == "404" ]] && pass "unknown host -> 404" || fail "unknown host" "got $CODE"
 
 # 9. Rate limit per X-API-Key (sandbox runs one instance, so the per-instance limit is exact).
-CODES=$(for _ in $(seq 1 $((RATE_LIMIT + 1))); do gw "legacy-dms.$APEX" /mcp -X POST -d '{}' -H "X-API-Key: rl-check-$$" -o /dev/null -w '%{http_code}\n'; done)
+CODES=$(for _ in $(seq 1 $((RATE_LIMIT + 1))); do gw "knowledge-base.$APEX" /mcp -X POST -d '{}' -H "X-API-Key: rl-check-$$" -o /dev/null -w '%{http_code}\n'; done)
 [[ "$(echo "$CODES" | tail -1)" == "429" && "$(echo "$CODES" | head -n "$RATE_LIMIT" | sort -u)" == "200" ]] && pass "rate limit: request $((RATE_LIMIT + 1)) -> 429" || fail "rate limit" "$(echo "$CODES" | sort | uniq -c | tr '\n' ' ')"
 
 echo "----"

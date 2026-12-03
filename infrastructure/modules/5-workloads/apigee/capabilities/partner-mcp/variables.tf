@@ -143,12 +143,12 @@ variable "catalog" {
     probe              = optional(string, "mcp")
   }))
   default = {
-    corporate-email = {
+    orders = {
       kind               = "mcp"
       expose_to_partners = true
       probe              = "mcp"
     }
-    income-verification = {
+    notifications = {
       kind               = "mcp"
       expose_to_partners = true
       probe              = "mcp"

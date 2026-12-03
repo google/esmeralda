@@ -83,23 +83,24 @@ variable "principal_teams_extra_columns" {
 
 variable "slo_mcp_services" {
   type        = list(string)
-  default     = ["corporate-email", "income-verification", "legacy-dms"]
+  default     = ["knowledge-base", "orders", "customers", "refunds", "notifications"]
   nullable    = false
   description = "MCP servers (catalog names) that get Cloud Run availability and latency SLOs; the Cloud Run service is <name>-<environment>."
 }
 
 variable "slo_config" {
   type = object({
-    mcp_availability_goal   = optional(number, 0.995)
-    mcp_latency_goal        = optional(number, 0.95)
-    mcp_latency_ms          = optional(number, 5000)
-    agent_availability_goal = optional(number, 0.995)
-    agent_latency_goal      = optional(number, 0.95)
-    agent_latency_ms        = optional(number, 10000)
+    mcp_availability_goal        = optional(number, 0.995)
+    mcp_latency_goal             = optional(number, 0.95)
+    mcp_latency_ms               = optional(number, 5000)
+    agent_availability_goal      = optional(number, 0.995)
+    agent_latency_goal           = optional(number, 0.95)
+    agent_latency_ms             = optional(number, 10000)
+    entrypoint_availability_goal = optional(number, 0.999)
   })
   default     = {}
   nullable    = false
-  description = "SLO goals (fractions) and latency thresholds (ms) for the MCP Cloud Run services and the Agent Engine agents."
+  description = "SLO goals (fractions) and latency thresholds (ms) for the entry point load balancer, MCP Cloud Run services and the Agent Engine agents."
 }
 
 variable "alert_on_unattributed_usage" {
@@ -111,11 +112,20 @@ variable "alert_on_unattributed_usage" {
   description = "Alert when a guarded workload's esmeralda.usage record lacks a verified caller, or a gateway lets through a principal without a principal_teams row (expected count: 0, design principle 'fail closed')."
 }
 
-# env.yaml's monitoring_config. Only error_rate_threshold_pct is wired so far (the ingress gateway 5xx
-# alert); the other attributes there are dropped on type conversion until something uses them.
+# env.yaml's monitoring_config: alert thresholds, extra notification channels and alert toggles
+# (passed to the alert policies submodule), plus the agent factory hourly budget
+# (factory_hourly_budget_usd: default per billed team, factory_hourly_budget_team_usd: per-team
+# overrides; estimated USD per hour, 0 = none, all 0 = off).
 variable "monitoring_config" {
   type = object({
-    error_rate_threshold_pct = optional(number, 2.0)
+    notification_channels          = optional(list(string), [])
+    token_anomaly_threshold_5m     = optional(number, 500000)
+    p95_latency_threshold_ms       = optional(number, 10000)
+    error_rate_threshold_pct       = optional(number, 2.0)
+    enable_tco_volume_alerts       = optional(bool, true)
+    enable_reasoning_engine_alerts = optional(bool, true)
+    factory_hourly_budget_usd      = optional(number, 0)
+    factory_hourly_budget_team_usd = optional(map(number), {})
   })
   default     = {}
   nullable    = false
@@ -125,6 +135,23 @@ variable "monitoring_config" {
     condition     = var.monitoring_config.error_rate_threshold_pct > 0 && var.monitoring_config.error_rate_threshold_pct <= 100
     error_message = "monitoring_config.error_rate_threshold_pct is a percentage: above 0, at most 100."
   }
+
+  validation {
+    condition     = var.monitoring_config.p95_latency_threshold_ms > 0 && floor(var.monitoring_config.p95_latency_threshold_ms) == var.monitoring_config.p95_latency_threshold_ms
+    error_message = "monitoring_config.p95_latency_threshold_ms is a whole number of milliseconds above 0."
+  }
+
+  validation {
+    condition     = var.monitoring_config.token_anomaly_threshold_5m > 0
+    error_message = "monitoring_config.token_anomaly_threshold_5m must be above 0."
+  }
+}
+
+variable "factory_project_id" {
+  type        = string
+  default     = ""
+  nullable    = false
+  description = "Agent factory project (layer 1 factory_project_id; empty when the factory is off): vw_factory_hourly_cost also counts callers that are service accounts of this project"
 }
 
 variable "ingress_gateway_service_name" {
@@ -227,7 +254,7 @@ variable "custom_semantic_governance_policies" {
   }))
   default     = {}
   nullable    = false
-  description = "Optional custom Natural Language Constraint (NLC) policies merged into the manifest with the default mortgage underwriting policies (manifest only, not enforced)"
+  description = "Optional custom Natural Language Constraint (NLC) policies merged into the manifest with the default Garimpo policies (manifest only, not enforced)"
 }
 
 

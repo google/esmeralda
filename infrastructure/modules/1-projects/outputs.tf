@@ -79,3 +79,23 @@ output "governance_secrets_service_agent" {
   value       = var.byo_governance_project ? "service-${data.google_project.governance[0].number}@gcp-sa-secretmanager.iam.gserviceaccount.com" : try(google_project_service_identity.governance_secrets[0].email, "")
 }
 
+
+output "factory_project_id" {
+  description = "The project ID of the optional agent factory project (empty when the agent factory is off)"
+  value       = local.factory_id
+}
+
+output "factory_project_number" {
+  description = "The numeric project number of the optional agent factory project (empty when the agent factory is off)"
+  value       = try(google_project.factory[0].number, "")
+}
+
+output "factory_run_service_agent" {
+  description = "The Cloud Run Service Agent email in the agent factory project (empty when the agent factory is off)"
+  value       = try(google_project_service_identity.factory_run[0].email, "")
+}
+
+output "factory_gke_service_agent" {
+  description = "The GKE Service Agent email in the agent factory project (empty when enable_factory_gke is false)"
+  value       = try(google_project_service_identity.factory_container[0].email, "")
+}

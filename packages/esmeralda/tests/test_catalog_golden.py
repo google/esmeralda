@@ -120,15 +120,15 @@ def test_golden_shows_each_merge_rule(repo):
     assert resolved.inventory["quote-bot"]["owner_team"] == "cx"
     assert prov["inventory.quote-bot.owner_team"]["source"] == "project-labels"
     # one catalog entry joins two sources; first-wins description, Backstage shadowed
-    assert resolved.adopted_by == {"ai-coe-mortgage-specialist": ["backstage"],
-                                   "loan-helper": ["agent-registry", "backstage"], "pricing-api": ["backstage"]}
-    assert prov["targets.loan-helper.description"]["source"] == "agent-registry"
-    assert prov["targets.loan-helper.description"]["shadowed"][0]["source"] == "backstage"
-    assert prov["targets.loan-helper.system"]["source"] == "backstage"
-    assert prov["targets.loan-helper.runtime"]["strategy"] == "strict"
+    assert resolved.adopted_by == {"order-ops-specialist": ["backstage"],
+                                   "pricing-helper": ["agent-registry", "backstage"], "pricing-api": ["backstage"]}
+    assert prov["targets.pricing-helper.description"]["source"] == "agent-registry"
+    assert prov["targets.pricing-helper.description"]["shadowed"][0]["source"] == "backstage"
+    assert prov["targets.pricing-helper.system"]["source"] == "backstage"
+    assert prov["targets.pricing-helper.runtime"]["strategy"] == "strict"
     # the catalog file wins over Backstage; a deployed target never takes an endpoint
-    assert prov["targets.ai-coe-mortgage-specialist.description"]["source"] == "catalog-files"
-    assert "endpoint" not in resolved.targets["ai-coe-mortgage-specialist"]["deploy"]
+    assert prov["targets.order-ops-specialist.description"]["source"] == "catalog-files"
+    assert "endpoint" not in resolved.targets["order-ops-specialist"]["deploy"]
     # the environment override beats the source
     assert prov["targets.pricing-api.description"]["strategy"] == "override"
     # team profiles: files win, Backstage fills the rest; teams and cost centres untouched
@@ -149,7 +149,7 @@ def test_no_grant_team_or_cost_centre_comes_from_outside_the_catalog_files(repo)
         assert not (section == "teams" and not path), f"{key}: a source created a team"
     data = json.loads(RESOLVED_FILE.read_text())
     principals = {row["caller"] for row in data["attribution"]["principal_teams"]}
-    assert principals <= {"ai-coe-mortgage-specialist", "cx-mortgage-orchestrator", "test-vm"}
+    assert principals <= {"order-ops-specialist", "support-assistant", "test-vm"}
 
 
 def test_discovered_entries_are_never_compiled(repo):
@@ -168,10 +168,10 @@ def test_diff_lists_discovered_shadowed_overridden_and_suggestions(repo):
     data = commands.diff_catalog(repo, "dev")
     kinds = {(f["kind"], f["subject"]) for f in data["findings"]}
     assert ("discovered", "inventory.quote-bot") in kinds
-    assert ("shadowed", "targets.loan-helper.description") in kinds
+    assert ("shadowed", "targets.pricing-helper.description") in kinds
     assert ("overridden", "targets.pricing-api.description") in kinds
-    assert ("suggested_grant", "loan-helper") in kinds, "consumesApis is a hint, never a caller"
-    assert "loan-helper" not in (catalog.resolve(repo, "dev").targets["pricing-api"].get("callers") or {})
+    assert ("suggested_grant", "pricing-helper") in kinds, "consumesApis is a hint, never a caller"
+    assert "pricing-helper" not in (catalog.resolve(repo, "dev").targets["pricing-api"].get("callers") or {})
 
 
 def test_snapshots_pass_the_leak_guard(repo):

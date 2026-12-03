@@ -350,6 +350,9 @@ def _warn(root: Path, env: str) -> None:
     """Set policy.attribution.label_mismatch: warn in environments/<env>.yaml (keeping its overrides)."""
     path = root / f"catalog/environments/{env}.yaml"
     text = path.read_text().replace("\noverrides: {}\n", "\noverrides:\n")
+    if "\n  policy:\n" in text:  # the environment already overrides the policy (e.g. factory.enabled)
+        path.write_text(text.replace("\n  policy:\n", "\n  policy:\n    attribution:\n      label_mismatch: warn\n", 1))
+        return
     policy = "  policy:\n    attribution:\n      label_mismatch: warn\n"
     path.write_text(text.replace("\noverrides:\n", "\noverrides:\n" + policy, 1) if "\noverrides:\n" in text
                     else text + "overrides:\n" + policy)
@@ -379,10 +382,10 @@ def inventory(monkeypatch, repo) -> Path:
 
         def load(self) -> Layer:
             layer = Layer(source=self.name)
-            layer.inventory["loan-helper"] = {
+            layer.inventory["pricing-helper"] = {
                 "kind": "a2a", "runtime": "cloud_run",
                 "runtime_resource": "//run.googleapis.com/projects/{project:ai_coe_agents}/locations/{region}"
-                                    "/services/loan-helper"}
+                                    "/services/pricing-helper"}
             layer.inventory["quote-bot"] = {
                 "kind": "a2a", "owner_team": "platform",
                 "runtime_resource": "//aiplatform.googleapis.com/projects/{project_number:cx_agents}/locations/"
@@ -398,8 +401,8 @@ def inventory(monkeypatch, repo) -> Path:
 
 def test_labels_fill_owner_team_of_discovered_entries_only(inventory):
     resolved = catalog.resolve(inventory, "dev", strict_findings=False)
-    assert resolved.inventory["loan-helper"]["owner_team"] == "ai-coe"
-    assert resolved.provenance["inventory.loan-helper.owner_team"] == {
+    assert resolved.inventory["pricing-helper"]["owner_team"] == "ai-coe"
+    assert resolved.provenance["inventory.pricing-helper.owner_team"] == {
         "source": "project-labels", "origin": "snapshots/project-labels/dev.json#ai_coe_agents", "strategy": "strict"}
     assert "owner_team" not in resolved.inventory["orphan"]
     assert resolved.inventory["quote-bot"]["owner_team"] == "platform", "a reported owner is never overridden"
@@ -435,7 +438,7 @@ def test_project_alias_parsing():
 
 
 @pytest.mark.parametrize(("section", "name", "value", "expected"), [
-    ("targets", "legacy-dms", {"callers": {"test-vm": {}}}, "may not set targets.legacy-dms.callers"),
+    ("targets", "knowledge-base", {"callers": {"test-vm": {}}}, "may not set targets.knowledge-base.callers"),
     ("teams", "platform", {"cost_centers": ["cc-rogue"]}, "may not set teams.platform.cost_centers"),
     ("teams", "netops", {"projects": ["gateway"]}, "may not create team 'netops'"),
     ("callers", "rogue", {"team": "platform"}, "may not set callers.rogue"),

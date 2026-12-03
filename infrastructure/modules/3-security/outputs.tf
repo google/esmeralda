@@ -7,16 +7,6 @@ output "secrets_key_id" {
   value       = local.resolved_secrets_key_id
 }
 
-output "ai_coe_mortgage_specialist_sa_email" {
-  description = "The email address of the A2A agent service account"
-  value       = google_service_account.ai_coe_mortgage_specialist_sa.email
-}
-
-output "cx_mortgage_orchestrator_sa_email" {
-  description = "The email address of the CX mortgage orchestrator service account"
-  value       = google_service_account.cx_mortgage_orchestrator_sa.email
-}
-
 output "test_vm_sa_email" {
   description = "The email address of the dedicated debugging Test VM service account"
   value       = google_service_account.test_vm_sa.email
@@ -59,4 +49,28 @@ output "internal_ca_secret_id" {
 output "entrypoint_ssl_certificate_id" {
   description = "Regional SSL certificate (gateway project) for <internal_domain> + *.<internal_domain>, loaded on the layer-5 entry point."
   value       = google_compute_region_ssl_certificate.entrypoint.id
+}
+
+# --------------------------------------------------------------------
+# Agent factory per-agent identities (gated on enable_agent_factory)
+# --------------------------------------------------------------------
+
+output "factory_identity_emails" {
+  description = "Map of \"<team>/<agent>\" to the email of that team's service account for the agent (catalog factory_identities; empty when enable_agent_factory is false). The iap-egress unit maps each entry to layer-3-security:factory_<team>_<agent>_sa_email (dashes as underscores); the llm-gateway records <agent> as the workload."
+  value       = { for key, sa in google_service_account.factory_identity : key => sa.email }
+}
+
+output "factory_gke_identity_principals" {
+  description = "Map of \"<team>/<agent>\" to its deterministic GKE Agent Identity SPIFFE principal (principal://...; empty unless enable_agent_factory and enable_factory_gke are both true). Wired into llm-gateway and iap-egress for SPIFFE FinOps chargeback parity."
+  value       = local.factory_gke_identity_principals
+}
+
+output "factory_hub_sa_email" {
+  description = "Email of the agent factory hub's service account (integrations.scion.hub.service_account_id), or empty when there is none."
+  value       = try(google_service_account.factory_hub[0].email, "")
+}
+
+output "factory_hub_tls_secret_id" {
+  description = "Secret Manager secret ID (gateway project) holding the Leaf+CA PEM and private key for scion-hub.<internal_domain>:8443 when both agent factory hub and GKE broker are enabled; empty otherwise. Never exposes key material in outputs."
+  value       = try(google_secret_manager_secret.factory_hub_tls[0].id, "")
 }

@@ -1,0 +1,17 @@
+# catalog/teams/platform/factory/esmeralda-reviewer.yaml: a factory agent maintained by team platform.
+schema: esmeralda.catalog
+schema_version: 1
+
+kind: factory_agent
+name: esmeralda-reviewer
+description: >-
+  Reviews a pull request against its issue and the repository standards and writes a review draft;
+  never approves or merges.
+owner_team: platform
+# Agent code in service account ids: each team that runs the factory gets
+# fa-<team code>-rev-<env> for this agent (billed to that team).
+short: rev
+quota: { tokens_per_minute: 60000, requests_per_minute: 30 }
+runtime:
+  scion:
+    template: apps/factory/agents/esmeralda-reviewer

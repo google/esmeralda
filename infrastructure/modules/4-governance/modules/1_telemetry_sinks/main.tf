@@ -9,9 +9,18 @@ locals {
 
 # Create Central BigQuery Telemetry Dataset
 resource "google_bigquery_dataset" "telemetry_logs" {
-  dataset_id = "esmeralda_telemetry_logs_${var.environment}"
-  project    = var.governance_project_id
-  location   = "US"
+  dataset_id    = "esmeralda_telemetry_logs_${var.environment}"
+  friendly_name = "Esmeralda Telemetry & Analytics (${var.environment})"
+  description   = "Central governance dataset for ${var.environment}. START HERE for curated FinOps/Security views (vw_monthly_agent_chargeback, vw_factory_hourly_cost, vw_partner_apigee_chargeback, vw_request_level_telemetry, vw_security_audit_trail). Also receives raw Cloud Logging spoke sinks and ADK Agent Analytics event tables/views."
+  project       = var.governance_project_id
+  location      = "US"
+
+  labels = {
+    managed_by  = "terraform"
+    environment = var.environment
+    layer       = "4-governance"
+    domain      = "telemetry-and-analytics"
+  }
 }
 
 # Deploy Central Log Sinks across all workload spoke projects
@@ -68,10 +77,18 @@ resource "google_bigquery_dataset_iam_member" "dataset_writers" {
 # The dataset is separate from esmeralda_telemetry_logs_<env> because the central sink above already
 # writes the Reasoning Engine stdout log there under the same table name.
 resource "google_bigquery_dataset" "usage_events" {
-  dataset_id  = "esmeralda_usage_${var.environment}"
-  project     = var.governance_project_id
-  location    = google_bigquery_dataset.telemetry_logs.location
-  description = "esmeralda.usage records (contracts/usage-event.schema.json), one landing table per producer log ID."
+  dataset_id    = "esmeralda_usage_${var.environment}"
+  friendly_name = "Esmeralda Raw Usage Sinks (${var.environment})"
+  project       = var.governance_project_id
+  location      = google_bigquery_dataset.telemetry_logs.location
+  description   = "[RAW SINK LANDING] Unflattened esmeralda.usage contract records (contracts/usage-event.schema.json), one table per producer log ID. Do not query directly — use esmeralda_telemetry_logs_${var.environment}.usage_events or vw_monthly_agent_chargeback."
+
+  labels = {
+    managed_by  = "terraform"
+    environment = var.environment
+    layer       = "4-governance"
+    domain      = "finops-raw"
+  }
 }
 
 # Landing tables, pre-created with the contract's columns so the usage_events view can be created
@@ -85,7 +102,7 @@ resource "google_bigquery_table" "usage_landing" {
   table_id            = each.value
   project             = var.governance_project_id
   deletion_protection = false
-  description         = "esmeralda.usage landing table (log ID ${each.value}); read through the usage_events view."
+  description         = "[RAW SINK LANDING] esmeralda.usage landing table (log ID ${each.value}). Do not query directly — read through esmeralda_telemetry_logs_${var.environment}.usage_events (or vw_monthly_agent_chargeback)."
 
   time_partitioning {
     type  = "DAY"

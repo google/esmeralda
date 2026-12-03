@@ -31,6 +31,9 @@ module "config" {
   # This service requires IAM invoker auth and internal ingress (below). Match the caller guard's
   # cloud_run_iam trust model; the config module defaults off for standalone/local Envoy.
   token_validated_by_cloud_run_iam = true
+  # Agent factory run origin headers (usage.lua): which callers are checked, and how.
+  caller_teams    = var.caller_teams
+  run_origin_mode = var.run_origin_mode
 }
 
 locals {

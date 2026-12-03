@@ -5,13 +5,13 @@ description: "Expose agents and MCP tools to partners through Apigee X: API prod
 
 # 1.4 Partner API Management & Token Monetization with Apigee X
 
-In **[1.3 The Private Front Door & Pluggable Gateways](./01-ingress-gateways.md)**, we saw how internal workloads inside the bank's VPC call `*.esmeralda.internal` through the internal HTTPS load balancer (`entrypoint`), using the built-in **`direct`** backend by default. And in **[2.1 Central Agent Gateway & Private PKI](../3-agentops-and-lifecycle/01-central-agent-gateway.md)**, we will see how every internal AI agent's outbound traffic is governed by Google's **Central Agent Gateway** using attested **SPIFFE Agent Identities (`principal://`)**.
+In **[1.3 The Private Front Door & Pluggable Gateways](./01-ingress-gateways.md)**, we saw how internal workloads inside Garimpo's VPC call `*.esmeralda.internal` through the internal HTTPS load balancer (`entrypoint`), using the built-in **`direct`** backend by default. And in **[2.1 Central Agent Gateway & Private PKI](../3-agentops-and-lifecycle/01-central-agent-gateway.md)**, we will see how every internal AI agent's outbound traffic is governed by Google's **Central Agent Gateway** using attested **SPIFFE Agent Identities (`principal://`)**.
 
-But what happens when the business wants to expose Julian Sterling's mortgage underwriting workflow to **external B2B partners**—such as third-party real-estate portals, partner brokerage mobile apps, or external fintech aggregators?
+But what happens when the business wants to expose Camila Rocha's order support workflow to **external B2B partners**—such as resale marketplaces that list Garimpo's vintage stock, partner shipping and logistics apps, or external shopping assistants?
 
 External partners sit outside our Google Cloud organization:
 1. **They do not have internal SPIFFE identities or GCP IAM service accounts.** They authenticate with commercial **API keys (`x-api-key`)** or **OAuth 2.0 client credentials** provisioned through a developer portal.
-2. **They must never be allowed to call internal specialist agents or raw MCP tools directly.** A partner app may call the front-door `cx-mortgage-orchestrator`, or a curated read-only MCP tool (`verify_applicant`), but must receive an immediate `HTTP 403` if it tries to invoke `ai-coe-mortgage-specialist` directly or call administrative MCP tools.
+2. **They must never be allowed to call internal specialist agents or raw MCP tools directly.** A partner app may call the front-door `support-assistant`, or a curated read-only MCP tool (`get_order`), but must receive an immediate `HTTP 403` if it tries to invoke `order-ops-specialist` directly or call administrative MCP tools.
 3. **They require contractual LLM token quotas and billing attribution.** If a Bronze-tier partner is contracted for 10,000 Gemini tokens per minute, the gateway must parse Server-Sent Events (SSE) token usage in flight, deduct the exact prompt + candidate tokens consumed, and reject subsequent calls with `HTTP 429` once the budget is exhausted—*before* invoking Vertex AI.
 
 This section explains **exactly how Apigee X works in Esmeralda** from network plumbing down to XML policies, JavaScript callouts, SSE token extraction, and how it hands off seamlessly to **GEAP Agent Identity** and the **Central Agent Gateway**.
@@ -26,13 +26,13 @@ Before diving into the proxy bundles, it is important to see how **Apigee X**, *
 | :--- | :--- | :--- | :--- |
 | **1. Apigee X** (`partner.esmeralda.internal`, served on the entry point VIP) | **North–South (External / Partner Ingress)** | **Commercial & Partner API Management** | • Verifies partner API Keys / OAuth tokens (`VerifyAPIKey`) against tiered **API Products** (`bronze`, `silver`, `gold`)<br>• Enforces **agent & MCP tool exposure allowlists** (`kvm-partner-agents`, `kvm-partner-mcp`)<br>• Enforces per-partner **LLM Token Quotas** (`<LLMTokenQuota>` `EnforceOnly` + `CountOnly` → `HTTP 429`)<br>• Emits per-partner **Monetization & Token Analytics** (`DataCapture` + `PostClientFlow` `MessageLogging`) |
 | **2. GEAP Agent Identity & Auth Manager** (`agents.global.org-<ORG>.system.id.goog`) | **End-to-End Cryptographic Identity** | **Workload & Delegated Human Identity** | • Assigns each Reasoning Engine a unique X.509 **SPIFFE ID (`principal://`)**<br>• Brokers **3-Legged OAuth (3LO)** end-user tokens (`X-Esmeralda-User-Token`) so downstream MCP tools can verify which human user authorized the call (`esmeralda.mcp_authz`) |
-| **3. GEAP Central Agent Gateway** (Google-managed; PSC attachment `agw-egress-na-<env>`) | **East–West (Internal Agent Egress)** | **Zero-Trust Runtime Policy Enforcement** | • Enforces **Agent Registry** destination allowlists<br>• Enforces per-target **IAP `roles/iap.egressor`** policies on each Agent Registry entry: only `cx-mortgage-orchestrator` is listed on `ai-coe-mortgage-specialist`, and only `ai-coe-mortgage-specialist` on the MCP servers (A2A calls through the generic Vertex AI endpoint are a known gap, see [Security & IAM](../1-platform-foundations/03-security-iam-and-telemetry.md#4-three-identity-delegation-per-target-spiffe-governance))<br>• Runs optional **Model Armor** on unary MCP tool calls (the **Semantic Governance (NLC)** manifest is [not enforced yet](../3-agentops-and-lifecycle/04-capability-based-governance.md#4-stopping-the-confused-deputy-what-is-enforced-today-and-the-semantic-governance-nlc-manifest)) |
+| **3. GEAP Central Agent Gateway** (Google-managed; PSC attachment `agw-egress-na-<env>`) | **East–West (Internal Agent Egress)** | **Zero-Trust Runtime Policy Enforcement** | • Enforces **Agent Registry** destination allowlists<br>• Enforces per-target **IAP `roles/iap.egressor`** policies on each Agent Registry entry: only `support-assistant` is listed on `order-ops-specialist`, and only `order-ops-specialist` on the MCP servers (A2A calls through the generic Vertex AI endpoint are a known gap, see [Security & IAM](../1-platform-foundations/03-security-iam-and-telemetry.md#4-three-identity-delegation-per-target-spiffe-governance))<br>• Runs optional **Model Armor** on unary MCP tool calls (the **Semantic Governance (NLC)** manifest is [not enforced yet](../3-agentops-and-lifecycle/04-capability-based-governance.md#4-stopping-the-confused-deputy-what-is-enforced-today-and-the-semantic-governance-nlc-manifest)) |
 
 ---
 
 ## 2. End-to-End Architecture & Packet Flow
 
-When an external partner app calls `https://partner.esmeralda.internal/partner/v1/agents/cx-mortgage-orchestrator:streamQuery`, the request traverses both the **North–South Apigee X front door** and the **East–West GEAP Agent Identity + Central Agent Gateway loop**:
+When an external partner app calls `https://partner.esmeralda.internal/partner/v1/agents/support-assistant:streamQuery`, the request traverses both the **North–South Apigee X front door** and the **East–West GEAP Agent Identity + Central Agent Gateway loop**:
 
 ```mermaid
 sequenceDiagram
@@ -40,25 +40,25 @@ sequenceDiagram
     participant Partner as External Partner App
     participant EP as Entrypoint HTTPS ALB<br/>(partner.esmeralda.internal)
     participant Apigee as Apigee X Runtime<br/>(partner-agents proxy)
-    participant Orch as cx-mortgage-orchestrator<br/>(SPIFFE Identity #1)
+    participant Orch as support-assistant<br/>(SPIFFE Identity #1)
     participant AGW as Central Agent Gateway<br/>(per-target IAP + Model Armor, optional)
-    participant Spec as ai-coe-mortgage-specialist<br/>(SPIFFE Identity #2 + 3LO)
-    participant MCP as Cloud Run MCP Servers<br/>(DMS, Income, Email)
+    participant Spec as order-ops-specialist<br/>(SPIFFE Identity #2 + 3LO)
+    participant MCP as Cloud Run MCP Servers<br/>(orders, customers, refunds)
 
-    Partner->>EP: POST /partner/v1/agents/cx-mortgage-orchestrator:streamQuery<br/>(x-api-key + X-Esmeralda-User-Token)
+    Partner->>EP: POST /partner/v1/agents/support-assistant:streamQuery<br/>(x-api-key + X-Esmeralda-User-Token)
     EP->>Apigee: Route via PSC NEG (neg-apigee-psc-<env>)
     Note over Apigee: 1. VAK-Partner-Key (401 if invalid)<br/>2. KVM-Get-Agent-Config + JS-Validate-Agent (403 if not orchestrator)<br/>3. FC-Token-Quota-Enforce (429 if token quota exhausted)<br/>4. JS-Rewrite-Target-Path + mint GoogleAccessToken (sa-esmeralda-apigee-proxy)
     Apigee->>Orch: POST /v1beta1/.../reasoningEngines/<id>:streamQuery?alt=sse
     Note over Orch: Attests SPIFFE Identity #1 (principal://...)
-    Orch->>AGW: A2A Task to ai-coe-mortgage-specialist.esmeralda.internal
+    Orch->>AGW: A2A Task to order-ops-specialist.esmeralda.internal
     Note over AGW: Verify SPIFFE Identity #1 holds roles/iap.egressor on Specialist
     AGW->>Spec: Route via Entrypoint direct PSC NEG
     Note over Spec: Attests SPIFFE Identity #2 + Auth Manager 3LO user claims
-    Spec->>AGW: MCP tool calls (verify_applicant, search_documents)
+    Spec->>AGW: MCP tool calls (get_order, check_refund_eligibility)
     Note over AGW: Verify SPIFFE Identity #2 holds roles/iap.egressor on each MCP server<br/>(+ Model Armor on tools/call when enabled)
     AGW->>MCP: Forward with verified identity + 3LO user claims
-    MCP-->>Spec: Verified financial records ($185,000/yr)
-    Spec-->>Orch: Underwriting assessment
+    MCP-->>Spec: Order ORD-2026-4102 details + refund eligibility
+    Spec-->>Orch: Order status summary
     Orch-->>Apigee: SSE Stream chunks + usageMetadata token counts
     Note over Apigee: 5. EventFlow + extract-tokens.js parses prompt/candidate/total tokens<br/>6. LTQ-count deducts tokens from partner product quota<br/>7. PostClientFlow logs ML-interaction JSON to Cloud Logging + Analytics
     Apigee-->>EP: Governed SSE Stream
@@ -116,7 +116,7 @@ Before any partner can call an agent or MCP tool, they must subscribe to an **Ap
 | API Product | Proxies Bound | Quota Attribute (`llm_token_quota`) | Purpose |
 | :--- | :--- | :--- | :--- |
 | **`agent-partner-bronze-<env>`** | `partner-agents` | `10000/minute` (configurable; `50/minute` in quota exhaustion tests) | Entry-level partner tier for B2B orchestrator queries. |
-| **`agent-partner-silver-<env>`** | `partner-agents` | `100000/minute` | Mid-tier partner product for high-volume brokerage portals. |
+| **`agent-partner-silver-<env>`** | `partner-agents` | `100000/minute` | Mid-tier partner product for high-volume marketplace integrations. |
 | **`agent-partner-gold-<env>`** | `partner-agents` | `1000000/minute` | Enterprise partner tier. |
 | **`mcp-partner-tools-<env>`** | `partner-mcp` | Standard request quota | Partner access to curated MCP tool endpoints (`/partner/v1/mcp/<service>`). |
 
@@ -157,8 +157,8 @@ flowchart TD
     end
 
     P1 --> P2 --> P3 --> P4
-    P4 -- "No (e.g. ai-coe-mortgage-specialist)" --> P4_DENY
-    P4 -- "Yes (cx-mortgage-orchestrator)" --> P5
+    P4 -- "No (e.g. order-ops-specialist)" --> P4_DENY
+    P4 -- "Yes (support-assistant)" --> P5
     P5 -- "Bucket exhausted" --> P5_DENY
     P5 -- "Within budget" --> P6 --> T1
     T1 --> R1 --> R2 --> R3 --> R4
@@ -166,7 +166,7 @@ flowchart TD
 
 #### Key Implementation Details in `partner-agents`:
 1. **Blocking Direct Access to Internal Specialists (`KVM-Get-Agent-Config` + `JS-Validate-Agent`):**
-   The Terraform module [`infrastructure/modules/5-workloads/apigee/partner-agents/`](../../../infrastructure/modules/5-workloads/apigee/partner-agents/main.tf) populates an encrypted environment KeyValueMap (`kvm-partner-agents`) with `allowed_agents = "cx-mortgage-orchestrator"` and `orchestrator_engine_id = "<numeric-id>"`. When a partner requests `/partner/v1/agents/ai-coe-mortgage-specialist:streamQuery`, `validate-agent.js` sets `agent.validation.Allowed = false` and `RF-Agent-Forbidden` immediately returns `HTTP 403 Forbidden`.
+   The Terraform module [`infrastructure/modules/5-workloads/apigee/partner-agents/`](../../../infrastructure/modules/5-workloads/apigee/partner-agents/main.tf) populates an encrypted environment KeyValueMap (`kvm-partner-agents`) with `allowed_agents = "support-assistant"` and `orchestrator_engine_id = "<numeric-id>"`. When a partner requests `/partner/v1/agents/order-ops-specialist:streamQuery`, `validate-agent.js` sets `agent.validation.Allowed = false` and `RF-Agent-Forbidden` immediately returns `HTTP 403 Forbidden`.
 2. **Dynamic Vertex AI Reasoning Engine Target Rewriting (`JS-Rewrite-Target-Path`):**
    In Apigee X, `<HTTPTargetConnection><URL>` does not interpolate arbitrary path variables inside the XML tag. Instead, `rewrite-target-path.js` runs in the Target Preflow, disables default path suffix copying (`context.setVariable("target.copy.pathsuffix", false)`), and rewrites `target.url` to the exact Vertex AI Reasoning Engine endpoint (`https://us-central1-aiplatform.googleapis.com/v1beta1/projects/<project>/locations/us-central1/reasoningEngines/<engine_id>:streamQuery?alt=sse`).
 3. **Two-Phase `<LLMTokenQuota>` Enforcement (`EnforceOnly` + `CountOnly`):**
@@ -177,11 +177,11 @@ flowchart TD
 
 ### 5.2 Proxy 2: `partner-mcp` (`apps/apigee/proxies/partner-mcp/`)
 
-Exposes the MCP servers listed as partner-exposed in the module catalog (by default `income-verification` and `corporate-email`) at `/partner/v1/mcp/{service}/mcp` for external partner agents:
+Exposes the MCP servers listed as partner-exposed in the module catalog (by default `orders` and `notifications`) at `/partner/v1/mcp/{service}/mcp` for external partner agents:
 
 1. **API Key Verification (`VAK-Verify-Partner-Key`):** verifies the partner's API key and loads the API product's `allowed_mcp_tools` attribute.
-2. **Service allowlist (`KVM-Get-MCP-Config` + `JS-Enforce-Tool-Scope`):** reads `allowed_mcp_services` and `apex_domain` from `kvm-partner-mcp`. A path whose service is not in the allowlist (an internal agent host, `legacy-dms`, or anything else behind the entry point) stops at `RF-Not-Found` (`HTTP 404`) and is never routed.
-3. **JSON-RPC tool scope (`JS-Enforce-Tool-Scope` + `RF-Tool-Forbidden`):** parses the JSON-RPC 2.0 body; for `tools/call`, `params.name` must be in the product's `allowed_mcp_tools` (`<tool>`, `<service>:<tool>` or `*`), otherwise `HTTP 403`. Discovery (`initialize`, `tools/list`) is always allowed. The products list the real tools of the exposed servers: `verify_applicant` (`income-verification`), `read_email` and, on the premium product, `send_email` (`corporate-email`).
+2. **Service allowlist (`KVM-Get-MCP-Config` + `JS-Enforce-Tool-Scope`):** reads `allowed_mcp_services` and `apex_domain` from `kvm-partner-mcp`. A path whose service is not in the allowlist (an internal agent host, `customers`, or anything else behind the entry point) stops at `RF-Not-Found` (`HTTP 404`) and is never routed.
+3. **JSON-RPC tool scope (`JS-Enforce-Tool-Scope` + `RF-Tool-Forbidden`):** parses the JSON-RPC 2.0 body; for `tools/call`, `params.name` must be in the product's `allowed_mcp_tools` (`<tool>`, `<service>:<tool>` or `*`), otherwise `HTTP 403`. Discovery (`initialize`, `tools/list`) is always allowed. The products list the real tools of the exposed servers: `get_order` (`orders`) and `list_notifications` (`notifications`), plus `get_shipment_status` and `send_customer_update` on the premium product.
 4. **Southbound path to the entry point (`targets/default.xml` + `AM-set-target-host`):** the MCP servers only accept traffic from internal load balancers, so the proxy reaches them through the internal entry point like any agent. The `partner-mcp` unit publishes the entry point forwarding rule to Apigee with a **PSC service attachment** (`sa-esmeralda-entrypoint-apigee-<env>`, own PSC NAT subnet) and an **Apigee endpoint attachment**; the target server `ts-esmeralda-mcp` points at `apigee-southbound.<domain>` (a name covered by the entry point certificate that a private zone of the Shared VPC, DNS-peered to the Apigee organization, resolves to the endpoint attachment IP) and trusts the internal Root CA (keystore `ks-esmeralda-internal-ca`), with strict TLS (`enforce`, hostname verification). `AM-set-target-host` sets `target.header.host` to `<service>.<domain>` (with a target server, Apigee ignores a plain `Host` header) and the request goes to `/mcp` with a Google ID token of the proxy service account (`<GoogleIDToken>` with audience `https://<service>.<domain>`, the Cloud Run custom audience). The proxy service account is the catalog caller `apigee-partner-mcp`, so it gets `roles/run.invoker` on the exposed servers only where `partner_access = "apigee"`.
 
 ---
@@ -214,7 +214,7 @@ A MessageLogging template can't compute values, omit empty fields or add numbers
   "timestamp": "2026-11-09T02:13:22.123Z",
   "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
   "caller": {"principal": "principal://agents.global.org-<ORG_ID>.system.id.goog/resources/aiplatform/projects/<PROJECT_NUMBER>/locations/<REGION>/reasoningEngines/<ENGINE_ID>", "verified": true},
-  "workload": {"name": "cx-mortgage-orchestrator", "runtime": "agent_engine", "cloud": "gcp"},
+  "workload": {"name": "support-assistant", "runtime": "agent_engine", "cloud": "gcp"},
   "gen_ai": {
     "system": "gcp.vertex_ai",
     "operation.name": "generate_content",
@@ -244,7 +244,7 @@ The partner proxies govern traffic **into** the platform. The `llm-gateway` prox
 ```mermaid
 sequenceDiagram
     autonumber
-    participant Agent as cx-mortgage-orchestrator<br/>(google-genai via esmeralda.models)
+    participant Agent as support-assistant<br/>(google-genai via esmeralda.models)
     participant AGW as Central Agent Gateway
     participant EP as Entrypoint HTTPS ALB<br/>(apigee.esmeralda.internal)
     participant Apigee as Apigee X Runtime<br/>(llm-gateway proxy)
@@ -253,7 +253,7 @@ sequenceDiagram
     Agent->>AGW: POST /llm/v1beta1/projects/<p>/locations/global/publishers/google/models/gemini-2.5-flash:streamGenerateContent?alt=sse<br/>Authorization: Bearer <unbound Agent Identity ID token, aud https://apigee.esmeralda.internal><br/>traceparent
     AGW->>EP: Registered destination (catalog llm-gateway target, roles/iap.egressor for the agents)
     EP->>Apigee: Route via PSC NEG
-    Note over Apigee: 1. KVM-Get-LLM-Gateway-Config (kvm-llm-gateway)<br/>2. DJ-Decode-Caller-Token + JS-Select-Token-Issuer: trusted issuer and JWKS<br/>3. VJ-Verify-Caller-Token: VerifyJWT, signature, issuer, audience (401)<br/>4. JS-Authorize-LLM-Call: caller, path, project, location, model (403 / 404)<br/>5. LTQ-enforce: LLMTokenQuota per verified caller (429)<br/>6. AM-Strip-Caller-Credentials: the ID token stops here
+    Note over Apigee: 1. KVM-Get-LLM-Gateway-Config (kvm-llm-gateway)<br/>2. DJ-Decode-Caller-Token + JS-Select-Token-Issuer: trusted issuer and JWKS<br/>3. VJ-Verify-Caller-Token: VerifyJWT, signature, issuer, audience (401)<br/>4. JS-Authorize-LLM-Call: caller, path, project, location, model (403 / 404)<br/>4b. JS-Validate-Run-Origin: agent factory run origin headers (flag, or 403 in enforce)<br/>5. LTQ-enforce: LLMTokenQuota per verified caller (429)<br/>6. AM-Strip-Caller-Credentials: the ID token stops here
     Apigee->>Vertex: Same Vertex AI path, GoogleAccessToken (proxy service account)
     Vertex-->>Apigee: SSE chunks with usageMetadata
     Note over Apigee: 7. EventFlow: JS-extract-tokens per chunk<br/>8. Final chunk: LTQ-count, DC-capture-llm-metrics, JS-Usage-Context<br/>9. PostClientFlow: ML-interaction (esmeralda.usage llm.call)
@@ -282,8 +282,8 @@ llm-gateway:
   deploy: { managed: false, endpoint: "https://apigee.{domain}/llm" }
   gateway: apigee
   callers:
-    cx-mortgage-orchestrator: {}
-    ai-coe-mortgage-specialist: {}
+    support-assistant: {}
+    order-ops-specialist: {}
 ```
 
 It compiles into an Agent Registry endpoint entry for `apigee.<domain>` with a `roles/iap.egressor` policy listing the two agents' principals (the `iap-egress` unit), and the same callers are the proxy's `allowed_callers` (the `llm-gateway` unit reads them from `catalog_iap_egress`). An agent missing from `callers` is stopped by the Agent Gateway (403) before Apigee, and by the proxy if it got there. `make test-guards` fails when the target and the capability disagree in an environment.
@@ -308,10 +308,29 @@ An agent's Agent Identity ID token is signed by its trust domain on Security Tok
 | `allowed_locations` | the env region and `global` |
 | `allowed_models` | `gemini-*` |
 | `quota_limit`, `quota_timeunit` | tokens per caller per interval (default 1,000,000 per minute) |
+| `caller_teams` | agent factory callers only: `<service account>=<paying team>/<cost centre>\|<cost centre>/<owner team>`, from the catalog `principal_teams` rows of the factory service accounts (`none` without the factory) |
+| `run_origin_mode` | `off` \| `flag` \| `enforce`, from `attribution.run_origin` in `env.yaml` (dev: `flag`, prd: `off`) |
 
 The southbound host is derived from the **allowed** location only (`global` → `aiplatform.googleapis.com`, otherwise `<location>-aiplatform.googleapis.com`), so a caller can't steer the proxy to another host. Only `generateContent`, `streamGenerateContent` and `countTokens` on `publishers/google/models/*` are served. The proxy calls Vertex AI with its own access token, so the module grants the proxy service account `roles/aiplatform.user` on the allowed projects.
 
 `streamGenerateContent` is routed to a dedicated SSE target (`response.streaming.enabled`, `EventFlow`): tokens are read per event and metered on the final chunk (`finishReason`), and the stream is never buffered.
+
+#### Agent factory run origin headers
+
+Agent factory callers (the [Scion integration](../5-integrations/scion-factory.md#run-origin-and-chargeback)'s service accounts, listed in `caller_teams`) send the run they belong to with each model call. `JS-Validate-Run-Origin` runs right after `JS-Authorize-LLM-Call`; every other caller is exempt:
+
+| Header | Usage record field | Check |
+| :--- | :--- | :--- |
+| `X-Esmeralda-Billed-Team` | `billing.team` | must equal the paying team of the verified service account (`payer_missing`, `payer_mismatch`); the recorded team always comes from the service account, never from the header |
+| `X-Esmeralda-Cost-Center` | `billing.cost_center` | one of that team's cost centres (`cost_center_invalid`); absent: the team default, `billing.cost_center_defaulted = true` |
+| `X-Esmeralda-Run`, `X-Esmeralda-Root-Run` | `run.run`, `run.root_run` | at least one present (`run_missing`); ids `[A-Za-z0-9][A-Za-z0-9._:-]{0,127}` |
+| `X-Esmeralda-Parent-Run`, `X-Esmeralda-Scion-Project` | `run.parent_run`, `run.scion_project` | same id format |
+| `X-Esmeralda-Origin` | `run.origin` | `ui`, `cli`, `api`, `schedule`, `trigger` or `trigger:<source>` |
+| `X-Esmeralda-Initiated-By` | `run.initiated_by` | up to 256 characters, no control characters |
+| `X-Esmeralda-Agent` | `run.agent` | must equal the calling workload (`caller_workloads`) (`agent_mismatch`) |
+| `X-Esmeralda-Issue` | `run.issue` | `[A-Za-z0-9][A-Za-z0-9._:/#-]{0,127}` |
+
+A malformed value is never recorded (`attribution_malformed`). `run_origin_mode` decides what a failed check does: `flag` lets the call through and records `billing.status = rejected_would_be` with `billing.reason`; `enforce` refuses it (`RF-Run-Origin-Rejected`, `403 {"error":"run_origin_rejected","reason":...}`, before the token quota); `off` checks nothing. A call that passes is recorded with `billing.status = catalog_checked`. In every mode a factory caller's record also carries `caller.team` (its paying team) and `workload.team` (the agent's owner team), and the run id becomes `gen_ai.conversation.id`. `AM-Strip-Caller-Credentials` removes all `X-Esmeralda-*` run headers, so none of them reaches Vertex AI.
 
 ---
 
@@ -373,12 +392,12 @@ ESMERALDA_TEST_QUOTA_EXHAUSTION=1 uv run esmeralda verify --env dev --partner
 `uv run esmeralda verify --env dev --partner` resolves the test VM, the internal CA and the partner key (`ESMERALDA_PARTNER_API_KEY`, else the `apigee/products` consumer key secret) and executes the live probes from the private test VM against `https://partner.esmeralda.internal` (the entry point VIP, layer-2 output `entrypoint_address`). When Apigee is not deployed in the environment there is nothing to probe; the proxy bundles are checked offline by `make test-apigee`:
 
 1. **Probe 1 (`HTTP 401`):** Unauthenticated partner request (no `x-api-key`) is rejected by `VAK-Partner-Key`.
-2. **Probe 2 (`HTTP 403`):** Partner request with a valid API key attempting to call internal specialist `/partner/v1/agents/ai-coe-mortgage-specialist:streamQuery` is blocked by `JS-Validate-Agent`.
-3. **Probe 3 (`HTTP 403`):** Partner request attempting to invoke an unallowlisted MCP tool via `/partner/v1/mcp/income-verification` is blocked by `JS-Validate-MCP-Tool`.
-4. **Probe 4 (`HTTP 200`):** Partner request to `/partner/v1/agents/cx-mortgage-orchestrator:streamQuery` streams Julian Sterling's underwriting response end-to-end (Apigee X → `cx-mortgage-orchestrator` → GEAP Agent Identity → Central Agent Gateway → `ai-coe-mortgage-specialist` → MCP servers) and records token metrics.
+2. **Probe 2 (`HTTP 403`):** Partner request with a valid API key attempting to call internal specialist `/partner/v1/agents/order-ops-specialist:streamQuery` is blocked by `JS-Validate-Agent`.
+3. **Probe 3 (`HTTP 403`):** Partner request attempting to invoke an unallowlisted MCP tool via `/partner/v1/mcp/orders` is blocked by `JS-Validate-MCP-Tool`.
+4. **Probe 4 (`HTTP 200`):** Partner request to `/partner/v1/agents/support-assistant:streamQuery` streams Garimpo's order support response end-to-end (Apigee X → `support-assistant` → GEAP Agent Identity → Central Agent Gateway → `order-ops-specialist` → MCP servers) and records token metrics.
 5. **Probe 5 (`HTTP 429`):** Repeated partner calls exhaust the `llm_token_quota` budget on the product and are rejected with `HTTP 429 Too Many Requests` before reaching Vertex AI.
-6. **Probe 6 (`HTTP 200`):** MCP `tools/list` on `/partner/v1/mcp/income-verification/mcp` returns the server's tools (`verify_applicant`) through the southbound path.
-7. **Probe 7 (`HTTP 200`):** an allowed MCP `tools/call` (`verify_applicant` for Julian Sterling) is answered by `income-verification`.
+6. **Probe 6 (`HTTP 200`):** MCP `tools/list` on `/partner/v1/mcp/orders/mcp` returns the server's tools (`get_order`) through the southbound path.
+7. **Probe 7 (`HTTP 200`):** an allowed MCP `tools/call` (`get_order` for `ORD-2026-4102`) is answered by `orders`.
 
 The probes are defined once, in the partner scenario catalog [`tests/partner/scenarios.py`](../../../tests/partner/scenarios.py) (every scenario with a `probe` number), and sent from the VM by [`tests/partner/probe.py`](../../../tests/partner/probe.py) (stdlib Python, no packages to install). Probe 5 only runs with `ESMERALDA_TEST_QUOTA_EXHAUSTION=1`.
 
@@ -403,19 +422,19 @@ The traffic mix is the same scenario catalog as the conformance probes: one weig
 | `agents-no-key`, `agents-invalid-key`, `mcp-no-key` | `partner-agents`, `partner-mcp` | `401` | `VerifyAPIKey` faults in error code analysis |
 | `agents-specialist-card-blocked`, `agents-specialist-stream-blocked` | `partner-agents` | `403`/`404` | `RF-Agent-Not-Allowed`: internal specialists are never exposed |
 | `mcp-restricted-tool-call` | `partner-mcp` | `403` | `RF-Tool-Forbidden`: tool scope enforced at the gateway |
-| `mcp-tools-list` | `partner-mcp` | `200` + `verify_applicant` | MCP discovery through the southbound path to the entry point |
-| `mcp-tools-call-allowed` | `partner-mcp` | `200` + "Sterling" | An allowed tool (`verify_applicant`) answered by `income-verification` |
-| `orchestrator-income`, `orchestrator-employment`, `orchestrator-household` | `partner-agents` | `200` + "Sterling" | SSE answers, time to first event and stream total, token counts |
+| `mcp-tools-list` | `partner-mcp` | `200` + `get_order` | MCP discovery through the southbound path to the entry point |
+| `mcp-tools-call-allowed` | `partner-mcp` | `200` + `ORD-2026-4102` | An allowed tool (`get_order`) answered by `orders` |
+| `orchestrator-order-status`, `orchestrator-shipment`, `orchestrator-return-policy` | `partner-agents` | `200` | SSE answers, time to first event and stream total, token counts |
 | `orchestrator-quota-exhaustion` (opt-in) | `partner-agents` | `429` | `LLMTokenQuota` rejections once the product budget is spent |
 
 Each simulated user sends a synthetic end-user id (`x-esmeralda-partner-user` header and `user_id` in the query body), a W3C `traceparent` (logged by `ML-interaction`), and an `x-esmeralda-load-run` header with the run id. Keep the load small: the specialist runs a single instance and an answer takes about 25 seconds.
 
 **What to show in the Google Cloud console during a run** (Apigee, environment `esmeralda-<env>`):
 
-1. **Proxy development → API proxies → `partner-agents` → Debug:** start a debug session, then open a `200` transaction to walk through `VAK-Verify-Partner-Key`, `LTQ-enforce`, the `sse` target and the EventFlow token extraction, and a `403` transaction that stops at `RF-Agent-Not-Allowed`. On `partner-mcp`, a `403` transaction stops at `RF-Tool-Forbidden`, and a `200` one (`tools/list` or `verify_applicant`) shows `KVM-Get-MCP-Config`, `JS-Enforce-Tool-Scope`, then `AM-set-target-host` and the call to the `ts-esmeralda-mcp` target server.
+1. **Proxy development → API proxies → `partner-agents` → Debug:** start a debug session, then open a `200` transaction to walk through `VAK-Verify-Partner-Key`, `LTQ-enforce`, the `sse` target and the EventFlow token extraction, and a `403` transaction that stops at `RF-Agent-Not-Allowed`. On `partner-mcp`, a `403` transaction stops at `RF-Tool-Forbidden`, and a `200` one (`tools/list` or `get_order`) shows `KVM-Get-MCP-Config`, `JS-Enforce-Tool-Scope`, then `AM-set-target-host` and the call to the `ts-esmeralda-mcp` target server.
 2. **Analytics → API metrics → API proxy performance:** traffic and latency per proxy (`partner-agents`, `partner-mcp`). **Error code analysis** splits the expected `401`/`403` from real errors. On pay-as-you-go organizations these dashboards need the environment's Analytics add-on: set `governance.apigee.enable_analytics = true` in `env.yaml` (on in dev, off in prd; it adds a per-call cost) and apply `apigee/platform`. Data appears after several minutes; Debug works without the add-on.
 3. **Analytics → Developer metrics → Developer apps:** traffic attributed to the `partner-smoke-test` app.
-4. **Distribution → API products → `esmeralda-partner-standard`:** the `allowed_mcp_tools` (`verify_applicant`, `read_email`) and LLM token quota attributes the gateway enforces.
+4. **Distribution → API products → `esmeralda-partner-standard`:** the `allowed_mcp_tools` (`get_order`, `list_notifications`) and LLM token quota attributes the gateway enforces.
 5. **Management → Environments → `esmeralda-<env>` → Target servers:** `ts-esmeralda-mcp` (host `apigee-southbound.<domain>`, TLS with the internal CA truststore); **Management → Endpoint attachments** shows `ea-esmeralda-mcp-<env>` connected to the entry point service attachment, and **Management → DNS peering** the zone `dz-esmeralda-mcp-<env>`.
 6. **Logging → Logs Explorer:** log `esmeralda-apigee-interactions` in the gateway project (`logName="projects/<gateway-project>/logs/esmeralda-apigee-interactions"`), one `esmeralda.usage` record per partner call of both proxies with the verified caller (`caller.principal`, never the API key), the target workload, the MCP tool, the outcome and token counts. `ML-interaction` writes with the proxy runtime service account (`roles/logging.logWriter`); its message template uses single-quoted literals (`{firstnonnull(usage.latency_ms,'0')}`), because a double-quoted literal makes the JSON payload invalid and Cloud Logging drops the entry. In BigQuery, the records land in `esmeralda_usage_<env>` and feed `vw_partner_apigee_chargeback` (partner chargeback by verified partner team) and `vw_usage_billable`.
 

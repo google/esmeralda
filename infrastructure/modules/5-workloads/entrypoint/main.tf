@@ -16,7 +16,7 @@
 # ====================================================================
 
 locals {
-  # host_rules keys: host label ("legacy-dms") or FQDN ("legacy-dms.<domain>"); normalized to labels.
+  # host_rules keys: host label ("orders") or FQDN ("orders.<domain>"); normalized to labels.
   # The apex (<domain>) is kept as it is.
   rules = {
     for host, backend in var.host_rules :

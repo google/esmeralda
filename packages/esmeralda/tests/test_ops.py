@@ -196,7 +196,7 @@ locals {
   gateways = {
     enabled    = ["envoy"]
     default    = "direct"
-    host_rules = { "legacy-dms" = "envoy" } # moved
+    host_rules = { "knowledge-base" = "envoy" } # moved
   }
 }
 """
@@ -204,10 +204,10 @@ locals {
 UNITS = [
     "layer-1-projects",
     "layer-2-networking",
-    "layer-5-workloads/agents/cx-mortgage-orchestrator",
+    "layer-5-workloads/agents/support-assistant",
     "layer-5-workloads/entrypoint",
     "layer-5-workloads/gateways/direct",
-    "layer-5-workloads/services/legacy-dms",
+    "layer-5-workloads/services/knowledge-base",
     "layer-5-workloads/test-vm",
 ]
 
@@ -224,18 +224,18 @@ def _state(outputs: dict, resources: int = 1, sensitive: tuple = ()) -> dict:
 STATES = {
     "layer-1-projects": _state({"cx_agents_project_id": "demo-cx", "project_suffix": "ab12"}, 3),
     "layer-2-networking": _state({"entrypoint_address": "10.0.1.3", "entrypoint_domain": "example.internal"}, 5),
-    "layer-5-workloads/agents/cx-mortgage-orchestrator": _state(
+    "layer-5-workloads/agents/support-assistant": _state(
         {"engine_id": ENGINE, "endpoint_url": "https://x/" + ENGINE, "token": "s3cret"}, 4, sensitive=("token",)
     ),
     "layer-5-workloads/entrypoint": _state({"ip_address": "10.0.1.3", "routing": {"default": "direct"}}, 3),
     "layer-5-workloads/gateways/direct": _state(
         {
             "backend_service_id": None,
-            "routes": {"legacy-dms": {"host": "legacy-dms.example.internal", "probe": "mcp"}},
+            "routes": {"knowledge-base": {"host": "knowledge-base.example.internal", "probe": "mcp"}},
         },
         7,
     ),
-    "layer-5-workloads/services/legacy-dms": _state({"service_uri": "https://legacy-dms.run.app", "pem": "x" * 500}),
+    "layer-5-workloads/services/knowledge-base": _state({"service_uri": "https://knowledge-base.run.app", "pem": "x" * 500}),
     # test-vm: no state file -> not deployed
 }
 
@@ -255,9 +255,9 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         path = live / ".local_states" / "dev" / unit / "terraform.tfstate"
         path.parent.mkdir(parents=True)
         path.write_text(json.dumps(state))
-    agent = tmp_path / "apps" / "agents" / "cx-mortgage-orchestrator"
+    agent = tmp_path / "apps" / "agents" / "support-assistant"
     agent.mkdir(parents=True)
-    (agent / "agent.yaml").write_text("name: cx-mortgage-orchestrator\nframework: google-adk\n")
+    (agent / "agent.yaml").write_text("name: support-assistant\nframework: google-adk\n")
     doc = tmp_path / contracts.GATEWAY_DOC
     doc.parent.mkdir(parents=True)
     doc.write_text(
@@ -312,7 +312,7 @@ def test_gateways_block(checkout):
     assert repo.gateways_block(checkout, "dev") == {
         "enabled": ["envoy"],
         "default": "direct",
-        "host_rules": {"legacy-dms": "envoy"},
+        "host_rules": {"knowledge-base": "envoy"},
     }
 
 
@@ -362,6 +362,40 @@ locals {
     assert infra.unit_enabled(checkout, "dev", "layer-5-workloads/apigee/capabilities/cross-cloud") is True
     assert infra.unit_enabled(checkout, "dev", "layer-5-workloads/apigee/capabilities/token-quota") is False
 
+
+def test_factory_hub_unit_follows_the_integrations_toggle(checkout):
+    """factories/scion-hub is enabled only with scion on, runtime vm and hub.vm.enabled (its exclude block)."""
+    env_yaml = checkout / "infrastructure/live/dev/env.yaml"
+    unit = "layer-5-workloads/factories/scion-hub"
+    block = """
+locals {
+  integrations = {
+    enabled = [%s]
+    scion = {
+      runtime = "%s"
+      hub = {
+        network_tag = "factory-hub" # vm = { enabled = true } in a comment is ignored
+        vm = {
+          enabled = %s
+          name    = "test"
+        }
+      }
+    }
+  }
+}
+"""
+    cases = [
+        (('"scion"', "vm", "true"), True),
+        (("", "vm", "true"), False),
+        (('"scion"', "gke", "true"), False),
+        (('"scion"', "vm", "false"), False),
+    ]
+    for args, expected in cases:
+        env_yaml.write_text(ENV_YAML + block % args)
+        assert infra.unit_enabled(checkout, "dev", unit) is expected, args
+    env_yaml.write_text(ENV_YAML)
+    assert repo.integrations_block(checkout, "dev") == {}
+    assert infra.unit_enabled(checkout, "dev", unit) is False
 
 # ---- Apigee capability units vs the real repository ----------------------------------------
 
@@ -536,7 +570,7 @@ def test_run_reports_missing_binary(checkout):
 
 
 def test_parse_state_drops_sensitive_and_counts_managed():
-    state = repo.parse_state("u", STATES["layer-5-workloads/agents/cx-mortgage-orchestrator"])
+    state = repo.parse_state("u", STATES["layer-5-workloads/agents/support-assistant"])
     assert state.deployed and state.resources == 4
     assert "token" not in state.outputs and state.sensitive == ["token"]
     empty = repo.parse_state("u", {"outputs": {}, "resources": []})
@@ -549,9 +583,9 @@ def test_status_summary(checkout):
     assert result["not_deployed"] == ["layer-5-workloads/test-vm"]
     assert result["projects"] == {"cx_agents": "demo-cx"}
     assert result["entry_point"] == {"ip": "10.0.1.3", "domain": "example.internal", "routing": {"default": "direct"}}
-    assert result["gateways"]["direct"]["routes"] == ["legacy-dms.example.internal (mcp)"]
-    assert result["agents"]["cx-mortgage-orchestrator"]["engine_id"] == ENGINE
-    assert result["mcp_services"] == {"legacy-dms": "https://legacy-dms.run.app"}
+    assert result["gateways"]["direct"]["routes"] == ["knowledge-base.example.internal (mcp)"]
+    assert result["agents"]["support-assistant"]["engine_id"] == ENGINE
+    assert result["mcp_services"] == {"knowledge-base": "https://knowledge-base.run.app"}
     assert "test_vm" not in result
     assert "s3cret" not in json.dumps(result)
 
@@ -594,9 +628,9 @@ def test_moved_unit_path_and_legacy_state_fallback(checkout):
 
 
 def test_status_of_one_unit_summarises_blobs(checkout):
-    result = infra.status(checkout, "dev", "layer-5-workloads/services/legacy-dms")
+    result = infra.status(checkout, "dev", "layer-5-workloads/services/knowledge-base")
     assert result["outputs"]["pem"] == "<str, 502 chars>"
-    assert result["outputs"]["service_uri"] == "https://legacy-dms.run.app"
+    assert result["outputs"]["service_uri"] == "https://knowledge-base.run.app"
 
 
 def test_list_units(checkout):
@@ -796,7 +830,7 @@ def test_agent_logs_with_gcloud_fallback(checkout, monkeypatch):
 
     monkeypatch.setattr(logs, "_client_available", lambda: False)
     monkeypatch.setattr(repo, "run", fake_run)
-    result = logs.agent_logs(checkout, "dev", "cx-mortgage-orchestrator", since="1h", limit=5)
+    result = logs.agent_logs(checkout, "dev", "support-assistant", since="1h", limit=5)
     assert seen["cmd"][:3] == ["gcloud", "logging", "read"] and "--project=demo-cx" in seen["cmd"]
     assert "--limit=50" in seen["cmd"]
     assert result["source"] == "gcloud" and result["engine"] == "123"
@@ -815,7 +849,7 @@ def test_agent_logs_unknown_agent(checkout):
 # ---- runtime --------------------------------------------------------------------------------
 
 GATEWAY_OUTPUT = """🔎 Probing 3 host(s) through the entry point 10.0.1.3 (*.example.internal) from test-vm-dev...
-  ✅ legacy-dms.example.internal                        mcp   HTTP 200
+  ✅ knowledge-base.example.internal                        mcp   HTTP 200
   ✅ specialist.example.internal                        a2a   HTTP 200 (DNS still resolves to 10.0.1.9)
   ❌ broken.example.internal                            mcp   HTTP 404  {"message":"no Route matched"}
 ❌ Some routes failed through the entry point (see above).
@@ -826,7 +860,7 @@ def test_parse_gateway_output():
     parsed = runtime.parse_gateway_output(GATEWAY_OUTPUT)
     assert parsed["entry_point"] == {"ip": "10.0.1.3", "domain": "example.internal"}
     assert parsed["hosts"] == [
-        {"host": "legacy-dms.example.internal", "probe": "mcp", "ok": True, "http": 200},
+        {"host": "knowledge-base.example.internal", "probe": "mcp", "ok": True, "http": 200},
         {"host": "specialist.example.internal", "probe": "a2a", "ok": True, "http": 200, "dns_stale": "10.0.1.9"},
         {
             "host": "broken.example.internal",
@@ -858,7 +892,7 @@ def test_query_agent_uses_engine_and_captures_report(checkout, monkeypatch):
         report.adk_event({"author": "root", "content": {"parts": [{"text": "Income verified."}]}})
 
     monkeypatch.setattr(q, "run", fake_run)
-    result = asyncio.run(runtime.query_agent(checkout, "dev", "cx-mortgage-orchestrator", "hi"))
+    result = asyncio.run(runtime.query_agent(checkout, "dev", "support-assistant", "hi"))
     assert seen["engine"] == ENGINE and seen["request"].message == "hi"
     assert result["passed"] is True and result["answer"] == "Income verified."
     assert result["tool_calls"] == ["lookup"] and result["agents"] == ["root"] and result["engine"] == "123"
@@ -871,7 +905,7 @@ def test_query_agent_failure_is_reported(checkout, monkeypatch):
         raise RuntimeError("HTTP 403 from https://x: denied")
 
     monkeypatch.setattr(q, "run", failing)
-    result = asyncio.run(runtime.query_agent(checkout, "dev", "cx-mortgage-orchestrator", "hi"))
+    result = asyncio.run(runtime.query_agent(checkout, "dev", "support-assistant", "hi"))
     assert result["passed"] is False and "permission denied" in result["errors"][0]
     with pytest.raises(OpsError, match="Unknown agent"):
         asyncio.run(runtime.query_agent(checkout, "dev", "nope", "hi"))
@@ -880,10 +914,10 @@ def test_query_agent_failure_is_reported(checkout, monkeypatch):
 def test_verify_a2a_context_two_turns_share_context_id_without_task_id(checkout, monkeypatch):
     from esmeralda import query as q
 
-    specialist = checkout / "apps" / "agents" / "ai-coe-mortgage-specialist"
+    specialist = checkout / "apps" / "agents" / "order-ops-specialist"
     specialist.mkdir(parents=True)
-    (specialist / "agent.yaml").write_text("name: ai-coe-mortgage-specialist\nframework: a2a\n")
-    specialist_unit = checkout / "infrastructure" / "live" / "dev" / "layer-5-workloads" / "agents" / "ai-coe-mortgage-specialist"
+    (specialist / "agent.yaml").write_text("name: order-ops-specialist\nframework: a2a\n")
+    specialist_unit = checkout / "infrastructure" / "live" / "dev" / "layer-5-workloads" / "agents" / "order-ops-specialist"
     specialist_unit.mkdir(parents=True)
     (specialist_unit / "terragrunt.hcl").write_text("")
     specialist_state = (
@@ -894,28 +928,28 @@ def test_verify_a2a_context_two_turns_share_context_id_without_task_id(checkout,
         / "dev"
         / "layer-5-workloads"
         / "agents"
-        / "ai-coe-mortgage-specialist"
+        / "order-ops-specialist"
         / "terraform.tfstate"
     )
     specialist_state.parent.mkdir(parents=True)
     specialist_state.write_text(json.dumps(_state({"engine_id": ENGINE}, 2)))
 
     requests = []
-    answers = ["Noted for Julian Sterling.", "The applicant is Julian Sterling ($900,000 purchase)."]
+    answers = ["Noted for order ORD-2026-4102.", "The order is ORD-2026-4102 (Camila Rocha)."]
 
     async def fake_run(config, request, report, *, url=None, engine=None):
         requests.append(request)
         report.adk_event({"author": "agent", "content": {"parts": [{"text": answers.pop(0)}]}})
 
     monkeypatch.setattr(q, "run", fake_run)
-    result = asyncio.run(runtime.verify_a2a_context(checkout, "dev", "ai-coe-mortgage-specialist"))
+    result = asyncio.run(runtime.verify_a2a_context(checkout, "dev", "order-ops-specialist"))
     assert result["passed"] is True
     assert len(requests) == 2
     assert requests[0].session_id == requests[1].session_id == result["context_id"]
 
-    # If turn 2 fails to recall the applicant name from turn 1, verify_a2a_context fails.
-    answers[:] = ["Noted.", "I do not know which applicant you mean."]
-    bad = asyncio.run(runtime.verify_a2a_context(checkout, "dev", "ai-coe-mortgage-specialist"))
+    # If turn 2 fails to recall the order ID from turn 1, verify_a2a_context fails.
+    answers[:] = ["Noted.", "I do not know which order you mean."]
+    bad = asyncio.run(runtime.verify_a2a_context(checkout, "dev", "order-ops-specialist"))
     assert bad["passed"] is False and any("did not recall" in err for err in bad["errors"])
 
 
@@ -926,7 +960,7 @@ def test_describe_contracts(checkout):
     result = contracts.describe_contracts(checkout)
     assert result["gateway_contract"] == "A gateway outputs `backend_service_id` and `routes`. See [`direct/outputs.tf`]."
     assert result["gateways_block"] == "`enabled`, `default`, `host_rules`."
-    assert result["envs"]["dev"]["host_rules"] == {"legacy-dms": "envoy"}
+    assert result["envs"]["dev"]["host_rules"] == {"knowledge-base": "envoy"}
     assert result["gateway_units"] == {"dev": ["direct"]}
     assert "max_instances: 1" in result["agent_card"]["contract"]
     assert "warnings" not in result["agent_card"]

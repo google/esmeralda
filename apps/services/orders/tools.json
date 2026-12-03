@@ -1,0 +1,55 @@
+{
+  "tools": [
+    {
+      "name": "get_order",
+      "description": "Look up full details for a Garimpo order by order ID.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "The unique order identifier (e.g. 'ORD-2026-4102')."
+          }
+        },
+        "required": [
+          "order_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_customer_orders",
+      "description": "List all Garimpo orders for a customer, sorted newest first.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "The customer identifier (e.g. 'CUST-1001')."
+          }
+        },
+        "required": [
+          "customer_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_shipment_status",
+      "description": "Get carrier tracking, last scan location, ETA, and delay status for an order.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "The unique order identifier (e.g. 'ORD-2026-4201')."
+          }
+        },
+        "required": [
+          "order_id"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

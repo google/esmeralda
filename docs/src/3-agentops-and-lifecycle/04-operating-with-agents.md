@@ -9,7 +9,7 @@ Building an enterprise multi-agent platform is only half the story. What happens
 
 Traditional infrastructure toolchains were designed for human eyes staring at a terminal window:
 * A raw `terragrunt plan` across 20 units dumps 4,000 lines of verbose HCL diffs—instantly exhausting an AI coding assistant's context window and hiding a dangerous `-/+ destroy and then create replacement` on a stateful database or Agent Connectivity Template.
-* A raw `gcloud logging read` command returns pages of nested JSON envelopes and duplicated stack traces when an operator just wants to know why `ai-coe-mortgage-specialist` returned an error two minutes ago.
+* A raw `gcloud logging read` command returns pages of nested JSON envelopes and duplicated stack traces when an operator just wants to know why `order-ops-specialist` returned an error two minutes ago.
 * Interactive prompts (`Are you sure you want to run 'terragrunt apply'? [y/N]`) hang automated CI pipelines and background agent tasks indefinitely.
 
 To make Day-2 operations fast, deterministic, and safe for both **human SREs** and **AI coding agents**, Esmeralda provides a unified operational engine in [`esmeralda.ops`](../../../packages/esmeralda/src/esmeralda/ops/__init__.py), exposed through three synchronized interfaces:
@@ -56,7 +56,11 @@ Every operational subcommand accepts `--repo PATH` (defaults to `$ESMERALDA_REPO
 | `esmeralda destroy --env dev --confirm dev [--dry-run]` | `make destroy-all ENV=dev` | Destroys Layers 5 → 1 unit by unit; refuses `prd` and never touches Layer 0. |
 | `esmeralda build <agents\|services\|images\|package\|image> [--tag T] [--skip-tests] [--dry-run]` | `make build-*` | Builds and pushes images with Cloud Build (`:dev-latest` and `:dev-<gitsha>`); agent builds run the offline tests first. `build --verify --env <env>` (`make verify-images`) checks that every workload runs the expected digest. |
 | `esmeralda release status` / `esmeralda release promote --version vX.Y.Z --source dev-<sha> [--verified YYYY-MM-DD] [--dry-run]` | `make status-release` / `make promote VERSION=... SOURCE=... VERIFIED=...` | Shows the `prd` release manifest; promotes a verified dev build by digest and writes `release/prd.yaml` (no deploy; `--dry-run` copies and writes nothing). |
-| `esmeralda verify [--env dev\|prd] [--probe <name>] [--skip-query] [--skip-catalog] [--catalog-strict] [--partner] [--model-armor] [--json]` | `make verify ENV=dev` | Runs gateway conformance probes (from the test VM, `scripts/vm/gateway_probes.sh`), optional Apigee partner front-door probes (`--partner`, from the test VM with `tests/partner/probe.py`), the Agent Registry egress check, a `catalog-drift` step (`catalog diff` findings, live for the enabled snapshot sources; warning only unless `--catalog-strict` or `policy.verify.catalog_drift: fail`, skipped with `--skip-catalog`; see [catalog sources](./06-service-catalog.md)), and—unless `--skip-query` is passed—live remote queries against both `ai-coe-mortgage-specialist` and `cx-mortgage-orchestrator`. `--model-armor` runs the Model Armor checks instead (injection on model calls, gateway `tools/call` inspection, long-call regression; see [Model Armor](./01-central-agent-gateway.md#35-model-armor-model-calls-and-optional-content_authz)). Exits `1` if any check fails. |
+| `esmeralda verify [--env dev\|prd] [--probe <name>] [--skip-query] [--skip-catalog] [--catalog-strict] [--partner] [--model-armor] [--json]` | `make verify ENV=dev` | Runs gateway conformance probes (from the test VM, `scripts/vm/gateway_probes.sh`), optional Apigee partner front-door probes (`--partner`, from the test VM with `tests/partner/probe.py`), the Agent Registry egress check, a `catalog-drift` step (`catalog diff` findings, live for the enabled snapshot sources; warning only unless `--catalog-strict` or `policy.verify.catalog_drift: fail`, skipped with `--skip-catalog`; see [catalog sources](./06-service-catalog.md)), and—unless `--skip-query` is passed—live remote queries against both `order-ops-specialist` and `support-assistant`. `--model-armor` runs the Model Armor checks instead (injection on model calls, gateway `tools/call` inspection, long-call regression; see [Model Armor](./01-central-agent-gateway.md#35-model-armor-model-calls-and-optional-content_authz)). Exits `1` if any check fails. |
+| `esmeralda lock [PKG...] [--check] \| --terraform [--check]` | `make lock`, `make lock-check` | Regenerates `uv.lock` in Cloud Build against public PyPI (`--check` validates offline). With `--terraform`, regenerates `infrastructure/.terraform.lock.hcl` from the central provider pins in `infrastructure/versions.yaml` (`--terraform --check` validates offline). |
+| `esmeralda catalog <resolve\|show\|sources\|fetch\|diff> [--env dev\|prd]` | — | Compiles and inspects the declarative service catalog (`catalog/.resolved/<env>.json`), fetches external catalog snapshots (`agent_registry`, `project_labels`), and checks for live drift. |
+| `esmeralda factory <status\|sync\|start> [--env dev\|prd] [--team <team>]` | — | Agent factory Scion hub: drift between the catalog and each team project (`status`, exit `3` on drift), idempotent publication of templates, skill, agent → service account mapping and billed team (`sync`, `--dry-run`), and one agent run as the team's service account (`start`). See [Agent Factory](../5-integrations/scion-factory.md#sync-the-hub-from-the-catalog). |
+| `esmeralda factory <logs\|look\|conversations\|inspect> [<agent>] [--env dev\|prd] [--team <team>] [--json]` | — | Read-only debugging of factory agents without the Scion CLI: an agent's `agent.log` (`logs --tail N`), its current terminal (`look`, exit `1` when it is not running), the project's conversations, your hub notifications and each agent's initial task and creator (`conversations`), and a post-mortem of a stopped agent over IAP SSH (`inspect`: gemini-cli session history and workspace git state copied with `docker cp`, outside the repository, plus a summary). See [Debugging agents](../5-integrations/scion-bootstrap-runbook.md#7-debugging-agents). |
 | `esmeralda logs <target> [--env dev\|prd] [--minutes 30] [--severity DEFAULT] [--limit 50] [--json]` | `make logs TARGET_NAME=... ENV=dev` | Pulls recent Cloud Logging entries for an agent (Reasoning Engine) or MCP/gateway service (Cloud Run), collapsing multi-line Python tracebacks and deduplicating repeated messages with an `(xN)` counter. |
 | `esmeralda contracts [--section all\|entrypoint\|gateway_adapter\|agent_card\|env_yaml] [--json]` | — | Prints the architectural contracts (`entrypoint`, `gateway_adapter`, `agent_card`, `env_yaml`) and each environment's current `gateways` configuration so teams can verify interface compatibility before writing code. |
 | `esmeralda guard [--staged \| --diff <range> \| --all] [--json]` | `make guard` | Public-repository sensitive-content scanner across staged changes, a diff range, or all tracked files. Exits `1` if any secret, forbidden path, or internal/customer marker is detected. |
@@ -130,9 +134,9 @@ uv run esmeralda verify --env dev --partner
 ```
 
 Under the hood, `uv run esmeralda verify --env dev` executes three verification stages:
-1. **Gateway Route Probes (`scripts/vm/gateway_probes.sh`, run on the test VM over IAP SSH):** Connects from the internal test VM inside the Shared VPC to every host declared in `env.yaml`'s `catalog` (`legacy-dms.esmeralda.internal`, `income-verification.esmeralda.internal`, `corporate-email.esmeralda.internal`, `ai-coe-mortgage-specialist.esmeralda.internal`), verifying TLS against the internal Root CA, MCP `initialize` handshakes, and A2A agent card retrieval.
-2. **Direct Specialist Query:** Sends a live underwriting query to `ai-coe-mortgage-specialist` on Vertex AI Agent Runtime and verifies that its MCP tool calls succeed through the Central Agent Gateway.
-3. **Full Orchestrator-to-Specialist Query:** Sends Julian Sterling's mortgage inquiry to `cx-mortgage-orchestrator`, verifying the complete end-to-end chain: `cx-mortgage-orchestrator` → Central Agent Gateway → Internal HTTPS Entry Point (`ai-coe-mortgage-specialist.esmeralda.internal`) → `ai-coe-mortgage-specialist` → Central Agent Gateway → Internal HTTPS Entry Point (`*.esmeralda.internal/mcp`) → MCP Tool Servers.
+1. **Gateway Route Probes (`scripts/vm/gateway_probes.sh`, run on the test VM over IAP SSH):** Connects from the internal test VM inside the Shared VPC to every host declared in `env.yaml`'s `catalog` (`customers.esmeralda.internal`, `orders.esmeralda.internal`, `notifications.esmeralda.internal`, `order-ops-specialist.esmeralda.internal`), verifying TLS against the internal Root CA, MCP `initialize` handshakes, and A2A agent card retrieval.
+2. **Direct Specialist Query:** Sends a live order support query to `order-ops-specialist` on Vertex AI Agent Runtime and verifies that its MCP tool calls succeed through the Central Agent Gateway.
+3. **Full Orchestrator-to-Specialist Query:** Sends Camila Rocha's order support inquiry to `support-assistant`, verifying the complete end-to-end chain: `support-assistant` → Central Agent Gateway → Internal HTTPS Entry Point (`order-ops-specialist.esmeralda.internal`) → `order-ops-specialist` → Central Agent Gateway → Internal HTTPS Entry Point (`*.esmeralda.internal/mcp`) → MCP Tool Servers.
 
 ### Querying Agents Directly (`esmeralda query`) & Tailing Logs (`esmeralda logs`)
 
@@ -140,14 +144,14 @@ When iterating on prompts or debugging a specific turn:
 
 ```bash
 # Query a deployed agent on Vertex AI Agent Runtime (or locally with --url http://localhost:8080)
-uv run esmeralda query --agent-dir apps/agents/cx-mortgage-orchestrator \
+uv run esmeralda query --agent-dir apps/agents/support-assistant \
   --engine "projects/<project>/locations/us-central1/reasoningEngines/<engine-id>" \
-  "Check the mortgage status for Julian Sterling."
+  "What is the status of order ORD-2026-4102?"
 
 # Fetch the last 30 minutes of deduplicated, traceback-collapsed logs for an agent or MCP tool
-uv run esmeralda logs cx-mortgage-orchestrator --env dev --minutes 30
-uv run esmeralda logs ai-coe-mortgage-specialist --env dev --severity WARNING
-uv run esmeralda logs legacy-dms --env dev --limit 25
+uv run esmeralda logs support-assistant --env dev --minutes 30
+uv run esmeralda logs order-ops-specialist --env dev --severity WARNING
+uv run esmeralda logs customers --env dev --limit 25
 ```
 
 ---

@@ -4,11 +4,13 @@ schema_version: 1
 
 profile:
   team: ai-coe
-  description: Builds the mortgage specialist agent and the MCP servers it uses.
+  description: Builds the order operations specialist agent and the Garimpo MCP servers.
   oncall: ai-coe-oncall
   contacts: [ai-coe@example.com]
   repository_paths:
-    - apps/agents/ai-coe-mortgage-specialist
-    - apps/services/legacy-dms
-    - apps/services/income-verification
-    - apps/services/corporate-email
+    - apps/agents/order-ops-specialist
+    - apps/services/knowledge-base
+    - apps/services/orders
+    - apps/services/customers
+    - apps/services/refunds
+    - apps/services/notifications

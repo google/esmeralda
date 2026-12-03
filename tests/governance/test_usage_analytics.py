@@ -186,6 +186,23 @@ def test_legacy_tables_are_kept_for_historical_data():
         assert name in tables, name
 
 
+def test_governance_bigquery_datasets_and_tables_have_readability_metadata():
+    sinks = _module_tf(SINKS_DIR)
+    datasets = _blocks(sinks, "resource", "google_bigquery_dataset")
+    for name in ("telemetry_logs", "usage_events"):
+        body = datasets[name]
+        assert re.search(r'\bfriendly_name\s*=\s*"[^"]+"', body), name
+        assert re.search(r'\bdescription\s*=\s*"[^"]+"', body), name
+        for label in ("managed_by", "environment", "layer", "domain"):
+            assert re.search(rf"\b{label}\s*=", body), (name, label)
+    assert "esmeralda_telemetry_logs_${var.environment}.usage_events" in datasets["usage_events"]
+    landing = _blocks(sinks, "resource", "google_bigquery_table")["usage_landing"]
+    assert "esmeralda_telemetry_logs_${var.environment}.usage_events" in landing
+
+    for name, body in _blocks(_read(FINOPS_TF), "resource", "google_bigquery_table").items():
+        assert re.search(r'\bdescription\s*=\s*"[^"]+"', body), f"missing description on {name}"
+
+
 @pytest.mark.parametrize(
     ("view", "template", "must_reference", "must_not_reference"),
     [
@@ -588,10 +605,125 @@ def test_slos_target_real_services():
     slo = "\n".join(line.split("#", 1)[0] for line in _read(ALERTS_DIR / "slo.tf").splitlines())
     # The orchestrator runs on Agent Engine: no CLOUD_RUN basic service pointing at it.
     assert "CLOUD_RUN" not in slo and "basic_service" not in slo
-    assert "cx-mortgage-orchestrator" not in slo
+    assert "support-assistant" not in slo
     services = _blocks(slo, "resource", "google_monitoring_custom_service")
-    assert set(services) == {"mcp", "agents"}
+    assert set(services) == {"mcp", "agents", "entrypoint"}
     slos = _blocks(slo, "resource", "google_monitoring_slo")
-    assert set(slos) == {"mcp_availability", "mcp_latency", "agent_availability", "agent_latency"}
+    assert set(slos) == {"mcp_availability", "mcp_latency", "agent_availability", "agent_latency", "entrypoint_availability"}
     assert "run.googleapis.com/request_latencies" in slos["mcp_latency"]
     assert "aiplatform.googleapis.com/reasoning_engine/request_latencies" in slos["agent_latency"]
+
+
+def _env_monitoring_config(env: str) -> str:
+    text = _read(REPO_ROOT / f"infrastructure/live/{env}/env.yaml")
+    block = text[text.index("monitoring_config = {") :]
+    return block[: block.index("\n  }\n")]
+
+
+def _labeled_block(text: str, kind: str, name: str) -> str:
+    """Body of a one-label block such as `variable "<name>" { ... }` or `module "<name>" { ... }` ("" if absent)."""
+    header = f'\n{kind} "{name}" {{'
+    if header not in text:
+        return ""
+    start = text.index(header) + 1
+    return text[start : text.index("\n}\n", start)]
+
+
+def _object_attrs(variables_tf: str, name: str) -> dict[str, str]:
+    """{attribute: optional(...) default} of an object-typed variable."""
+    block = _labeled_block(variables_tf, "variable", name)
+    return dict(re.findall(r"^\s+(\w+)\s+= optional\([^,]+, (.+)\)$", block, re.M))
+
+
+def test_monitoring_config_wiring():
+    # Issue #150: every env.yaml monitoring_config key is used. A key missing from the Terraform object
+    # type is silently dropped on conversion, so every key must be declared and then read somewhere.
+    root_attrs = _object_attrs(_read(GOVERNANCE / "variables.tf"), "monitoring_config")
+    alerts_attrs = _object_attrs(_read(ALERTS_DIR / "variables.tf"), "monitoring_config")
+    root_main = _read(GOVERNANCE / "main.tf")
+    alerts = _module_tf(ALERTS_DIR)
+    for env in ("dev", "prd"):
+        keys = set(re.findall(r"^    (\w+)\s+=", _env_monitoring_config(env), re.M))
+        assert keys, env
+        assert keys <= set(root_attrs), f"{env}: monitoring_config keys dropped by layer 4: {keys - set(root_attrs)}"
+        for key in keys:
+            used = f"var.monitoring_config.{key}" in alerts if key in alerts_attrs else f"var.monitoring_config.{key}" in root_main
+            assert used, f"{env}: monitoring_config.{key} is declared but never used"
+
+    # The alert submodule takes the whole object, with the same defaults as the root (and as the values
+    # that were hard-coded before), so an env.yaml without a key keeps today's alerts.
+    module_block = _labeled_block(root_main, "module", "alert_policies")
+    assert re.search(r"^\s+monitoring_config\s+= var\.monitoring_config$", module_block, re.M)
+    assert "gateway_error_rate_threshold_pct" not in alerts + root_main
+    defaults = {
+        "notification_channels": "[]",
+        "token_anomaly_threshold_5m": "500000",
+        "p95_latency_threshold_ms": "10000",
+        "error_rate_threshold_pct": "2.0",
+        "enable_tco_volume_alerts": "true",
+        "enable_reasoning_engine_alerts": "true",
+    }
+    for key, default in defaults.items():
+        assert alerts_attrs.get(key) == default, key
+        assert root_attrs.get(key) == default, key
+
+    # Each key drives its alert (no hard-coded threshold left).
+    policies = _blocks(alerts, "resource", "google_monitoring_alert_policy")
+    assert "threshold_value = var.monitoring_config.p95_latency_threshold_ms" in policies["p95_latency"]
+    assert "threshold_value = 10000" not in alerts
+    assert "> ${var.monitoring_config.token_anomaly_threshold_5m}" in policies["token_anomaly_spike"]
+    assert "token_anomaly_threshold = 500000" not in alerts
+    assert "threshold_value         = var.monitoring_config.error_rate_threshold_pct / 100" in policies["gateway_5xx_ratio"]
+    assert "count        = var.monitoring_config.enable_tco_volume_alerts ? 1 : 0" in policies["token_anomaly_spike"]
+    assert "count        = var.monitoring_config.enable_reasoning_engine_alerts ? 1 : 0" in policies["reasoning_engine_quota"]
+    # Optional now, but the deployed policies are kept (moved to [0], never destroyed and re-created).
+    for name in ("reasoning_engine_quota", "token_anomaly_spike"):
+        assert f"from = google_monitoring_alert_policy.{name}\n  to   = google_monitoring_alert_policy.{name}[0]" in alerts, name
+    assert re.search(r"email_channel_names = concat\(.*var\.monitoring_config\.notification_channels\)", alerts)
+    # The extra channels reach the layer-5 alerts too (alert_notification_channels output).
+    assert "value       = local.alert_channel_names" in _read(ALERTS_DIR / "outputs.tf")
+    # The p95 alert title keeps reading "(>10s)" with the default threshold.
+    assert 'High P95 Latency (>${local.p95_latency_seconds}s)' in policies["p95_latency"]
+
+    # notification_channels holds existing channels (numeric IDs), never placeholders: an unknown
+    # channel fails the apply of every alert.
+    for env in ("dev", "prd"):
+        m = re.search(r"^\s+notification_channels = \[(.*?)\]", _env_monitoring_config(env), re.M | re.S)
+        assert m, env
+        for channel in re.findall(r'"([^"]*)"', m.group(1)):
+            assert re.fullmatch(r"projects/[^/]+/notificationChannels/\d+", channel), f"{env}: {channel}"
+
+
+def test_entrypoint_slo_defined():
+    # Issue #150: platform availability from the entry point load balancer.
+    slo = "\n".join(line.split("#", 1)[0] for line in _read(ALERTS_DIR / "slo.tf").splitlines())
+    services = _blocks(slo, "resource", "google_monitoring_custom_service")
+    assert "entrypoint" in services, "no custom service for the entry point load balancer"
+    assert 'service_id   = "esmeralda-entrypoint-${var.environment}"' in services["entrypoint"]
+    slos = _blocks(slo, "resource", "google_monitoring_slo")
+    assert "entrypoint_availability" in slos, "no entry point availability SLO"
+    entrypoint_slo = slos["entrypoint_availability"]
+    assert "service      = google_monitoring_custom_service.entrypoint.service_id" in entrypoint_slo
+    assert "goal                = var.slo_config.entrypoint_availability_goal" in entrypoint_slo
+    assert "rolling_period_days = 30" in entrypoint_slo
+    for path in (GOVERNANCE / "variables.tf", ALERTS_DIR / "variables.tf"):
+        assert _object_attrs(_read(path), "slo_config").get("entrypoint_availability_goal") == "0.999", path
+
+    # The entry point is a regional internal Application Load Balancer (INTERNAL_MANAGED): its metrics
+    # are https/internal/* on internal_http_lb_rule, and the SLI is scoped to its forwarding rule.
+    entrypoint = _read(REPO_ROOT / "infrastructure/modules/5-workloads/entrypoint/main.tf")
+    rule = _blocks(entrypoint, "resource", "google_compute_forwarding_rule")["entrypoint"]
+    assert 'load_balancing_scheme = "INTERNAL_MANAGED"' in rule
+    rule_name = re.search(r'^\s+name\s+= "([^"]+)"', rule, re.M).group(1)
+    requests = slo[slo.index("entrypoint_requests = join(") :]
+    requests = requests[: requests.index("])")]
+    assert '\\"internal_http_lb_rule\\"' in requests
+    assert '\\"loadbalancing.googleapis.com/https/internal/request_count\\"' in requests
+    assert f'resource.labels.forwarding_rule_name = \\"{rule_name}\\"' in requests
+
+    # response_code_class on load balancer metrics is an INT64 (500), unlike Cloud Run's "5xx" string:
+    # a "5xx" filter would match nothing and report 100% availability.
+    good_total = entrypoint_slo[entrypoint_slo.index("good_total_ratio") :]
+    assert "bad_service_filter   = \"${local.entrypoint_requests} AND metric.labels.response_code_class = 500\"" in good_total
+    assert "5xx" not in good_total
+    assert "total_service_filter = local.entrypoint_requests" in good_total

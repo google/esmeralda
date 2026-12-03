@@ -32,3 +32,33 @@ output "principal_teams_view_id" {
   value       = google_bigquery_table.vw_principal_teams.table_id
   description = "BigQuery view of the effective principal -> team mapping (table + Terraform-declared rows)"
 }
+
+output "factory_hourly_cost_view_id" {
+  value       = google_bigquery_table.vw_factory_hourly_cost.table_id
+  description = "BigQuery view of the agent factory's token usage and estimated cost per hour, billed team, agent, owner team and model"
+}
+
+output "factory_hourly_budget_enabled" {
+  value       = local.factory_budget_enabled
+  description = "Whether an hourly factory budget is set (scheduled query + factory_hourly_spend table created)"
+}
+
+output "factory_budget_marker" {
+  value       = local.factory_budget_marker
+  description = "Text the hourly spend scheduled query puts in its error message when a billed team is over budget (the alert matches it)"
+}
+
+output "factory_issue_outcomes_table_id" {
+  value       = google_bigquery_table.factory_issue_outcomes.table_id
+  description = "BigQuery table of GitHub issue outcomes synced by esmeralda factory outcomes"
+}
+
+output "factory_cost_per_issue_view_id" {
+  value       = google_bigquery_table.vw_factory_cost_per_issue.table_id
+  description = "BigQuery view of agent factory cost per issue across all attempts, role split, cache hit ratio, and resolution outcome"
+}
+
+output "factory_cost_per_issue_monthly_view_id" {
+  value       = google_bigquery_table.vw_factory_cost_per_issue_monthly.table_id
+  description = "BigQuery view of monthly agent factory cost per issue summary (median, p90, effective cost per resolved issue) by billing_team and owner_team"
+}
