@@ -54,6 +54,7 @@ live systems live in :mod:`esmeralda.catalog.adapters` (``project_labels``, ``ag
 
 from esmeralda.catalog import adapters  # noqa: F401  (registers the built-in live-source adapters)
 from esmeralda.catalog.resolver import (
+    FINDING_KINDS,
     GOOGLE_APIS,
     CatalogError,
     GoogleApi,
@@ -72,6 +73,7 @@ from esmeralda.catalog.resolver import (
     compile_terraform,
     engine_urls,
     factory_identity_ref,
+    findings,
     render_hcl,
     render_resolved_file,
     resolve,
@@ -84,6 +86,7 @@ from esmeralda.catalog.snapshot import Placeholders, SnapshotSource, SourceUnrea
 from esmeralda.catalog.sources import Layer, Source, register_source
 
 __all__ = [
+    "FINDING_KINDS",
     "GOOGLE_APIS",
     "CatalogError",
     "GoogleApi",
@@ -107,6 +110,7 @@ __all__ = [
     "compile_terraform",
     "engine_urls",
     "factory_identity_ref",
+    "findings",
     "register_source",
     "render_hcl",
     "render_resolved_file",

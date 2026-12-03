@@ -1847,3 +1847,70 @@ def team_rows(resolved: Resolved) -> list[dict[str, Any]]:
         }
         for name, team in sorted(resolved.teams.items())
     ]
+
+
+FINDING_KINDS = (
+    "not-enforced",
+    "unused",
+    "wide-open",
+    "unattributed",
+    "route-mismatch",
+    "example",
+)
+
+
+def findings(
+    resolved: Resolved,
+    *,
+    ingress: dict[str, Any] | None = None,
+    wide_open_threshold: int = 50,
+) -> list[dict[str, Any]]:
+    """Return governance findings over ``resolved`` (empty list when clean).
+
+    Finding kinds: ``not-enforced``, ``unused``, ``wide-open``, ``unattributed``,
+    ``route-mismatch``, and ``example``.
+    """
+    if wide_open_threshold < 0:
+        raise CatalogError("--wide-open-threshold must be non-negative")
+    shown = show(resolved, ingress=ingress)
+    out: list[dict[str, Any]] = []
+    for row in shown["targets"]:
+        target = row["target"]
+        base = {
+            "target": target,
+            "target_kind": row["kind"],
+            "owner_team": row["owner_team"],
+            "gateway": row.get("gateway"),
+        }
+        callers = row["callers"]
+        if not callers:
+            out.append({**base, "kind": "unused", "caller": None, "caller_team": None,
+                        "via": row.get("gateway"), "detail": "0 callers"})
+        if len(callers) > wide_open_threshold:
+            out.append({**base, "kind": "wide-open", "caller": None, "caller_team": None,
+                        "via": row.get("gateway"),
+                        "detail": f"{len(callers)} callers (threshold {wide_open_threshold})"})
+        ingress_backend = row.get("ingress_backend")
+        if ingress_backend is not None and ingress_backend != row.get("gateway"):
+            out.append({**base, "kind": "route-mismatch", "caller": None, "caller_team": None,
+                        "via": row.get("gateway"),
+                        "detail": f"gateway={row.get('gateway')} != ingress={ingress_backend}"})
+        if row.get("example") or (not row.get("compiled") and not row.get("registry")):
+            tags = []
+            if row.get("example"):
+                tags.append("[example]")
+            if not row.get("compiled") and not row.get("registry"):
+                tags.append("[not compiled]")
+            out.append({**base, "kind": "example", "caller": None, "caller_team": None,
+                        "via": row.get("gateway"), "detail": " ".join(tags)})
+        for c in callers:
+            pays = c["pays"]
+            if not c["enforced"]:
+                out.append({**base, "kind": "not-enforced", "caller": c["caller"],
+                            "caller_team": c["team"], "via": c.get("gateway"),
+                            "detail": "declared only"})
+            if not pays.get("team") or not pays.get("cost_centers"):
+                out.append({**base, "kind": "unattributed", "caller": c["caller"],
+                            "caller_team": c["team"] or "-", "via": c.get("gateway"),
+                            "detail": "missing team or cost center mapping"})
+    return sorted(out, key=lambda f: (f["kind"], f["target"], f["caller"] or ""))
