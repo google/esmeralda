@@ -178,11 +178,15 @@ locals {
           mode = "hosted"
           hub = merge(
             {
-              hub_id         = local.hub_id
               hub_name       = var.hub_name
               public_url     = local.hub_url
               agent_endpoint = local.agent_endpoint
             },
+            # In pvc mode, omit server.hub.hub_id unless var.hub_id is set so Scion Hub reads
+            # /home/scion/.scion/hub-id from the persistent PVC (preserving hub-scoped secrets
+            # such as GITHUB_APP_PRIVATE_KEY and workspace-storage paths after VM -> GKE hub.db
+            # migration). In cloudsql HA mode (emptyDir home), always set a shared stable hub_id.
+            local.is_cloudsql || var.hub_id != "" ? { hub_id = local.hub_id } : {},
             length(local.admin_emails) > 0 ? { admin_emails = local.admin_emails } : {},
           )
           database = local.hub_database_config

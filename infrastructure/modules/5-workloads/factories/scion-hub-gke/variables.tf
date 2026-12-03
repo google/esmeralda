@@ -67,7 +67,7 @@ variable "hub_name" {
 }
 
 variable "hub_id" {
-  description = "Optional explicit stable hub_id written to settings.yaml server.hub.hub_id and Pod annotation scion.io/hub-id. Defaults to scion-hub-<hub_name>."
+  description = "Optional explicit stable hub_id written to settings.yaml server.hub.hub_id. Omitted in pvc mode when empty so Scion Hub reads /home/scion/.scion/hub-id from the PVC (preserving hub-scoped secrets across VM -> GKE cutover); defaults to scion-hub-<hub_name> in cloudsql HA mode."
   type        = string
   default     = ""
 }

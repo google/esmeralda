@@ -32,7 +32,7 @@ Covers:
   - Live units `infrastructure/live/{dev,prd}/layer-5-workloads/factories/scion-hub-gke/terragrunt.hcl`:
     * Dev/prd parity, opt-in `exclude` guard, no hardcoded identities/secrets.
   - `infrastructure/live/{dev,prd}/env.yaml`:
-    * Identical `integrations.scion.hub.gke` keys, `enabled = false` in both dev and prd.
+    * Identical `integrations.scion.hub.gke` keys (`enabled = true` in dev, `false` in prd).
 """
 
 from __future__ import annotations
@@ -179,6 +179,8 @@ def test_storage_modes_support_lean_pvc_and_cloudsql_iam_ha():
     assert 'provider = "gcs"' in main_tf
     assert 'backend        = "gcpsm"' in main_tf
     assert 'exclude = ["agent.user.prompt"]' in main_tf
+    # PVC mode omits server.hub.hub_id unless explicitly set so migrated /home/scion/.scion/hub-id wins.
+    assert 'local.is_cloudsql || var.hub_id != "" ? { hub_id = local.hub_id } : {}' in main_tf
 
     # Internal ClusterIP Service and server.hub.agent_endpoint wiring (HTTPS :8443 when TLS enabled).
     svc = resources[("kubernetes_service_v1", "hub_internal")]
@@ -442,7 +444,7 @@ def test_env_yaml_hub_gke_schema_parity_and_opt_in_disabled():
     prd = repo_guards.load_env_locals(LIVE / "prd/env.yaml")["integrations"]["scion"]["hub"]["gke"]
 
     assert set(dev) == set(prd)
-    assert dev["enabled"] is False
+    assert dev["enabled"] is True
     assert prd["enabled"] is False
     assert dev["storage_mode"] == "pvc"
     assert dev["replicas"] == 1
