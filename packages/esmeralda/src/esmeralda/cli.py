@@ -952,8 +952,82 @@ def _factory_reconcile_scheduled(args: argparse.Namespace) -> int:
     return code
 
 
+def _factory_outcomes(args: argparse.Namespace) -> int:
+    """``factory outcomes``: sync GitHub issue outcomes into BigQuery ``factory_issue_outcomes``."""
+    from esmeralda.ops import factory, factory_outcomes, repo
+    from esmeralda.ops.repo import OpsError
+
+    environ = repo.tool_env()
+    if getattr(args, "scheduled", False):
+        code, _ = factory_outcomes.run_scheduled(environ, dry_run=args.dry_run)
+        return code
+
+    try:
+        upstream_repo = factory_outcomes.validate_repo_slug(
+            args.github_repo or environ.get("ESMERALDA_UPSTREAM_REPO") or factory_outcomes.DEFAULT_REPO
+        )
+        fork_repo = factory_outcomes.validate_repo_slug(args.fork_repo) if args.fork_repo else None
+        governance = args.governance_project or environ.get(factory_outcomes.GOVERNANCE_PROJECT_VAR, "").strip()
+        if not governance:
+            try:
+                root = _resolve_root(args.state_repo)
+                outputs, _ = factory._outputs(root, args.env, factory.PROJECTS_UNIT)
+                governance = str(outputs.get("governance_project_id") or "")
+            except OpsError:
+                governance = ""
+        if not governance and not args.dry_run:
+            raise OpsError(
+                f"no governance_project_id output for {args.env}: deploy layer-1-projects, pass "
+                "--governance-project, or use --dry-run"
+            )
+        dataset = args.dataset or f"esmeralda_telemetry_logs_{args.env}"
+        usage_issues: dict[int, dict[str, Any]] = {}
+        if governance:
+            try:
+                usage_issues = factory_outcomes.query_usage_issues(
+                    governance, dataset, lookback_days=args.lookback_days
+                )
+            except Exception as exc:  # noqa: BLE001 - credentials, HTTP and query errors alike
+                if not args.dry_run:
+                    raise OpsError(f"usage_events query failed: {exc}") from exc
+        gh = factory_outcomes.GitHubClient(token=factory_outcomes.github_token(environ))
+        outcomes = factory_outcomes.collect_outcomes(
+            upstream_repo,
+            github=gh,
+            fork_repo=fork_repo,
+            usage_issues=usage_issues,
+            issues=args.issue,
+            default_team=args.team,
+        )
+        write_res = (
+            {"written": 0, "skipped": True}
+            if args.dry_run
+            else factory_outcomes.upsert_outcomes(governance, dataset, outcomes)
+        )
+        data = {
+            "env": args.env,
+            "repo": upstream_repo,
+            "fork_repo": fork_repo,
+            "governance_project": governance or None,
+            "dataset": dataset,
+            "dry_run": args.dry_run,
+            "issues": len(outcomes),
+            "resolved": sum(1 for item in outcomes if item.resolved),
+            "written": int(write_res.get("written") or 0),
+            "outcomes": [item.to_row() for item in outcomes],
+        }
+        print(json.dumps(data, indent=2) if args.json else factory_outcomes.format_outcomes(data))
+        return 0
+    except (OpsError, ValueError, RuntimeError) as exc:
+        if getattr(args, "json", False):
+            print(json.dumps({"ok": False, "error": str(exc)}, indent=2))
+        else:
+            print(f"❌ {exc}", file=sys.stderr)
+        return 2
+
+
 def _factory(args: argparse.Namespace) -> int:
-    """``factory status | sync | start | reconcile | logs | look | conversations | inspect``: exit 0 ok,
+    """``factory status | sync | start | reconcile | outcomes | logs | look | conversations | inspect``: exit 0 ok,
     1 sync failures (sync) or nothing to look at (look), 2 error, 3 drift / discrepancies (status, reconcile)."""
     from esmeralda.ops import factory
     from esmeralda.ops.repo import OpsError
@@ -961,6 +1035,8 @@ def _factory(args: argparse.Namespace) -> int:
 
     if args.factory_cmd == "reconcile" and getattr(args, "scheduled", False):
         return _factory_reconcile_scheduled(args)
+    if args.factory_cmd == "outcomes":
+        return _factory_outcomes(args)
     try:
         root = _resolve_root(getattr(args, "repo", None))
         ctx = factory.load_context(
@@ -1500,6 +1576,39 @@ def _parser() -> argparse.ArgumentParser:
         f_p.add_argument("--skill-version", default=factory_defaults["skill_version"],
                          help=f"esmeralda-rules version to publish (default: {factory_defaults['skill_version']})")
         _add_common_ops_flags(f_p, with_env=True)
+
+    f_outcomes = factory_sub.add_parser(
+        "outcomes",
+        help="sync GitHub issue resolution outcomes (fork PRs, merged upstream PRs, attempts) into BigQuery "
+        "factory_issue_outcomes for vw_factory_cost_per_issue",
+    )
+    f_outcomes.add_argument("--env", default="dev", help="environment under infrastructure/live (default: dev)")
+    f_outcomes.add_argument(
+        "--repo", dest="github_repo",
+        help="upstream GitHub repository owner/name (default: $ESMERALDA_UPSTREAM_REPO or google/esmeralda)",
+    )
+    f_outcomes.add_argument("--fork-repo", help="optional fork GitHub repository owner/name to scan for draft/fork PRs")
+    f_outcomes.add_argument("--team", help="optional default paying team for rows without usage_events history")
+    f_outcomes.add_argument(
+        "--issue", type=int, action="append", help="specific upstream issue number to sync (repeatable)"
+    )
+    f_outcomes.add_argument(
+        "--lookback-days", type=int, default=90, help="days of usage_events history to scan (default: 90)"
+    )
+    f_outcomes.add_argument("--governance-project", help="override BigQuery governance project ID")
+    f_outcomes.add_argument("--dataset", help="override BigQuery dataset ID (default: esmeralda_telemetry_logs_<env>)")
+    f_outcomes.add_argument(
+        "--state-repo", help="checkout holding the Terraform state (default: this one, else the main checkout)"
+    )
+    f_outcomes.add_argument(
+        "--dry-run", action="store_true", help="collect outcomes and print them without writing to BigQuery"
+    )
+    f_outcomes.add_argument(
+        "--scheduled", action="store_true",
+        help="daily job mode: no checkout or state, inputs from ESMERALDA_* env vars, one structured log line; "
+        "exit 0 on success, 2 on failure",
+    )
+    f_outcomes.add_argument("--json", action="store_true", help="output machine-readable JSON")
 
     # debugging (read-only): no Scion CLI needed
     f_logs = factory_sub.add_parser("logs", help="an agent's agent.log through the hub (what `scion logs` reads)")

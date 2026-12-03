@@ -180,6 +180,7 @@ To send this telemetry through an OpenTelemetry Collector instead, deploy the co
 | **`run_googleapis_com_requests`** | The sinks, on first log | Partitioned `DAY` | Cloud Run HTTP request logs (the MCP servers, and the Envoy adapter when enabled). |
 | **`factory_agent_owners`** | Layer 4 creates it when missing, the Layer 5 `iap-egress` unit loads it from the catalog | None | Agent factory agent → the team that maintains it (`agent`, `owner_team`, `owner_cost_center`, `source`). Empty where the factory is off. |
 | **`factory_hourly_spend`** | Terraform, written every hour by a scheduled query (only with an hourly factory budget) | Partitioned `DAY` (`hour`) | Agent factory spend per hour and billed team, with the team's budget and `over_budget` ([below](#5-vw_factory_hourly_cost-agent-factory-hourly-cost)). |
+| **`factory_issue_outcomes`** | Terraform (schema), synced by `esmeralda factory outcomes` (manual or `factories/scion-outcomes`) | Partitioned `DAY` (`synced_at`), Clustered `(repo, team, resolved)` | GitHub issue resolution outcomes (issue state, fork PRs, merged upstream PRs, attempts, resolution timestamp) joined by `vw_factory_cost_per_issue` ([below](#6-vw_factory_cost_per_issue-agent-factory-cost-per-resolved-issue)). |
 
 > [!NOTE]
 > The `principal_teams` table is created empty. Rows declared in Terraform (Layer 4 variable `principal_teams`, `source = terraform`) are served with it through the view `vw_principal_teams`, which is what the attribution reads. Each environment's `layer-4-governance` unit maps its workload projects to their owning teams (`principal_type = gcp_project`, from the Layer 1 project outputs). The Layer 5 `iap-egress` unit writes the catalog's verified principals (`catalog/.resolved/<env>.json` `attribution.principal_teams`, with references resolved to unit outputs) as `source = catalog` rows. It replaces only those rows, in one transaction, and only when they change. A partner Apigee app is one row with `principal_type = apigee_app`, e.g. `principal = example-partner-app`, `team = example-partner`.
@@ -192,6 +193,8 @@ The FinOps views are layered, each one built on the previous:
 | :--- | :--- | :--- | :--- |
 | **`vw_monthly_agent_chargeback`** | **`[START HERE - FinOps]`** | Month × team × agent × model | Monthly token usage, estimated USD chargeback, and context-caching savings by `billed_team`, agent, and model (below). |
 | **`vw_factory_hourly_cost`** | **`[START HERE - FinOps]`** | Hour × team × agent × owner team × model | Agent factory token usage and estimated cost per hour, by `billed_team`, agent, the team that maintains the agent and model, with unattributed units kept (below). |
+| **`vw_factory_cost_per_issue`** | **`[START HERE - FinOps]`** | Repo × issue × paying team | Agent factory total cost across all attempts (including failed runs), role split (`lead`/`builder`/`reviewer`), cache hit ratio, attempt count, and GitHub resolution outcome (below). |
+| **`vw_factory_cost_per_issue_monthly`** | **`[START HERE - FinOps]`** | Month × paying team × primary owner team | Monthly median, p90, resolution rate, and effective cost per resolved issue built on `vw_factory_cost_per_issue` (below). |
 | **`vw_partner_apigee_chargeback`** | **`[START HERE - FinOps]`** | Month × partner app × caller × proxy × model × team | Partner gateway chargeback and latency decomposition by verified partner team (below): Apigee `gateway.request` rows of `vw_usage_normalized` plus legacy `esmeralda_apigee_interactions` records. |
 | **`vw_request_level_telemetry`** | **`[START HERE - Ops/FinOps]`** | One row per billable unit | Per-request cost (`request_cost_usd`), token counts (`prompt`, `completion`, `thoughts`, `cached`), session and trace IDs, plus `billed_team`, `verified`, `caller_principal` and `token_source`. |
 | **`vw_security_audit_trail`** | **`[START HERE - Security]`** | One row per audit event | SecOps compliance audit filtered from `cloudaudit_googleapis_com_activity` (below). |
@@ -286,6 +289,18 @@ ORDER BY hour DESC, est_cost_usd DESC;
 * the alert **Agent Factory Hourly Spend Over Budget** (below), a log-match condition on that failure.
 
 The check runs in BigQuery, not on a log-based metric. The gateway usage records carry tokens but not the paying team, which comes from the `principal_teams` join, and not the cost. A metric would also count both the gateway record and the workload record of the same request.
+
+#### 6. `vw_factory_cost_per_issue` (Agent Factory Cost per Resolved Issue)
+Joins gateway-metered `usage_events` (`event = 'llm.call'`, `source = 'gateway'`, filtered to factory runs with `run_issue` / `run_root`), `vw_principal_teams`, `factory_agent_owners`, and `factory_issue_outcomes` using the same Gemini 3.7 Flash list-price rates as `vw_factory_hourly_cost` (`\$0.075` / 1M uncached input, `\$0.01875` / 1M cached input, `\$0.30` / 1M output and reasoning). Each row reports one `(repo, issue_number, billing_team)` with total spend across **all attempts** (`total_est_cost_usd`, including failed runs), `cost_per_resolved_issue_usd`, role breakdown (`lead_cost_usd`, `builder_cost_usd`, `reviewer_cost_usd`, `other_cost_usd`), `cache_hit_ratio_pct`, `total_llm_calls`, `attempt_count`, and `resolved` status. The companion view `vw_factory_cost_per_issue_monthly` rolls this up by `billing_month`, `billing_team`, and primary `owner_team` with median, p90, and `effective_cost_per_resolved_issue_usd`.
+
+```sql
+SELECT billing_month, billing_team, owner_team, total_issues, resolved_issues,
+  ROUND(effective_cost_per_resolved_issue_usd, 4) AS effective_cost_usd,
+  ROUND(median_cost_per_resolved_issue_usd, 4) AS median_usd,
+  ROUND(p90_cost_per_resolved_issue_usd, 4) AS p90_usd
+FROM `esm-<env>-governance-<sfx>.esmeralda_telemetry_logs_<env>.vw_factory_cost_per_issue_monthly`
+ORDER BY billing_month DESC, total_est_cost_usd DESC;
+```
 
 ### Agent Analytics Events and Views (`modules/8_agent_analytics_views`)
 

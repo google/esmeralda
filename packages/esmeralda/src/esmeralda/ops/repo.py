@@ -204,10 +204,13 @@ def integrations_block(root: Path, env: str) -> dict[str, Any]:
     runtime = re.search(r'\bruntime\s*=\s*"([^"]*)"', scion)
     vm = _balanced_body(scion, re.search(r"\bvm\s*=\s*\{", scion)) or ""
     vm_enabled = re.search(r"\benabled\s*=\s*(true|false)", vm)
+    outcomes = _balanced_body(scion, re.search(r"\boutcomes\s*=\s*\{", scion)) or ""
+    outcomes_enabled = re.search(r"\benabled\s*=\s*(true|false)", outcomes)
     return {
         "enabled": re.findall(r'"([^"]+)"', enabled.group(1)) if enabled else [],
         "scion_runtime": runtime.group(1) if runtime else "vm",
         "scion_hub_vm": bool(vm_enabled and vm_enabled.group(1) == "true"),
+        "scion_outcomes": bool(outcomes_enabled and outcomes_enabled.group(1) == "true"),
     }
 
 
