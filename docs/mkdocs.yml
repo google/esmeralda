@@ -134,6 +134,7 @@ nav:
   - "6. Integrations & Agent Factory":
     - "6.1 Governed Agent Factory (Scion)": 5-integrations/scion-factory.md
     - "6.2 Scion-on-VM Bootstrap Runbook": 5-integrations/scion-bootstrap-runbook.md
+    - "6.3 Governed GitHub MCP Server": 5-integrations/github-mcp.md
   - "Workshops":
     - "Build & Register an MCP Server": workshops/build-an-mcp-server.md
   - "7. Reference & Contributing":
