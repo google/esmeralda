@@ -23,9 +23,19 @@ import pytest
 from test_usage import request_record, token
 
 FACTORY_SA = "fa-ec-bld-dev@example-factory.iam.gserviceaccount.com"
+FACTORY_GKE_SPIFFE_SUB = (
+    "spiffe://agents.global.org-1234567890.system.id.goog/resources/container/projects/999999/"
+    "locations/us-central1-c/clusters/gke-scion-factory-dev/ns/scion-agents/sa/fa-ec-bld-dev"
+)
+FACTORY_GKE_PRINCIPAL = "principal://" + FACTORY_GKE_SPIFFE_SUB.removeprefix("spiffe://")
 OUTSIDER = "sa-test-vm@example-project.iam.gserviceaccount.com"
 CALLER_TEAMS = {
     FACTORY_SA: {
+        "team": "esmeralda-contributors",
+        "cost_centers": ["cc-esmeralda-contributors", "cc-ec-research"],
+        "owner_team": "platform",
+    },
+    FACTORY_GKE_PRINCIPAL: {
         "team": "esmeralda-contributors",
         "cost_centers": ["cc-esmeralda-contributors", "cc-ec-research"],
         "owner_team": "platform",
@@ -181,3 +191,30 @@ def test_unverified_callers_are_never_checked(start_variant, mcp_upstream, valid
     assert response.status_code == 200
     assert record["caller"] == {"verified": False}
     assert "billing" not in record
+
+
+def test_gke_spiffe_factory_caller_valid_run_and_forged_payer_rejected(enforce_gateway, mcp_upstream, validator):
+    """GKE SPIFFE principals (spiffe:// -> principal://) get run-origin enforcement and token forwarding."""
+    spiffe_bearer = "Bearer " + token({"sub": FACTORY_GKE_SPIFFE_SUB})
+    valid_headers = {"Authorization": spiffe_bearer, **RUN_HEADERS}
+    response, record = request_record(enforce_gateway, validator, headers=valid_headers)
+    assert response.status_code == 200
+    assert record["caller"] == {"principal": FACTORY_GKE_PRINCIPAL, "team": "esmeralda-contributors", "verified": True}
+    assert record["billing"]["team"] == "esmeralda-contributors"
+    assert record["billing"]["status"] == "catalog_checked"
+    assert record["billing"]["cost_center"] == "cc-ec-research"
+    assert record["run"]["root_run"] == ROOT
+    # Original SPIFFE bearer token and cost center pass unchanged to the upstream MCP (CallerGuard).
+    assert mcp_upstream.last.headers["authorization"] == spiffe_bearer
+    assert mcp_upstream.last.headers["x-esmeralda-cost-center"] == "cc-ec-research"
+    assert not [name for name in STRIPPED if name in mcp_upstream.last.headers]
+
+    # Forged billed team is rejected fail-closed with 403 before reaching the upstream MCP.
+    mcp_upstream.reset()
+    forged_headers = {**valid_headers, "X-Esmeralda-Billed-Team": "cx"}
+    denied, denied_record = request_record(enforce_gateway, validator, headers=forged_headers)
+    assert denied.status_code == denied_record["http"]["response.status_code"] == 403
+    assert denied.json() == {"error": "run_origin_rejected", "reason": "payer_mismatch"}
+    assert denied_record["caller"]["principal"] == FACTORY_GKE_PRINCIPAL
+    assert denied_record["billing"]["status"] == "rejected"
+    assert not mcp_upstream.requests

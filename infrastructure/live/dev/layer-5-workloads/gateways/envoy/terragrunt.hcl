@@ -33,9 +33,23 @@ locals {
   image_digest = lookup(lookup(local.env_vars.locals, "image_digests", {}), local.image_name, "")
   image_ref    = local.image_digest != "" ? "${local.image_name}@${local.image_digest}" : "${local.image_name}:${local.env_vars.locals.container_tag}"
 
-  # Agent factory integration (env.yaml integrations.enabled contains "scion"): its service accounts'
-  # MCP calls carry run origin headers, checked in attribution.run_origin mode (usage.lua).
-  factory_enabled = contains(try(local.env_vars.locals.integrations.enabled, []), "scion")
+  # Agent factory integration (env.yaml integrations.enabled contains "scion"): its service accounts
+  # (and, when gke.enabled = true, its GKE SPIFFE Agent Identity principals) invoke MCP hosts through
+  # Envoy (roles/run.invoker) and carry run origin headers checked in attribution.run_origin mode
+  # (usage.lua). Factory identities are granted Envoy run.invoker only when Envoy serves MCP hosts
+  # and zero agent hosts: Envoy forwards the caller's own ID token to MCPs (each MCP's Cloud Run IAM
+  # and CallerGuard enforce per-target catalog callers fail-closed), whereas Envoy re-signs agent hosts.
+  factory_enabled     = contains(try(local.env_vars.locals.integrations.enabled, []), "scion")
+  factory_gke_enabled = local.factory_enabled && try(local.env_vars.locals.integrations.scion.gke.enabled, false)
+  envoy_mcp_hosts = [
+    for name, entry in local.catalog : name
+    if entry.kind == "mcp" && lookup(local.gateways.host_rules, name, local.gateways.default) == "envoy"
+  ]
+  envoy_agent_hosts = [
+    for name, entry in local.catalog : name
+    if contains(["a2a", "adk"], try(entry.kind, "")) && lookup(local.gateways.host_rules, name, local.gateways.default) == "envoy"
+  ]
+  factory_mcp_invokers_enabled = local.factory_enabled && length(local.envoy_mcp_hosts) > 0 && length(local.envoy_agent_hosts) == 0
 }
 
 terraform {
@@ -76,6 +90,7 @@ dependency "security" {
     test_vm_sa_email        = "sa-test-vm-mock@mock.iam.gserviceaccount.com"
     mcp_invoker_sa_email    = "sa-mcp-invoker-mock@mock.iam.gserviceaccount.com"
     factory_identity_emails = {}
+    factory_gke_identity_principals = {}
   }
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
   mock_outputs_merge_strategy_with_state  = "shallow"
@@ -170,11 +185,13 @@ inputs = {
   # caller's token is forwarded), so it holds no run.invoker there.
   gateway_sa_email = dependency.security.outputs.envoy_sa_email
 
-  # roles/run.invoker on Envoy: the catalog callers of the hosts routed to it. Agent callers call with
-  # their own Agent Identity (principal://); the others with their service account (apigee-partner-mcp:
-  # the Apigee proxy runtime service account, only with partner_access = "apigee"). With the deprecated
-  # legacy_shared_invoker fallback, agents call as the shared MCP invoker service account instead.
-  # Nothing when no host is routed to Envoy.
+  # roles/run.invoker on Envoy: the catalog callers of the hosts routed to it, plus agent factory
+  # identities (VM GSAs and, with gke.enabled = true, GKE SPIFFE principals) when scion is enabled
+  # and Envoy routes MCP hosts only (never agent hosts, which Envoy re-signs with its own SA).
+  # Agent callers call with their own Agent Identity (principal://); the others with their service
+  # account (apigee-partner-mcp: the Apigee proxy runtime service account, only with partner_access =
+  # "apigee"). With the deprecated legacy_shared_invoker fallback, agents call as the shared MCP
+  # invoker service account instead. Nothing when no host is routed to Envoy.
   invoker_service_accounts = distinct(compact(concat(
     [for caller in local.envoy_callers : (
       contains(local.envoy_agent_callers, caller)
@@ -187,6 +204,8 @@ inputs = {
       : dependency.security.outputs["${replace(caller, "-", "_")}_sa_email"]
     )],
     local.legacy_shared_invoker && length(local.envoy_agent_callers) > 0 ? [dependency.security.outputs.mcp_invoker_sa_email] : [],
+    local.factory_mcp_invokers_enabled ? sort(values(try(dependency.security.outputs.factory_identity_emails, {}))) : [],
+    local.factory_mcp_invokers_enabled && local.factory_gke_enabled ? sort(values(try(dependency.security.outputs.factory_gke_identity_principals, {}))) : [],
   )))
 
   # Every catalog entry (env.yaml catalog), built from its unit's outputs (catalog unit => dependency
@@ -227,21 +246,37 @@ inputs = {
     ][0]
   }
 
-  # Agent factory run origin (env.yaml attribution.run_origin): usage.lua checks the factory service
-  # accounts' X-Esmeralda-* run headers. The payer is each account's catalog principal_teams row
-  # (refs to the layer-3 accounts), never a header. Same rows as the llm-gateway unit.
+  # Agent factory run origin (env.yaml attribution.run_origin): usage.lua checks the factory
+  # callers' (VM GSA emails and, with gke.enabled = true, GKE SPIFFE principals) X-Esmeralda-* run
+  # headers. The payer is each identity's catalog principal_teams row (refs to layer-3 accounts),
+  # never a header. Same rows as the llm-gateway unit.
   run_origin_mode = local.factory_enabled ? try(local.env_vars.locals.attribution.run_origin, "off") : "off"
-  caller_teams = local.factory_enabled ? {
-    for principal, rows in {
-      for row in try(local.env_vars.locals.catalog_attribution.principal_teams, []) :
-      lower(lookup({
-        for key, email in try(dependency.security.outputs.factory_identity_emails, {}) :
-        "layer-3-security:factory_${replace(replace(key, "/", "_"), "-", "_")}_sa_email" => email
-        }, row.principal, "")) => {
-        team         = row.team
-        cost_centers = row.cost_centers
-        owner_team   = try(local.env_vars.locals.catalog_factory_agents[row.caller].owner_team, "")
-      }...
-    } : principal => rows[0] if principal != ""
-  } : {}
+  caller_teams = merge(
+    local.factory_enabled ? {
+      for principal, rows in {
+        for row in try(local.env_vars.locals.catalog_attribution.principal_teams, []) :
+        lower(lookup({
+          for key, email in try(dependency.security.outputs.factory_identity_emails, {}) :
+          "layer-3-security:factory_${replace(replace(key, "/", "_"), "-", "_")}_sa_email" => email
+          }, row.principal, "")) => {
+          team         = row.team
+          cost_centers = row.cost_centers
+          owner_team   = try(local.env_vars.locals.catalog_factory_agents[row.caller].owner_team, "")
+        }...
+      } : principal => rows[0] if principal != ""
+    } : {},
+    local.factory_gke_enabled ? {
+      for principal, rows in {
+        for row in try(local.env_vars.locals.catalog_attribution.principal_teams, []) :
+        lookup({
+          for key, spiffe_principal in try(dependency.security.outputs.factory_gke_identity_principals, {}) :
+          "layer-3-security:factory_${replace(replace(key, "/", "_"), "-", "_")}_sa_email" => spiffe_principal
+          }, row.principal, "") => {
+          team         = row.team
+          cost_centers = row.cost_centers
+          owner_team   = try(local.env_vars.locals.catalog_factory_agents[row.caller].owner_team, "")
+        }...
+      } : principal => rows[0] if principal != ""
+    } : {},
+  )
 }

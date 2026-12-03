@@ -107,7 +107,7 @@ variable "rate_limit_per_minute" {
 }
 
 variable "caller_teams" {
-  description = "Agent factory callers whose run origin headers Envoy checks (passed to ./config): verified principal => paying team, its cost centres and the agent's owner team. Empty: nobody is checked."
+  description = "Agent factory callers whose run origin headers Envoy checks (passed to ./config): verified principal (service account email, lowercase, or Agent Identity principal://...) => paying team, its cost centres and the agent's owner team. Empty: nobody is checked."
   type = map(object({
     team         = string
     cost_centers = list(string)

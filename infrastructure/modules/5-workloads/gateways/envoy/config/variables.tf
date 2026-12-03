@@ -46,7 +46,7 @@ variable "token_validated_by_cloud_run_iam" {
 }
 
 variable "caller_teams" {
-  description = "Agent factory callers whose run origin headers usage.lua checks: verified principal (service account email, lowercase) => the team that pays for it (catalog principal_teams), that team's cost centres (the first is the default) and the agent's owner team. Callers not listed are exempt."
+  description = "Agent factory callers whose run origin headers usage.lua checks: verified principal (service account email, lowercase, or Agent Identity principal://...) => the team that pays for it (catalog principal_teams), that team's cost centres (the first is the default) and the agent's owner team. Callers not listed are exempt."
   type = map(object({
     team         = string
     cost_centers = list(string)
@@ -57,12 +57,12 @@ variable "caller_teams" {
   validation {
     condition = alltrue([
       for principal, t in var.caller_teams :
-      can(regex("^[^,=/|\\s\"\\\\]+$", principal)) &&
+      can(regex("^[^,=|\\s\"\\\\]+$", principal)) &&
       can(regex("^[a-z0-9][a-z0-9-]*$", t.team)) &&
       alltrue([for cc in t.cost_centers : can(regex("^[a-z0-9][a-z0-9-]*$", cc))]) &&
       (t.owner_team == "" || can(regex("^[a-z0-9][a-z0-9-]*$", t.owner_team)))
     ])
-    error_message = "caller_teams keys must not contain commas, '=', '/', '|', quotes, backslashes or spaces; teams and cost centres must be lowercase names (letters, digits and dashes)."
+    error_message = "caller_teams keys must not contain commas, '=', '|', quotes, backslashes or spaces; teams and cost centres must be lowercase names (letters, digits and dashes)."
   }
 }
 
