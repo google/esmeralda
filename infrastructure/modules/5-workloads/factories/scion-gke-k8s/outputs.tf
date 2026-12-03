@@ -32,6 +32,16 @@ output "broker_image" {
   value       = local.broker_image_by_digest
 }
 
+output "agent_harness_image" {
+  description = "Digest-pinned gemini-cli harness image reference configured in broker harness_overrides (empty when unset)."
+  value       = local.agent_harness_image_by_digest
+}
+
+output "agent_shell_image" {
+  description = "Digest-pinned shell harness image reference configured in broker harness_overrides (empty when unset)."
+  value       = local.agent_shell_image_by_digest
+}
+
 output "managed_agent_ksas" {
   description = "Sorted list of per-(team x agent) Kubernetes ServiceAccounts managed in runtime_namespace."
   value       = local.managed_ksas

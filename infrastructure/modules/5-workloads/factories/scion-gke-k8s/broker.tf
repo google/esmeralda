@@ -48,6 +48,32 @@ locals {
     length(local.gsa_to_ksa_mappings) > 0 ? {
       kubernetes_service_account_mappings = local.gsa_to_ksa_mappings
     } : {},
+    var.shared_dir_storage_class != "" ? {
+      shared_dir_storage_class = var.shared_dir_storage_class
+    } : {},
+    var.shared_dir_size != "" ? {
+      shared_dir_size = var.shared_dir_size
+    } : {},
+  )
+
+  broker_harness_overrides = merge(
+    local.agent_harness_image_by_digest != "" ? {
+      "gemini-cli" = {
+        image = local.agent_harness_image_by_digest
+      }
+    } : {},
+    local.agent_shell_image_by_digest != "" ? {
+      "shell" = {
+        image = local.agent_shell_image_by_digest
+      }
+    } : {},
+  )
+
+  broker_profile_gke = merge(
+    { runtime = "gke" },
+    length(local.broker_harness_overrides) > 0 ? {
+      harness_overrides = local.broker_harness_overrides
+    } : {},
   )
 
   broker_settings = merge(
@@ -61,13 +87,33 @@ locals {
         gke = local.broker_gke_runtime
       }
       profiles = {
-        gke    = { runtime = "gke" }
-        local  = { runtime = "gke" }
-        remote = { runtime = "gke" }
+        gke    = local.broker_profile_gke
+        local  = local.broker_profile_gke
+        remote = local.broker_profile_gke
       }
     },
     var.agent_image_registry != "" ? { image_registry = var.agent_image_registry } : {},
   )
+
+  broker_settings_yaml = yamlencode(local.broker_settings)
+
+  # Reconcile Terraform-managed settings.yaml onto the persistent PVC at every Pod start while
+  # preserving any runtime-persisted broker_id written by `scion runtime-broker join`.
+  seed_settings_script = <<-SH
+    set -eu
+    dst=/home/scion/.scion/settings.yaml
+    src=/etc/scion-config/settings.yaml
+    bid=""
+    if [ -s "$dst" ]; then
+      bid=$(sed -n 's/^[[:space:]]*"\{0,1\}broker_id"\{0,1\}:[[:space:]]*"\{0,1\}\([A-Za-z0-9._-][A-Za-z0-9._-]*\)"\{0,1\}[[:space:]]*$/\1/p' "$dst" | head -n 1)
+    fi
+    if [ -n "$bid" ] && ! grep -qE '^[[:space:]]*"?broker_id"?:' "$src"; then
+      awk -v bid="$bid" '{ print } /^  "broker":$/ || /^  broker:$/ { print "    \"broker_id\": \"" bid "\"" }' "$src" > "$dst.tmp"
+    else
+      cp "$src" "$dst.tmp"
+    fi
+    mv "$dst.tmp" "$dst"
+  SH
 
   broker_env_vars = concat(
     [{ name = "HOME", value = "/home/scion" }],
@@ -134,7 +180,7 @@ resource "kubernetes_role_v1" "broker" {
   rule {
     api_groups = [""]
     resources  = ["serviceaccounts"]
-    verbs      = ["list"]
+    verbs      = ["get", "list"]
   }
   rule {
     api_groups = ["secrets-store.csi.x-k8s.io"]
@@ -171,7 +217,7 @@ resource "kubernetes_config_map_v1" "broker_settings" {
   }
 
   data = {
-    "settings.yaml" = yamlencode(local.broker_settings)
+    "settings.yaml" = local.broker_settings_yaml
   }
 }
 
@@ -226,6 +272,9 @@ resource "kubernetes_deployment_v1" "broker" {
         labels = merge(local.common_labels, {
           app = "scion-broker"
         })
+        annotations = {
+          "esmeralda.dev/settings-sha256" = sha256(local.broker_settings_yaml)
+        }
       }
 
       spec {
@@ -242,8 +291,8 @@ resource "kubernetes_deployment_v1" "broker" {
           fs_group        = 1000
         }
 
-        # Seed a writable settings.yaml on the PVC on first boot so Scion can persist broker_id and
-        # hub credentials atomically without hitting EBUSY on a read-only ConfigMap subPath mount.
+        # Reconcile Terraform-managed settings.yaml onto the persistent PVC on every Pod start
+        # while preserving any runtime-persisted broker_id from `scion runtime-broker join`.
         init_container {
           name              = "seed-settings"
           image             = local.broker_image_by_digest
@@ -262,7 +311,7 @@ resource "kubernetes_deployment_v1" "broker" {
           command = [
             "/bin/sh",
             "-ec",
-            "if [ ! -s /home/scion/.scion/settings.yaml ]; then cp /etc/scion-config/settings.yaml /home/scion/.scion/settings.yaml; fi",
+            local.seed_settings_script,
           ]
 
           volume_mount {

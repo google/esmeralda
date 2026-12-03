@@ -24,6 +24,22 @@ locals {
     ? "${local.broker_image_name}@${local.image_digests[local.broker_image_name]}"
     : "${local.broker_image_name}:${local.env_vars.locals.container_tag}"
   )
+  harness_image_name = try(local.scion.hub.vm.harness_image, "scion-gemini-cli")
+  harness_image_ref = (
+    lookup(local.image_digests, local.harness_image_name, "") != ""
+    ? "${local.harness_image_name}@${local.image_digests[local.harness_image_name]}"
+    : "${local.harness_image_name}:${local.env_vars.locals.container_tag}"
+  )
+  shell_image_name = try(local.scion.hub.vm.shell_image, "scion-base")
+  shell_image_ref = (
+    local.shell_image_name == ""
+    ? ""
+    : (
+      lookup(local.image_digests, local.shell_image_name, "") != ""
+      ? "${local.shell_image_name}@${local.image_digests[local.shell_image_name]}"
+      : "${local.shell_image_name}:${local.env_vars.locals.container_tag}"
+    )
+  )
 
   # Optional custom OAuth 2.0 Client ID for programmatic Cloud Run IAP access by the in-cluster
   # broker (user-local env file, never hardcoded in the repository).
@@ -128,6 +144,10 @@ inputs = {
   broker_service_account_email = dependency.scion_gke.outputs.broker_service_account_email
   broker_image                 = "${local.release_repo ? dependency.cicd.outputs.release_repository_url : dependency.cicd.outputs.dev_repository_url}/${local.broker_image_ref}"
   agent_image_registry         = local.release_repo ? dependency.cicd.outputs.release_repository_url : dependency.cicd.outputs.dev_repository_url
+  agent_harness_image          = "${local.release_repo ? dependency.cicd.outputs.release_repository_url : dependency.cicd.outputs.dev_repository_url}/${local.harness_image_ref}"
+  agent_shell_image            = local.shell_image_ref == "" ? "" : "${local.release_repo ? dependency.cicd.outputs.release_repository_url : dependency.cicd.outputs.dev_repository_url}/${local.shell_image_ref}"
+  shared_dir_storage_class     = try(local.gke.shared_dir_storage_class, "")
+  shared_dir_size              = try(local.gke.shared_dir_size, "")
   hub_endpoint = (
     try(local.gke.broker_transport_mode, "") == "" && try(dependency.scion_hub.outputs.internal_hub_url, "") != ""
     ? dependency.scion_hub.outputs.internal_hub_url

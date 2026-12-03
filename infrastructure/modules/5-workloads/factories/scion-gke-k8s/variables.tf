@@ -161,6 +161,30 @@ variable "agent_image_registry" {
   default     = ""
 }
 
+variable "agent_harness_image" {
+  description = "Optional Artifact Registry image reference for the gemini-cli agent harness (tag or @sha256: digest; tag references are resolved to an immutable digest at plan time and pinned via profiles.*.harness_overrides.gemini-cli.image)."
+  type        = string
+  default     = ""
+}
+
+variable "agent_shell_image" {
+  description = "Optional Artifact Registry image reference for the shell harness (tag or @sha256: digest; tag references are resolved to an immutable digest at plan time and pinned via profiles.*.harness_overrides.shell.image)."
+  type        = string
+  default     = ""
+}
+
+variable "shared_dir_storage_class" {
+  description = "Optional ReadWriteMany Kubernetes StorageClass for Scion project shared-dir PVCs (e.g. standard-rwx / Filestore or NFS). Empty by default so GKE never auto-provisions Filestore unless explicitly opted in."
+  type        = string
+  default     = ""
+}
+
+variable "shared_dir_size" {
+  description = "Optional PVC storage request size when shared_dir_storage_class is set (e.g. \"10Gi\" or \"1Ti\")."
+  type        = string
+  default     = ""
+}
+
 variable "hub_endpoint" {
   description = "URL of the Scion Hub the in-cluster broker dials outbound over WebSocket."
   type        = string

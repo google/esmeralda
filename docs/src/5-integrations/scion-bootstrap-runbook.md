@@ -381,7 +381,26 @@ Expect `Connection: ok` and `Hub Status: healthy`.
 
 Reload **Projects → `<project>` → Settings → Runtime Brokers** and confirm `scion-gke-broker` appears alongside `Hosted Broker`. You can keep `Hosted Broker` as the default while validating agents explicitly dispatched to `scion-gke-broker`.
 
-*(Verified live in `dev`: internal VPC TLS `:8443`, HMAC join, PVC persistence across pod restart, and `online` control channel + heartbeat.)*
+#### 4. Disable the default `scratchpad` shared directory (when not using Filestore/NFS)
+
+By default, Scion creates a `scratchpad` shared directory on every project (`project_defaults.default_scratchpad = true`), which requires a `ReadWriteMany` PVC on Kubernetes. `factories/scion-gke-k8s` leaves `shared_dir_storage_class` empty by default so GKE does not auto-provision an expensive Filestore instance unless explicitly opted in. When your agents do not need `scratchpad`, disable the Hub default and remove `scratchpad` from the project:
+
+1. **Hub Web UI (recommended):**
+   * Open **Admin → Server Config → Project Default Settings** and turn off **Enable default scratchpad shared directory** (required first; while enabled, Scion refuses to delete `scratchpad` with `409 Conflict`).
+   * Open **Projects → `<project>` → Settings → Shared Directories** and remove **`scratchpad`**.
+2. **API equivalent (authenticated Hub admin session):**
+   ```javascript
+   await fetch('/api/v1/admin/project-defaults', {
+     method: 'PUT',
+     headers: { 'Content-Type': 'application/json' },
+     body: JSON.stringify({ default_scratchpad: false }),
+   }).then(r => r.json())
+   await fetch('/api/v1/projects/<project-id>/shared-dirs/scratchpad', { method: 'DELETE' })
+   ```
+
+If a fleet *does* require shared directories across GKE agent Pods, set `shared_dir_storage_class` (for example `standard-rwx` or a custom NFS StorageClass) on `factories/scion-gke-k8s` instead.
+
+*(Verified live in `dev`: internal VPC TLS `:8443`, HMAC join, PVC persistence across pod restart, `online` control channel + heartbeat, and Hub-dispatched GKE agent execution.)*
 
 ---
 

@@ -206,9 +206,17 @@ def test_scion_gke_k8s_module_manages_quotas_spiffe_ca_and_broker_declaratively(
     mod_k8s = REPO_ROOT / "infrastructure/modules/5-workloads/factories/scion-gke-k8s"
     assert mod_k8s.is_dir()
 
-    # Broker image resolves tags to digests (image.tf) and never assigns image = var.*.
+    # Broker and agent harness images resolve tags to digests (image.tf) and never assign image = var.*.
     image_tf = _strip_comments((mod_k8s / "image.tf").read_text())
     assert 'data "google_artifact_registry_docker_image" "broker"' in image_tf
+    assert 'data "google_artifact_registry_docker_image" "agent_harness"' in image_tf
+    assert 'data "google_artifact_registry_docker_image" "agent_shell"' in image_tf
+
+    # Optional shared_dir_storage_class defaults to empty so GKE never auto-provisions Filestore.
+    k8s_vars = _variables(mod_k8s)
+    for var_name in ("agent_harness_image", "agent_shell_image", "shared_dir_storage_class", "shared_dir_size"):
+        assert var_name in k8s_vars
+        assert re.search(r'\bdefault\s*=\s*""', k8s_vars[var_name])
 
     # Core namespaces, quotas, limit range, priority class, internal CA, and per-(team x agent) KSAs.
     main_tf = _strip_comments((mod_k8s / "main.tf").read_text())
@@ -268,6 +276,13 @@ def test_scion_gke_k8s_module_manages_quotas_spiffe_ca_and_broker_declaratively(
         "SCION_TRANSPORT_MODE",
         "SCION_TRANSPORT_AUDIENCE",
         "kubernetes_service_account_mappings",
+        "shared_dir_storage_class",
+        "harness_overrides",
+        "agent_harness_image_by_digest",
+        "agent_shell_image_by_digest",
+        "esmeralda.dev/settings-sha256",
+        "seed_settings_script",
+        'verbs      = ["get", "list"]',
         "wait_until_bound = false",
     ):
         assert required in broker_tf, f"scion-gke-k8s/broker.tf missing {required!r}"
