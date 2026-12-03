@@ -87,6 +87,45 @@ variable "proxy_image" {
   type        = string
 }
 
+variable "tls_proxy_image" {
+  description = "Artifact Registry image reference for the pure-Go in-pod TLS reverse proxy sidecar (scion-hub-tls-proxy; tag or @sha256: digest, resolved to an immutable digest at plan time). Required when internal_tls_secret_id is set."
+  type        = string
+  default     = ""
+}
+
+variable "internal_tls_secret_id" {
+  description = "Optional Layer-3 Secret Manager secret ID (factory_hub_tls_secret_id, format projects/<project>/secrets/<name>) holding the JSON leaf+CA cert and private key for in-cluster TLS (:8443 -> 127.0.0.1:8080) mounted via GKE Secret Manager CSI."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.internal_tls_secret_id == "" || can(regex("^projects/[a-z0-9-]+/secrets/[A-Za-z0-9_-]+$", var.internal_tls_secret_id))
+    error_message = "internal_tls_secret_id must be empty or match projects/<project>/secrets/<secret_id>."
+  }
+}
+
+variable "hub_tls_port" {
+  description = "Internal HTTPS port exposed by the tls-proxy sidecar and ClusterIP Service/scion-hub when internal_tls_secret_id is set."
+  type        = number
+  default     = 8443
+
+  validation {
+    condition     = var.hub_tls_port >= 1024 && var.hub_tls_port <= 65535
+    error_message = "hub_tls_port must be an unprivileged TCP port between 1024 and 65535."
+  }
+}
+
+variable "tls_proxy_health_port" {
+  description = "Plain-HTTP /healthz probe port exposed by the tls-proxy sidecar for kubelet readiness/liveness checks (blocked from cross-Pod ingress by NetworkPolicy)."
+  type        = number
+  default     = 8444
+
+  validation {
+    condition     = var.tls_proxy_health_port >= 1024 && var.tls_proxy_health_port <= 65535
+    error_message = "tls_proxy_health_port must be an unprivileged TCP port between 1024 and 65535."
+  }
+}
+
 variable "agent_image_registry" {
   description = "Optional container image registry prefix written to settings.yaml image_registry."
   type        = string
@@ -242,7 +281,7 @@ variable "iap_programmatic_clients" {
 }
 
 variable "trusted_proxies" {
-  description = "CIDR ranges or IP addresses trusted for X-Forwarded-* headers (the factory subnet CIDR for the Cloud Run IAP proxy, plus loopback 127.0.0.1/32 and ::1/128 when an in-pod TLS terminator is added). Never include the GKE Pods CIDR so untrusted agent Pods cannot forge X-Forwarded-Proto: https."
+  description = "CIDR ranges or IP addresses trusted for X-Forwarded-* headers (the factory subnet CIDR for the Cloud Run IAP proxy; loopback 127.0.0.1/32 and ::1/128 are appended automatically when internal_tls_secret_id is set). Never include the GKE Pods CIDR so untrusted agent Pods cannot forge X-Forwarded-Proto: https."
   type        = list(string)
   default     = []
 
@@ -252,8 +291,30 @@ variable "trusted_proxies" {
   }
 }
 
+variable "iap_proxy_source_cidrs" {
+  description = "CIDR ranges permitted by Dataplane V2 NetworkPolicy to reach plaintext Hub HTTP :8080 (Cloud Run IAP proxy Direct VPC egress and GKE node SNAT on the factory subnet). Defaults to var.trusted_proxies when empty; never include GKE Pod CIDRs."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for cidr in var.iap_proxy_source_cidrs : can(regex("^[0-9.]+(/[0-9]{1,2})?$", cidr))])
+    error_message = "iap_proxy_source_cidrs entries must be IPv4 addresses or CIDRs."
+  }
+}
+
+variable "webhook_source_cidrs" {
+  description = "Optional proxy-only subnet IPv4 CIDRs permitted by NetworkPolicy to reach :8080 when webhook_gateway_name is set."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for cidr in var.webhook_source_cidrs : can(regex("^[0-9.]+(/[0-9]{1,2})?$", cidr))])
+    error_message = "webhook_source_cidrs entries must be IPv4 addresses or CIDRs."
+  }
+}
+
 variable "agent_endpoint_override" {
-  description = "Optional explicit server.hub.agent_endpoint URL (set to an https:// URL such as https://scion-hub.<system_namespace>.svc.cluster.local:8443 once fronted by an internal TLS terminator; Scion v0.4.0-preview.5 rejects plaintext non-loopback endpoints on the kubernetes runtime). Defaults to local.internal_hub_url when empty."
+  description = "Optional explicit server.hub.agent_endpoint URL. Defaults to https://scion-hub.<system_namespace>.svc.cluster.local:<hub_tls_port> when internal_tls_secret_id is set (required by Scion v0.4.0-preview.5 on the kubernetes runtime)."
   type        = string
   default     = ""
 
@@ -304,6 +365,17 @@ variable "hub_resources" {
     requests_memory = optional(string, "512Mi")
     limits_cpu      = optional(string, "1")
     limits_memory   = optional(string, "2Gi")
+  })
+  default = {}
+}
+
+variable "tls_proxy_resources" {
+  description = "Container CPU/memory requests and limits for the pure-Go tls-proxy sidecar container."
+  type = object({
+    requests_cpu    = optional(string, "25m")
+    requests_memory = optional(string, "32Mi")
+    limits_cpu      = optional(string, "250m")
+    limits_memory   = optional(string, "128Mi")
   })
   default = {}
 }

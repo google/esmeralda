@@ -95,6 +95,7 @@ FACTORY = (
     Image("scion-hub-iap-proxy", "", config=".cloudbuild/scion-hub-iap-proxy.yaml"),
     Image("factory-reconcile", "apps/jobs/factory-reconcile", "esmeralda", "esmeralda"),
     Image("scion-broker", "apps/harnesses/scion-broker", config=".cloudbuild/scion-broker.yaml"),
+    Image("scion-hub-tls-proxy", "apps/harnesses/scion-hub-tls-proxy", config=".cloudbuild/scion-hub-tls-proxy.yaml"),
     Image("github-mcp", "apps/mcps/github-mcp", "orders", config=".cloudbuild/github-mcp.yaml"),
 )
 GROUPS = {"services": SERVICES, "agents": AGENTS, "images": SERVICES + AGENTS, "scion": FACTORY}

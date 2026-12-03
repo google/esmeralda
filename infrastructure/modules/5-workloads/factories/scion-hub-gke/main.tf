@@ -46,10 +46,23 @@ locals {
   )
 
   # Deterministic Cloud Run IAP audience and public HTTPS URL (no two-step bootstrap).
-  iap_audience     = "/projects/${data.google_project.factory.number}/locations/${var.region}/services/${local.proxy_service}"
-  hub_url          = "https://${local.proxy_service}-${data.google_project.factory.number}.${var.region}.run.app"
-  internal_hub_url = "http://scion-hub.${var.system_namespace}.svc.cluster.local:${var.hub_port}"
-  agent_endpoint   = var.agent_endpoint_override != "" ? var.agent_endpoint_override : local.internal_hub_url
+  iap_audience         = "/projects/${data.google_project.factory.number}/locations/${var.region}/services/${local.proxy_service}"
+  hub_url              = "https://${local.proxy_service}-${data.google_project.factory.number}.${var.region}.run.app"
+  internal_tls_enabled = var.internal_tls_secret_id != ""
+  internal_hub_url = (
+    local.internal_tls_enabled
+    ? "https://scion-hub.${var.system_namespace}.svc.cluster.local:${var.hub_tls_port}"
+    : "http://scion-hub.${var.system_namespace}.svc.cluster.local:${var.hub_port}"
+  )
+  agent_endpoint = var.agent_endpoint_override != "" ? var.agent_endpoint_override : local.internal_hub_url
+
+  # When the in-pod tls-proxy sidecar terminates TLS on :8443 -> 127.0.0.1:8080, Scion's
+  # ConfidentialArrival requires loopback addresses to be listed explicitly whenever
+  # server.trusted_proxies is non-empty (exact parity with scion-hub-vm).
+  effective_trusted_proxies = distinct(concat(
+    var.trusted_proxies,
+    local.internal_tls_enabled ? ["127.0.0.1/32", "::1/128"] : [],
+  ))
 
   admin_emails = distinct(concat(
     [for m in var.iap_members : trimprefix(m, "user:") if startswith(m, "user:")],
@@ -177,7 +190,7 @@ locals {
           secrets  = local.hub_secrets_config
           auth     = local.hub_auth_config
         },
-        length(var.trusted_proxies) > 0 ? { trusted_proxies = var.trusted_proxies } : {},
+        length(local.effective_trusted_proxies) > 0 ? { trusted_proxies = local.effective_trusted_proxies } : {},
       )
     },
   )
@@ -516,6 +529,99 @@ resource "kubernetes_deployment_v1" "hub" {
           }
         }
 
+        # Pure-Go internal TLS reverse proxy sidecar (:8443 -> http://127.0.0.1:8080):
+        # mounts the Layer-3 PKI JSON secret strictly inside this container (never scion-hub),
+        # reloads certs atomically on CSI symlink flips, enforces TLS 1.2+, strips all
+        # X-Goog-IAP-* headers, and forces X-Forwarded-Proto: https for Scion ConfidentialArrival.
+        dynamic "container" {
+          for_each = local.internal_tls_enabled && var.tls_proxy_image != "" ? [1] : []
+          content {
+            name              = "tls-proxy"
+            image             = local.image_by_digest["tls_proxy"]
+            image_pull_policy = "IfNotPresent"
+
+            args = [
+              "-listen-addr=:${var.hub_tls_port}",
+              "-health-addr=:${var.tls_proxy_health_port}",
+              "-upstream-url=http://127.0.0.1:${var.hub_port}",
+              "-tls-secret-file=/var/run/secrets/scion-tls/tls.json",
+            ]
+
+            security_context {
+              run_as_non_root            = true
+              run_as_user                = 1000
+              run_as_group               = 1000
+              allow_privilege_escalation = false
+              read_only_root_filesystem  = true
+              capabilities {
+                drop = ["ALL"]
+              }
+              seccomp_profile {
+                type = "RuntimeDefault"
+              }
+            }
+
+            port {
+              name           = "https"
+              container_port = var.hub_tls_port
+              protocol       = "TCP"
+            }
+
+            port {
+              name           = "tls-health"
+              container_port = var.tls_proxy_health_port
+              protocol       = "TCP"
+            }
+
+            startup_probe {
+              http_get {
+                path = "/healthz"
+                port = "tls-health"
+              }
+              period_seconds    = 2
+              failure_threshold = 30
+              timeout_seconds   = 2
+            }
+
+            readiness_probe {
+              http_get {
+                path = "/healthz"
+                port = "tls-health"
+              }
+              period_seconds    = 10
+              failure_threshold = 3
+              timeout_seconds   = 2
+            }
+
+            liveness_probe {
+              http_get {
+                path = "/healthz"
+                port = "tls-health"
+              }
+              period_seconds    = 20
+              failure_threshold = 6
+              timeout_seconds   = 2
+            }
+
+            resources {
+              requests = {
+                cpu    = var.tls_proxy_resources.requests_cpu
+                memory = var.tls_proxy_resources.requests_memory
+              }
+              limits = {
+                cpu    = var.tls_proxy_resources.limits_cpu
+                memory = var.tls_proxy_resources.limits_memory
+              }
+            }
+
+            volume_mount {
+              name       = "hub-tls"
+              mount_path = "/var/run/secrets/scion-tls"
+              read_only  = true
+            }
+          }
+        }
+
         volume {
           name = "scion-home"
 
@@ -539,6 +645,20 @@ resource "kubernetes_deployment_v1" "hub" {
             default_mode = "0444"
           }
         }
+
+        dynamic "volume" {
+          for_each = local.internal_tls_enabled ? [1] : []
+          content {
+            name = "hub-tls"
+            csi {
+              driver    = "secrets-store-gke.csi.k8s.io"
+              read_only = true
+              volume_attributes = {
+                secretProviderClass = local.tls_spc_name
+              }
+            }
+          }
+        }
       }
     }
   }
@@ -560,11 +680,25 @@ resource "kubernetes_deployment_v1" "hub" {
       condition     = !local.is_cloudsql || var.session_secret_name != ""
       error_message = "session_secret_name is required when hub_storage_mode is \"cloudsql\" (Scion HA preflight requires a durable session secret)."
     }
+    precondition {
+      condition     = !local.internal_tls_enabled || var.tls_proxy_image != ""
+      error_message = "tls_proxy_image is required when internal_tls_secret_id is set."
+    }
+    precondition {
+      condition     = !local.internal_tls_enabled || length(local.http_ingress_cidrs) > 0
+      error_message = "iap_proxy_source_cidrs (or trusted_proxies) must be non-empty when internal_tls_secret_id is set so the NetworkPolicy allows Cloud Run IAP proxy traffic on hub_port."
+    }
+    precondition {
+      condition     = !local.internal_tls_enabled || (var.hub_tls_port != var.hub_port && var.tls_proxy_health_port != var.hub_port && var.tls_proxy_health_port != var.hub_tls_port)
+      error_message = "hub_port, hub_tls_port, and tls_proxy_health_port must be distinct TCP ports."
+    }
   }
 
   depends_on = [
     google_service_account_iam_member.hub_workload_identity_user,
+    google_secret_manager_secret_iam_member.hub_tls_ksa_accessor,
     kubernetes_config_map_v1.hub_settings,
+    kubernetes_manifest.hub_tls_spc,
   ]
 }
 
@@ -583,11 +717,27 @@ resource "kubernetes_service_v1" "hub_internal" {
     type     = "ClusterIP"
     selector = local.k8s_selector_labels
 
-    port {
-      name        = "http"
-      port        = var.hub_port
-      target_port = "http"
-      protocol    = "TCP"
+    dynamic "port" {
+      for_each = local.internal_tls_enabled ? [1] : []
+      content {
+        name        = "https"
+        port        = var.hub_tls_port
+        target_port = "https"
+        protocol    = "TCP"
+      }
+    }
+
+    # Omit plaintext :8080 from the ClusterIP Service when internal TLS is active unless
+    # an isolated GitHub webhook Gateway API HTTPRoute targets it (Dataplane V2 NetworkPolicy
+    # still blocks all cluster Pods from reaching :8080 directly).
+    dynamic "port" {
+      for_each = !local.internal_tls_enabled || var.webhook_gateway_name != "" ? [1] : []
+      content {
+        name        = "http"
+        port        = var.hub_port
+        target_port = "http"
+        protocol    = "TCP"
+      }
     }
   }
 }

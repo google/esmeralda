@@ -43,8 +43,11 @@ import re
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 MOD_HUB_GKE = REPO_ROOT / "infrastructure/modules/5-workloads/factories/scion-hub-gke"
+MOD_SECURITY = REPO_ROOT / "infrastructure/modules/3-security"
+TLS_PROXY_DIR = REPO_ROOT / "apps/harnesses/scion-hub-tls-proxy"
 LIVE = REPO_ROOT / "infrastructure/live"
 UNIT = "layer-5-workloads/factories/scion-hub-gke/terragrunt.hcl"
+GKE_K8S_UNIT = "layer-5-workloads/factories/scion-gke-k8s/terragrunt.hcl"
 ENVS = ("dev", "prd")
 
 
@@ -136,6 +139,7 @@ def test_hub_images_are_digest_pinned():
     resources = _resources(MOD_HUB_GKE)
     dep = resources[("kubernetes_deployment_v1", "hub")]
     assert 'image             = local.image_by_digest["hub"]' in dep
+    assert 'image             = local.image_by_digest["tls_proxy"]' in dep
     assert "image             = local.cloudsql_proxy_image" in dep
     proxy = resources[("google_cloud_run_v2_service", "proxy")]
     assert 'image = local.image_by_digest["proxy"]' in proxy
@@ -176,11 +180,15 @@ def test_storage_modes_support_lean_pvc_and_cloudsql_iam_ha():
     assert 'backend        = "gcpsm"' in main_tf
     assert 'exclude = ["agent.user.prompt"]' in main_tf
 
-    # Internal ClusterIP Service and server.hub.agent_endpoint wiring.
+    # Internal ClusterIP Service and server.hub.agent_endpoint wiring (HTTPS :8443 when TLS enabled).
     svc = resources[("kubernetes_service_v1", "hub_internal")]
     assert 'name      = "scion-hub"' in svc
     assert 'type     = "ClusterIP"' in svc
+    assert 'name        = "https"' in svc
+    assert "port        = var.hub_tls_port" in svc
+    assert "for_each = !local.internal_tls_enabled || var.webhook_gateway_name != \"\" ? [1] : []" in svc
     assert "agent_endpoint = local.agent_endpoint" in main_tf
+    assert 'https://scion-hub.${var.system_namespace}.svc.cluster.local:${var.hub_tls_port}' in main_tf
     assert 'http://scion-hub.${var.system_namespace}.svc.cluster.local:${var.hub_port}' in main_tf
 
 
@@ -294,6 +302,16 @@ def test_trusted_proxies_excludes_gke_pods_cidr_and_documents_tls_policy():
         code = _strip_comments((LIVE / env / UNIT).read_text())
         assert "pods_cidr" not in code, f"{env}: trusted_proxies must not include gke.pods_cidr"
         assert "local.scion.subnet_cidr" in code
+        assert "factory_hub_tls_secret_id" in code
+        assert "iap_proxy_source_cidrs" in code
+
+        k8s_code = _strip_comments((LIVE / env / GKE_K8S_UNIT).read_text())
+        assert "try(local.scion.hub.gke.enabled, false) && !try(local.scion.hub.vm.enabled, false)" in k8s_code
+        assert ".svc.cluster.local:8443" in k8s_code
+
+    main_tf = _strip_comments((MOD_HUB_GKE / "main.tf").read_text())
+    assert '"127.0.0.1/32"' in main_tf and '"::1/128"' in main_tf
+    assert "effective_trusted_proxies" in main_tf
 
     readme = (MOD_HUB_GKE / "README.md").read_text()
     for token in ("transport_not_confidential", "CheckHubTransport", "checkAgentHubEndpoint", ":8443"):
@@ -301,6 +319,65 @@ def test_trusted_proxies_excludes_gke_pods_cidr_and_documents_tls_policy():
 
     variables = _variables(MOD_HUB_GKE)
     assert "^https?://" in variables["agent_endpoint_override"]
+
+
+def test_in_cluster_tls_sidecar_csi_and_network_policy_isolation():
+    """Option A pure-Go :8443 sidecar mounts CSI secret strictly in tls-proxy and isolates :8080."""
+    # Layer 3 PKI includes in-cluster Service SANs and create_before_destroy for zero-downtime VM sync.
+    pki_resources = _resources(MOD_SECURITY / "pki.tf")
+    csr = pki_resources[("tls_cert_request", "factory_hub_tls")]
+    assert '"scion-hub.${var.internal_domain}"' in csr
+    assert '"scion-hub.${var.factory_gke_system_namespace}.svc"' in csr
+    assert '"scion-hub.${var.factory_gke_system_namespace}.svc.cluster.local"' in csr
+    assert "create_before_destroy = true" in csr
+    assert "create_before_destroy = true" in pki_resources[("tls_locally_signed_cert", "factory_hub_tls")]
+    assert "create_before_destroy = true" in pki_resources[("google_secret_manager_secret_version", "factory_hub_tls")]
+
+    # Pure-Go stdlib-only sidecar (zero external dependencies, no go.sum, distroless non-root image).
+    go_mod = (TLS_PROXY_DIR / "go.mod").read_text()
+    assert "require " not in go_mod and "require(" not in go_mod
+    assert not (TLS_PROXY_DIR / "go.sum").exists()
+    dockerfile = (TLS_PROXY_DIR / "Dockerfile").read_text()
+    assert "gcr.io/distroless/static-debian12:nonroot" in dockerfile
+    assert "CGO_ENABLED=0" in dockerfile
+    assert "USER 65532:65532" in dockerfile
+    pipeline = (REPO_ROOT / ".cloudbuild/scion-hub-tls-proxy.yaml").read_text()
+    assert "_IMAGE: 'scion-hub-tls-proxy'" in pipeline
+
+    # Managed GKE Secret Manager CSI add-on (provider: gke, zero native K8s Secret sync).
+    resources = _resources(MOD_HUB_GKE)
+    spc = resources[("kubernetes_manifest", "hub_tls_spc")]
+    assert 'apiVersion = "secrets-store.csi.x-k8s.io/v1"' in spc
+    assert 'kind       = "SecretProviderClass"' in spc
+    assert 'provider = "gke"' in spc
+    assert "secretObjects" not in spc
+
+    ksa_iam = resources[("google_secret_manager_secret_iam_member", "hub_tls_ksa_accessor")]
+    assert 'role      = "roles/secretmanager.secretAccessor"' in ksa_iam
+    assert "principal://iam.googleapis.com/projects/" in ksa_iam
+    assert "/subject/ns/${var.system_namespace}/sa/" in ksa_iam
+
+    # CSI volume is mounted strictly inside tls-proxy (1 mount only, never in scion-hub).
+    dep = resources[("kubernetes_deployment_v1", "hub")]
+    assert 'driver    = "secrets-store-gke.csi.k8s.io"' in dep
+    assert dep.count('name       = "hub-tls"') == 1
+    assert 'mount_path = "/var/run/secrets/scion-tls"' in dep
+    assert '"-upstream-url=http://127.0.0.1:${var.hub_port}"' in dep
+    assert '!local.internal_tls_enabled || var.tls_proxy_image != ""' in dep
+
+    # Dataplane V2 NetworkPolicy isolates :8080 to ip_block (IAP subnet) and :8443 to broker + agents.
+    np = resources[("kubernetes_network_policy_v1", "hub_ingress")]
+    assert 'policy_types = ["Ingress"]' in np
+    assert "port     = tostring(var.hub_tls_port)" in np
+    assert 'app = "scion-broker"' in np
+    assert '"esmeralda.dev/scion-agents" = "true"' in np
+    assert "port     = tostring(var.hub_port)" in np
+    assert "ip_block" in np
+    assert "tls_proxy_health_port" not in np
+
+    outputs = (MOD_HUB_GKE / "outputs.tf").read_text()
+    assert 'output "internal_tls_enabled"' in outputs
+    assert 'output "tls_proxy_image"' in outputs
 
 
 # ── Module: zero secrets in manifests, ConfigMaps, or Terraform state ─────────

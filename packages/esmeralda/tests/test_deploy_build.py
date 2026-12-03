@@ -485,6 +485,13 @@ def test_build_scion_submits_the_factory_pipelines_and_stays_out_of_images(check
         "--substitutions=_IMAGE=scion-broker,_REPOSITORY_URL=us-central1-docker.pkg.dev/demo-cicd/containers,"
         "_TAG=t1,_SHA_TAG=dev-abc1234"
     ]
+    assert commands["scion-hub-tls-proxy"] == [
+        "gcloud builds submit apps/harnesses/scion-hub-tls-proxy --config=.cloudbuild/scion-hub-tls-proxy.yaml "
+        "--project=demo-cicd --service-account=projects/demo-cicd/serviceAccounts/builder@demo-cicd.iam.gserviceaccount.com "
+        "--gcs-source-staging-dir=gs://demo-cicd-build-source/source "
+        "--substitutions=_IMAGE=scion-hub-tls-proxy,_REPOSITORY_URL=us-central1-docker.pkg.dev/demo-cicd/containers,"
+        "_TAG=t1,_SHA_TAG=dev-abc1234"
+    ]
     assert commands["github-mcp"] == [
         "uv export --frozen --package orders --no-dev --no-emit-workspace --quiet "
         "-o apps/mcps/github-mcp/requirements.lock",
@@ -502,6 +509,7 @@ def test_build_scion_submits_the_factory_pipelines_and_stays_out_of_images(check
     assert [i.name for i in build.select("scion-hub-iap-proxy")[0]] == ["scion-hub-iap-proxy"]
     assert [i.name for i in build.select("factory-reconcile")[0]] == ["factory-reconcile"]
     assert [i.name for i in build.select("scion-broker")[0]] == ["scion-broker"]
+    assert [i.name for i in build.select("scion-hub-tls-proxy")[0]] == ["scion-hub-tls-proxy"]
     assert [i.name for i in build.select("github-mcp")[0]] == ["github-mcp"]
 
 

@@ -17,10 +17,15 @@
 # Deployment nor Cloud Run ever deploys a mutable tag directly.
 
 locals {
-  image_inputs = {
-    hub   = var.hub_image
-    proxy = var.proxy_image
-  }
+  image_inputs = merge(
+    {
+      hub   = var.hub_image
+      proxy = var.proxy_image
+    },
+    local.internal_tls_enabled && var.tls_proxy_image != "" ? {
+      tls_proxy = var.tls_proxy_image
+    } : {},
+  )
   image_resolvable = {
     for k, ref in local.image_inputs : k => can(regex("^[a-z0-9-]+-docker\\.pkg\\.dev/[^/]+/[^/]+/[^/@]+:[^/@]+$", ref))
   }

@@ -18,8 +18,13 @@ output "hub_url" {
 }
 
 output "internal_hub_url" {
-  description = "In-cluster ClusterIP HTTP URL of the Scion Hub (plain :8080; note Scion v0.4.0-preview.5 requires an HTTPS TLS terminator for remote broker register/join/control-channel/conduit and Kubernetes agent callbacks)."
+  description = "In-cluster ClusterIP URL for scion-broker and GKE agent Pod callbacks (https://...:8443 when internal_tls_secret_id is set; plain http://...:8080 only when internal TLS is disabled)."
   value       = local.internal_hub_url
+}
+
+output "internal_tls_enabled" {
+  description = "Whether the in-pod pure-Go TLS reverse proxy sidecar (:8443 -> 127.0.0.1:8080) and Dataplane V2 NetworkPolicy are active."
+  value       = local.internal_tls_enabled
 }
 
 output "hub_service_name" {
@@ -70,6 +75,11 @@ output "hub_image" {
 output "proxy_image" {
   description = "Digest-pinned container image reference deployed on the Cloud Run IAP proxy."
   value       = local.image_by_digest["proxy"]
+}
+
+output "tls_proxy_image" {
+  description = "Digest-pinned container image reference deployed on the in-pod TLS reverse proxy sidecar (empty when internal TLS is disabled)."
+  value       = lookup(local.image_by_digest, "tls_proxy", "")
 }
 
 output "webhook_route_name" {

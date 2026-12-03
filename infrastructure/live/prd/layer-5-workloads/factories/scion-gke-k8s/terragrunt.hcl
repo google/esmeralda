@@ -149,9 +149,13 @@ inputs = {
   shared_dir_storage_class     = try(local.gke.shared_dir_storage_class, "")
   shared_dir_size              = try(local.gke.shared_dir_size, "")
   hub_endpoint = (
-    try(local.gke.broker_transport_mode, "") == "" && try(dependency.scion_hub.outputs.internal_hub_url, "") != ""
-    ? dependency.scion_hub.outputs.internal_hub_url
-    : try(dependency.scion_hub.outputs.hub_url, "")
+    try(local.scion.hub.gke.enabled, false) && !try(local.scion.hub.vm.enabled, false)
+    ? "https://scion-hub.${try(local.gke.system_namespace, "scion-system")}.svc.cluster.local:8443"
+    : (
+      try(local.gke.broker_transport_mode, "") == "" && try(dependency.scion_hub.outputs.internal_hub_url, "") != ""
+      ? dependency.scion_hub.outputs.internal_hub_url
+      : try(dependency.scion_hub.outputs.hub_url, "")
+    )
   )
   broker_transport_mode     = try(local.gke.broker_transport_mode, "")
   broker_transport_audience = try(local.gke.broker_transport_mode, "") != "" ? local.broker_iap_client_id : ""

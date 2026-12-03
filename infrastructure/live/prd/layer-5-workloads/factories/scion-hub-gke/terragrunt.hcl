@@ -20,11 +20,16 @@ locals {
 
   release_repo  = lookup(local.env_vars.locals, "image_repository", "dev") == "release"
   image_digests = lookup(local.env_vars.locals, "image_digests", {})
+  default_images = {
+    hub_image       = "scion-broker"
+    proxy_image     = "scion-hub-iap-proxy"
+    tls_proxy_image = "scion-hub-tls-proxy"
+  }
   image_ref = {
-    for k in ["hub_image", "proxy_image"] : k => (
-      lookup(local.image_digests, try(local.hub_gke[k], ""), "") != ""
-      ? "${try(local.hub_gke[k], "")}@${local.image_digests[try(local.hub_gke[k], "")]}"
-      : "${try(local.hub_gke[k], "")}:${local.env_vars.locals.container_tag}"
+    for k, default_name in local.default_images : k => (
+      lookup(local.image_digests, try(local.hub_gke[k], default_name), "") != ""
+      ? "${try(local.hub_gke[k], default_name)}@${local.image_digests[try(local.hub_gke[k], default_name)]}"
+      : "${try(local.hub_gke[k], default_name)}:${local.env_vars.locals.container_tag}"
     )
   }
 
@@ -81,7 +86,8 @@ dependency "networking" {
 dependency "security" {
   config_path = "../../../layer-3-security"
   mock_outputs = {
-    factory_hub_sa_email = "hub-mock@mock.iam.gserviceaccount.com"
+    factory_hub_sa_email      = "hub-mock@mock.iam.gserviceaccount.com"
+    factory_hub_tls_secret_id = ""
   }
   mock_outputs_allowed_terraform_commands = ["validate", "plan"]
   mock_outputs_merge_strategy_with_state  = "shallow"
@@ -122,9 +128,11 @@ inputs = {
   hub_name                  = try(local.hub_gke.name, "gke")
   hub_service_account_email = dependency.security.outputs.factory_hub_sa_email
 
-  hub_image            = "${local.release_repo ? dependency.cicd.outputs.release_repository_url : dependency.cicd.outputs.dev_repository_url}/${local.image_ref.hub_image}"
-  proxy_image          = "${local.release_repo ? dependency.cicd.outputs.release_repository_url : dependency.cicd.outputs.dev_repository_url}/${local.image_ref.proxy_image}"
-  agent_image_registry = local.release_repo ? dependency.cicd.outputs.release_repository_url : dependency.cicd.outputs.dev_repository_url
+  hub_image              = "${local.release_repo ? dependency.cicd.outputs.release_repository_url : dependency.cicd.outputs.dev_repository_url}/${local.image_ref.hub_image}"
+  proxy_image            = "${local.release_repo ? dependency.cicd.outputs.release_repository_url : dependency.cicd.outputs.dev_repository_url}/${local.image_ref.proxy_image}"
+  tls_proxy_image        = "${local.release_repo ? dependency.cicd.outputs.release_repository_url : dependency.cicd.outputs.dev_repository_url}/${local.image_ref.tls_proxy_image}"
+  internal_tls_secret_id = try(dependency.security.outputs.factory_hub_tls_secret_id, "")
+  agent_image_registry   = local.release_repo ? dependency.cicd.outputs.release_repository_url : dependency.cicd.outputs.dev_repository_url
 
   hub_storage_mode      = try(local.hub_gke.storage_mode, "pvc")
   hub_pvc_size          = try(local.hub_gke.pvc_size, "10Gi")
@@ -140,6 +148,7 @@ inputs = {
   iap_members              = local.members
   iap_programmatic_clients = local.programmatic_clients
   trusted_proxies          = local.trusted_proxies
+  iap_proxy_source_cidrs   = local.trusted_proxies
 
   webhook_gateway_name = try(local.hub_gke.webhook_gateway, "")
 }
