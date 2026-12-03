@@ -151,6 +151,53 @@ resource "google_storage_bucket" "build_source" {
 }
 
 # --------------------------------------------------------------------
+# Remote Terraform state bucket (optional opt-in via ESMERALDA_STATE_BUCKET).
+# Hardened for state durability and least-privilege access:
+#   - uniform_bucket_level_access = true (IAM-only, no legacy ACLs)
+#   - public_access_prevention    = "enforced"
+#   - versioning enabled + 30 archived versions retained for rollback
+#   - 7-day soft-delete retention policy
+#   - force_destroy = false (protects live state against accidental deletion)
+# --------------------------------------------------------------------
+
+resource "google_storage_bucket" "tfstate" {
+  project                     = google_project.cicd.project_id
+  name                        = "${google_project.cicd.project_id}-tfstate"
+  location                    = var.region
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+  force_destroy               = false
+
+  versioning {
+    enabled = true
+  }
+
+  soft_delete_policy {
+    retention_duration_seconds = 604800 # 7 days
+  }
+
+  lifecycle_rule {
+    condition {
+      num_newer_versions = 30
+      with_state         = "ARCHIVED"
+    }
+    action {
+      type = "Delete"
+    }
+  }
+
+  labels = {
+    "managed-by"  = "terragrunt-esmeralda"
+    "env"         = "shared"
+    "cost-center" = "shared-cicd-and-artifacts"
+    "team"        = "platform-engineering"
+    "purpose"     = "terraform-state"
+  }
+
+  depends_on = [time_sleep.api_propagation]
+}
+
+# --------------------------------------------------------------------
 # Builder identity: builds any image, writes only to the dev repository
 # --------------------------------------------------------------------
 

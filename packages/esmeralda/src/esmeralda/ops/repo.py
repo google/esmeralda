@@ -38,6 +38,7 @@ from typing import Any
 from esmeralda.ops import envfile
 
 REPO_ENV_VAR = "ESMERALDA_REPO"
+STATE_BUCKET_VAR = "ESMERALDA_STATE_BUCKET"
 LIVE = Path("infrastructure/live")
 UNIT_FILE = "terragrunt.hcl"
 _SKIP_DIRS = {".terragrunt-cache", ".terraform", ".local_states"}
@@ -124,10 +125,32 @@ def _hcl_string(text: str, key: str) -> str:
     return match.group(1) if match else ""
 
 
+def state_bucket(root: Path, env: str | None = None, *, environ: dict[str, str] | None = None) -> tuple[str, str]:
+    """``(bucket_name, source)`` matching ``root.hcl``: ``ESMERALDA_STATE_BUCKET`` wins over ``env.yaml``.
+
+    ``source`` is one of ``env``, ``env-file``, ``env.yaml``, or ``none``.
+    """
+    env_map = os.environ if environ is None else environ
+    from_env = (env_map.get(STATE_BUCKET_VAR) or "").strip()
+    if from_env:
+        return from_env, "env"
+    found = envfile.read(env_map)
+    from_file = (found.values.get(STATE_BUCKET_VAR) or "").strip()
+    if from_file:
+        return from_file, "env-file"
+    if env:
+        env_yaml = root / LIVE / env / "env.yaml"
+        if env_yaml.is_file():
+            from_yaml = _hcl_string(env_yaml.read_text(), "state_bucket").strip()
+            if from_yaml:
+                return from_yaml, "env.yaml"
+    return "", "none"
+
+
 def backend(root: Path, env: str) -> str:
-    """``gcs`` when env.yaml sets both state_project and state_bucket (as root.hcl decides), else ``local``."""
-    text = env_locals(root, env)
-    return "gcs" if _hcl_string(text, "state_project") and _hcl_string(text, "state_bucket") else "local"
+    """``gcs`` when ``ESMERALDA_STATE_BUCKET`` or ``env.yaml`` ``state_bucket`` is set, else ``local``."""
+    bucket, _ = state_bucket(root, env)
+    return "gcs" if bucket else "local"
 
 
 def gateways_block(root: Path, env: str) -> dict[str, Any]:
@@ -277,7 +300,9 @@ def unit_state(root: Path, env: str, unit: str, *, timeout: float = 120.0) -> Un
     if result.returncode != 0:
         return UnitState(unit, None, None, {}, [])
     try:
-        return parse_output_json(unit, json.loads(result.stdout or "{}"))
+        stdout = result.stdout or "{}"
+        start = stdout.find("{")
+        return parse_output_json(unit, json.loads(stdout[start:] if start >= 0 else stdout))
     except json.JSONDecodeError:
         return UnitState(unit, None, None, {}, [])
 
@@ -487,8 +512,11 @@ def status(root: Path, env: str = "dev") -> dict[str, Any]:
                 pass
 
     infra_summary = infra.status(root, env)
+    bucket, _ = state_bucket(root, env)
+    extra_backend = {"state_bucket": bucket} if bucket else {}
     return {
         **infra_summary,
+        **extra_backend,
         "git": ginfo,
         "local_state_units": local_state_units,
         "images": {
@@ -592,6 +620,8 @@ def _check_local_state_dir(root: Path, env: str) -> tuple[bool, str]:
     env_path = live_dir / env
     if not (env_path / "env.yaml").is_file():
         return False, f"missing environment config {LIVE}/{env}/env.yaml"
+    if backend(root, env) == "gcs":
+        return True, "remote GCS backend active (local state directory optional)"
     state_root = live_dir / ".local_states" / env
     if not state_root.exists():
         if os.access(live_dir, os.R_OK | os.W_OK):
@@ -694,6 +724,19 @@ def _env_checks() -> list[dict[str, Any]]:
             "required": False,
             "source": origin,
             "detail": where.get(origin, "unset (optional: layer-4-governance creates no alert email channel)"),
+        }
+    )
+    origin = envfile.source(STATE_BUCKET_VAR, env_file=found)
+    checks.append(
+        {
+            "name": f"env:{STATE_BUCKET_VAR}",
+            "status": "ok",
+            "required": False,
+            "source": origin,
+            "detail": where.get(
+                origin,
+                f"unset (optional: local state under {LIVE}/.local_states; run `esmeralda state migrate` for GCS)",
+            ),
         }
     )
     return checks

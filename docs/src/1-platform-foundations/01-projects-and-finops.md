@@ -22,7 +22,7 @@ What happens if Garimpo deploys all of those teams into a single Google Cloud pr
 * **Deploy:** `uv run esmeralda deploy --layer 1 --env <env>` (or `make deploy-projects ENV=<env>`)
 
 > [!NOTE]
-> The CI/CD project is **not** part of Layer 1. It is created once, for all environments, by Layer 0 (`uv run esmeralda deploy --layer 0` / `make deploy-cicd`, run from the checkout that holds the layer-0 state, module [`0-cicd`](../../../infrastructure/modules/0-cicd/main.tf)) as `esm-cicd-<sfx>`. It holds the mutable dev image repository (`esmeralda-containers`), the immutable release repository (`esmeralda-containers-release`), and the `sa-esmeralda-builder` / `sa-esmeralda-promoter` service accounts.
+> The CI/CD project is **not** part of Layer 1. It is created once, for all environments, by Layer 0 (`uv run esmeralda deploy --layer 0` / `make deploy-cicd`, module [`0-cicd`](../../../infrastructure/modules/0-cicd/main.tf)) as `esm-cicd-<sfx>`. It holds the mutable dev image repository (`esmeralda-containers`), the immutable release repository (`esmeralda-containers-release`), the `sa-esmeralda-builder` / `sa-esmeralda-promoter` service accounts, and the hardened remote Terraform state bucket (`esm-cicd-<sfx>-tfstate`).
 
 ---
 
@@ -198,3 +198,55 @@ gcloud projects list --filter="name:esm-dev-*" --format="table(projectId, projec
 # Inspect billing linkage of the AI CoE agents project
 gcloud beta billing projects describe "$(uv run esmeralda status --env dev --unit layer-1-projects --output ai_coe_agents_project_id)"
 ```
+
+---
+
+## 7. Remote Terraform State (GCS Bucket & Migration)
+
+By default, `infrastructure/live/root.hcl` stores Terraform state locally under `infrastructure/live/.local_states/` so a fresh checkout can bootstrap Layer 0 with zero cloud prerequisites. For team collaboration, CI/CD, and multi-worktree development, Esmeralda supports remote Google Cloud Storage (GCS) state without committing real bucket or project IDs to Git.
+
+### Hardened State Bucket (`0-cicd`)
+
+Layer 0 (`infrastructure/modules/0-cicd/`) provisions a dedicated state bucket (`<cicd-project>-tfstate`, exported as `tfstate_bucket_name` and `tfstate_bucket_url`) hardened with:
+
+* `uniform_bucket_level_access = true` (IAM-only access, no legacy ACLs)
+* `public_access_prevention = "enforced"`
+* Object versioning enabled with a lifecycle rule pruning archived versions after 30 newer versions
+* 7-day soft-delete retention (`soft_delete_policy`)
+* `force_destroy = false` to protect live state from accidental deletion
+
+When `ESMERALDA_STATE_BUCKET` is set (in `~/.config/esmeralda/env` or the shell environment; optional `env.yaml` `state_bucket` override for private forks), `root.hcl` switches every unit to `backend "gcs"` with `prefix = path_relative_to_include()` (`gs://<bucket>/<env>/<unit>/default.tfstate`) and `skip_bucket_creation = true`.
+
+### Flow A: Zero-to-One Bootstrap (Layer 0 Bucket)
+
+```bash
+# 1. Apply Layer 0 (creates the hardened <cicd-project>-tfstate bucket)
+uv run esmeralda deploy --layer 0
+
+# 2. Inspect active backend and preview the ordered migration plan (zero changes)
+uv run esmeralda state status
+uv run esmeralda state migrate --dry-run
+
+# 3. Back up .local_states outside the repo, migrate all units to GCS, and write ~/.config/esmeralda/env
+uv run esmeralda state migrate --yes --write-env
+
+# 4. Verify Terraform plans cleanly against GCS before archiving local state files
+uv run esmeralda plan --all --env dev
+```
+
+### Flow B: Bring Your Own (BYO) Corporate State Bucket
+
+If your landing zone already provides a governed GCS state bucket, skip creating state in the Layer 0 bucket and point `esmeralda state migrate` directly at your corporate bucket:
+
+```bash
+# 1. Preview the migration plan against your existing corporate bucket
+uv run esmeralda state migrate --bucket <your-state-bucket> --dry-run
+
+# 2. Back up local states outside the repo, migrate, and persist ESMERALDA_STATE_BUCKET in ~/.config/esmeralda/env
+uv run esmeralda state migrate --bucket <your-state-bucket> --yes --write-env
+```
+
+For a brand-new environment with no local state yet, simply add `ESMERALDA_STATE_BUCKET=<your-state-bucket>` to `~/.config/esmeralda/env` (`chmod 600`) before running `uv run esmeralda deploy --all --env dev`.
+
+> [!IMPORTANT]
+> `esmeralda state migrate` always writes a timestamped `0700` backup of `.local_states` outside the repository (default `~/.config/esmeralda/state-backups/<UTC-timestamp>/`) before running `terragrunt init -migrate-state -force-copy`, aborts immediately on the first unit failure, and never deletes `.local_states/` automatically.

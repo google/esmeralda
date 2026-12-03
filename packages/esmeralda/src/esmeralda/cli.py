@@ -45,6 +45,9 @@ Repository & platform operations (backed by ``esmeralda.ops``):
 * ``esmeralda logs <target> [--env dev|prd] [--minutes 30] [--severity DEFAULT] [--limit 50] [--json]``
 * ``esmeralda contracts [--section all|entrypoint|gateway_adapter|agent_card|env_yaml] [--json]``
 * ``esmeralda guard [--staged | --diff <range> | --all] [--json]``
+* ``esmeralda state status [--env all|shared|dev|prd] [--json]``
+* ``esmeralda state migrate [--bucket <name>] [--env all|shared|dev|prd] [--dry-run] [--yes] [--write-env]
+  [--backup-dir <dir>] [--json]``
 * ``esmeralda catalog resolve [--env <env>|all] [--format json|hcl|terraform] [--write | --check]``
 * ``esmeralda catalog show [--env <env>] [--target <name>] [--caller <name>] [--provenance] [--inventory]
   [--format table|tree] [--legend | --no-legend] [--json]``
@@ -68,7 +71,7 @@ from esmeralda import certs
 
 USAGE = (
     "usage: esmeralda {run,serve,query,mcp,status,doctor,units,plan,apply,deploy,destroy,build,lock,release,verify,"
-    "logs,contracts,guard,catalog} ...  "
+    "logs,contracts,guard,state,catalog,factory} ...  "
     "(esmeralda run -- <command> [args...])"
 )
 
@@ -915,6 +918,26 @@ def _ops_dispatch(args: argparse.Namespace) -> int:
             print(json.dumps(data, indent=2) if args.json else _format_guard(data))
             return 0 if data.get("ok") else 1
 
+        if args.cmd == "state":
+            from esmeralda.ops import state
+
+            if args.state_cmd == "status":
+                data = state.state_status(root, env=args.env)
+                print(json.dumps(data, indent=2) if args.json else state.format_status(data))
+                return 0
+            data = state.migrate(
+                root,
+                bucket=args.bucket,
+                env=args.env,
+                dry_run=args.dry_run,
+                yes=args.yes,
+                write_env=args.write_env,
+                backup_dir=args.backup_dir,
+                timeout=args.timeout,
+            )
+            print(json.dumps(data, indent=2) if args.json else state.format_migrate(data))
+            return int(data["exit_code"])
+
     except OpsError as exc:
         if getattr(args, "json", False):
             print(json.dumps({"ok": False, "error": str(exc)}, indent=2))
@@ -1502,6 +1525,65 @@ def _parser() -> argparse.ArgumentParser:
     guard_mode.add_argument("--all", action="store_true", help="scan all tracked files in the repository")
     guard_mode.add_argument("--message-file", help="scan a commit message file")
     _add_common_ops_flags(guard_p, with_env=False)
+
+    state_p = sub.add_parser(
+        "state",
+        help="inspect the active Terraform state backend (local vs GCS) and safely migrate local states to GCS",
+    )
+    state_sub = state_p.add_subparsers(dest="state_cmd", required=True)
+    st_status = state_sub.add_parser(
+        "status",
+        help="show the active backend (local vs GCS), ESMERALDA_STATE_BUCKET status, and units with local state",
+    )
+    st_status.add_argument(
+        "--env",
+        default="all",
+        help="environment to inspect: all (default), shared, dev, or prd",
+    )
+    _add_common_ops_flags(st_status, with_env=False)
+
+    st_migrate = state_sub.add_parser(
+        "migrate",
+        help="back up .local_states outside the repo and migrate units to GCS via terragrunt init -migrate-state",
+    )
+    st_migrate.add_argument(
+        "--bucket",
+        help="target GCS state bucket (default: $ESMERALDA_STATE_BUCKET, else layer-0-cicd tfstate_bucket_name)",
+    )
+    st_migrate.add_argument(
+        "--env",
+        default="all",
+        help="environment(s) to migrate: all (default: shared -> dev -> prd), shared, dev, or prd",
+    )
+    st_migrate.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print the exact ordered migration plan and commands without making any changes",
+    )
+    st_migrate.add_argument(
+        "--yes",
+        action="store_true",
+        help="confirm executing the backup and terragrunt init -migrate-state migration",
+    )
+    st_migrate.add_argument(
+        "--write-env",
+        action="store_true",
+        help="after all units migrate, write ESMERALDA_STATE_BUCKET=<bucket> to ~/.config/esmeralda/env (chmod 600)",
+    )
+    st_migrate.add_argument(
+        "--backup-dir",
+        help=(
+            "directory outside the repo for the pre-migration backup "
+            "(default: ~/.config/esmeralda/state-backups/<UTC>)"
+        ),
+    )
+    st_migrate.add_argument(
+        "--timeout",
+        type=_positive_seconds,
+        default=600.0,
+        help="seconds allowed for each unit's terragrunt init command (default: 600)",
+    )
+    _add_common_ops_flags(st_migrate, with_env=False)
 
     catalog_p = sub.add_parser(
         "catalog",

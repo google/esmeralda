@@ -73,7 +73,6 @@ NOT_OPERATOR_VARS = {
 
 # Documented in the example before the code that reads them lands on main (feature branches).
 PENDING_VARS = {
-    "ESMERALDA_STATE_BUCKET": "remote GCS Terraform state (root.hcl)",
     "ESMERALDA_UI_IAP_ACCESSORS": "Esmeralda console unit (frontends/esmeralda-ui)",
 }
 
