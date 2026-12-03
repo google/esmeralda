@@ -32,8 +32,9 @@ Repository & platform operations (backed by ``esmeralda.ops``):
 * ``esmeralda doctor [--env dev|prd] [--json]``
 * ``esmeralda units [--env dev|prd] [--layer 0..5] [--json]``
 * ``esmeralda plan <unit|--all> [--env dev|prd] [--json]``
-* ``esmeralda apply <unit> [--env dev|prd] [--allow-destroy] [--json]``
-* ``esmeralda deploy <unit>... | --layer N | --all [--env dev|prd] [--allow-destroy] [--dry-run] [--json]``
+* ``esmeralda apply <unit> [--env dev|prd] [--allow-destroy] [--allow-local-state] [--json]``
+* ``esmeralda deploy <unit>... | --layer N | --all [--env dev|prd] [--allow-destroy] [--allow-local-state]
+  [--dry-run] [--json]``
 * ``esmeralda destroy --env dev --confirm dev [--dry-run] [--json]``
 * ``esmeralda build <agents|services|images|package|<image>> [--tag T] [--skip-tests] [--dry-run] [--verify]``
 * ``esmeralda lock [PKG...] [--dry-run] | esmeralda lock --check``
@@ -45,6 +46,9 @@ Repository & platform operations (backed by ``esmeralda.ops``):
 * ``esmeralda logs <target> [--env dev|prd] [--minutes 30] [--severity DEFAULT] [--limit 50] [--json]``
 * ``esmeralda contracts [--section all|entrypoint|gateway_adapter|agent_card|env_yaml] [--json]``
 * ``esmeralda guard [--staged | --diff <range> | --all] [--json]``
+* ``esmeralda state status [--env all|shared|dev|prd] [--json]``
+* ``esmeralda state migrate [--bucket <name>] [--env all|shared|dev|prd] [--dry-run] [--yes] [--write-env]
+  [--backup-dir <dir>] [--json]``
 * ``esmeralda catalog resolve [--env <env>|all] [--format json|hcl|terraform] [--write | --check]``
 * ``esmeralda catalog show [--env <env>] [--target <name>] [--caller <name>] [--provenance] [--inventory]
   [--format table|tree] [--legend | --no-legend] [--json]``
@@ -68,7 +72,7 @@ from esmeralda import certs
 
 USAGE = (
     "usage: esmeralda {run,serve,query,mcp,status,doctor,units,plan,apply,deploy,destroy,build,lock,release,verify,"
-    "logs,contracts,guard,catalog} ...  "
+    "logs,contracts,guard,state,catalog,factory} ...  "
     "(esmeralda run -- <command> [args...])"
 )
 
@@ -266,6 +270,9 @@ def _format_doctor(data: dict[str, Any]) -> str:
         else f"❌ {data.get('failed', 1)} required check(s) failed."
     )
     lines.append(verdict)
+    for c in data.get("checks") or []:
+        if c.get("action"):
+            lines.append(f"👉 {c['action']}")
     return "\n".join(lines)
 
 
@@ -322,6 +329,8 @@ def _format_plan(data: dict[str, Any]) -> str:
 
 
 def _format_apply(data: dict[str, Any]) -> str:
+    if data.get("local_state_guard"):
+        return f"⛔ {data.get('reason')}"
     lines = [_format_single_plan(data)]
     if data.get("refused"):
         lines.append(f"⛔ {data.get('reason')}")
@@ -329,6 +338,11 @@ def _format_apply(data: dict[str, Any]) -> str:
         lines.append(f"✅ Applied {data.get('env')}/{data.get('unit')} ({data.get('apply_seconds', 0)}s)")
     return "\n".join(lines)
 
+
+_ALLOW_LOCAL_STATE_HELP = (
+    "apply with local Terraform state even though layer 0 already created the GCS state bucket "
+    "(otherwise units other than shared/layer-0-cicd exit 2 until `esmeralda state migrate`)"
+)
 
 _STEP_ICONS = {
     "applied": "✅", "planned": "📋", "built": "✅", "passed": "✅", "destroyed": "🧹", "dry-run": "📝",
@@ -344,7 +358,9 @@ def _format_deploy(data: dict[str, Any]) -> str:
         icon = _STEP_ICONS.get(step.get("status", ""), "•")
         label = step["step"] if step.get("kind") == "unit" else f"{step.get('kind')} {step['step']}"
         detail = ""
-        if "counts" in step or step.get("status") in ("planned", "applied", "refused"):
+        if not step.get("local_state_guard") and (
+            "counts" in step or step.get("status") in ("planned", "applied", "refused")
+        ):
             c = step.get("counts") or {}
             detail = f"+{c.get('add', 0)} ~{c.get('change', 0)} -{c.get('destroy', 0)}"
             detail += f" ±{c['replace']}" if c.get("replace") else ""
@@ -732,6 +748,7 @@ def _ops_dispatch(args: argparse.Namespace) -> int:
             )
             options = deploy.Options(
                 allow_destroy=args.allow_destroy,
+                allow_local_state=args.allow_local_state,
                 timeout=args.timeout,
                 dry_run=args.dry_run,
                 cicd_dir=args.cicd_dir,
@@ -840,13 +857,22 @@ def _ops_dispatch(args: argparse.Namespace) -> int:
             if not args.all_units and not args.unit:
                 raise OpsError("Specify a <unit> or pass --all")
             target = "--all" if args.all_units else args.unit
+            from esmeralda.ops import state
+
+            if warning := state.local_state_warning(root, args.env, None if args.all_units else args.unit):
+                print(warning, file=sys.stderr)
             data = infra.plan_unit(root, args.env, target, all_units=args.all_units)
             print(json.dumps(data, indent=2) if args.json else _format_plan(data))
             return 0
 
         if args.cmd == "apply":
             data = infra.apply_unit(
-                root, args.env, args.unit, allow_destroy=args.allow_destroy, timeout=args.timeout
+                root,
+                args.env,
+                args.unit,
+                allow_destroy=args.allow_destroy,
+                allow_local_state=args.allow_local_state,
+                timeout=args.timeout,
             )
             print(json.dumps(data, indent=2) if args.json else _format_apply(data))
             return int(data.get("exit_code", 2 if data.get("refused") else 0))
@@ -914,6 +940,26 @@ def _ops_dispatch(args: argparse.Namespace) -> int:
             )
             print(json.dumps(data, indent=2) if args.json else _format_guard(data))
             return 0 if data.get("ok") else 1
+
+        if args.cmd == "state":
+            from esmeralda.ops import state
+
+            if args.state_cmd == "status":
+                data = state.state_status(root, env=args.env)
+                print(json.dumps(data, indent=2) if args.json else state.format_status(data))
+                return 0
+            data = state.migrate(
+                root,
+                bucket=args.bucket,
+                env=args.env,
+                dry_run=args.dry_run,
+                yes=args.yes,
+                write_env=args.write_env,
+                backup_dir=args.backup_dir,
+                timeout=args.timeout,
+            )
+            print(json.dumps(data, indent=2) if args.json else state.format_migrate(data))
+            return int(data["exit_code"])
 
     except OpsError as exc:
         if getattr(args, "json", False):
@@ -1238,7 +1284,7 @@ def _parser() -> argparse.ArgumentParser:
     doctor = sub.add_parser(
         "doctor",
         help="preflight check (make preflight): required tools and versions, billing env var, ADC token, uv.lock, "
-        "and local state readability",
+        "local state readability, and whether local state should move to the layer 0 GCS bucket",
     )
     _add_common_ops_flags(doctor, with_env=True)
 
@@ -1272,6 +1318,11 @@ def _parser() -> argparse.ArgumentParser:
         help="permit plans that destroy or replace resources (otherwise exits 2)",
     )
     apply_p.add_argument(
+        "--allow-local-state",
+        action="store_true",
+        help=_ALLOW_LOCAL_STATE_HELP,
+    )
+    apply_p.add_argument(
         "--timeout",
         type=_positive_seconds,
         default=900.0,
@@ -1299,6 +1350,7 @@ def _parser() -> argparse.ArgumentParser:
         help="layer 0 -> 1-3 -> 4 -> image builds -> layer 5 (as make deploy-all)",
     )
     deploy_p.add_argument("--allow-destroy", action="store_true", help="permit destroy/replace plans in every unit")
+    deploy_p.add_argument("--allow-local-state", action="store_true", help=_ALLOW_LOCAL_STATE_HELP)
     deploy_p.add_argument(
         "--timeout", type=_positive_seconds, default=1800.0,
         help="seconds allowed for each unit's plan and apply (default: 1800)",
@@ -1502,6 +1554,65 @@ def _parser() -> argparse.ArgumentParser:
     guard_mode.add_argument("--all", action="store_true", help="scan all tracked files in the repository")
     guard_mode.add_argument("--message-file", help="scan a commit message file")
     _add_common_ops_flags(guard_p, with_env=False)
+
+    state_p = sub.add_parser(
+        "state",
+        help="inspect the active Terraform state backend (local vs GCS) and safely migrate local states to GCS",
+    )
+    state_sub = state_p.add_subparsers(dest="state_cmd", required=True)
+    st_status = state_sub.add_parser(
+        "status",
+        help="show the active backend (local vs GCS), ESMERALDA_STATE_BUCKET status, and units with local state",
+    )
+    st_status.add_argument(
+        "--env",
+        default="all",
+        help="environment to inspect: all (default), shared, dev, or prd",
+    )
+    _add_common_ops_flags(st_status, with_env=False)
+
+    st_migrate = state_sub.add_parser(
+        "migrate",
+        help="back up .local_states outside the repo and migrate units to GCS via terragrunt init -migrate-state",
+    )
+    st_migrate.add_argument(
+        "--bucket",
+        help="target GCS state bucket (default: $ESMERALDA_STATE_BUCKET, else layer-0-cicd tfstate_bucket_name)",
+    )
+    st_migrate.add_argument(
+        "--env",
+        default="all",
+        help="environment(s) to migrate: all (default: shared -> dev -> prd), shared, dev, or prd",
+    )
+    st_migrate.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print the exact ordered migration plan and commands without making any changes",
+    )
+    st_migrate.add_argument(
+        "--yes",
+        action="store_true",
+        help="confirm executing the backup and terragrunt init -migrate-state migration",
+    )
+    st_migrate.add_argument(
+        "--write-env",
+        action="store_true",
+        help="after all units migrate, write ESMERALDA_STATE_BUCKET=<bucket> to ~/.config/esmeralda/env (chmod 600)",
+    )
+    st_migrate.add_argument(
+        "--backup-dir",
+        help=(
+            "directory outside the repo for the pre-migration backup "
+            "(default: ~/.config/esmeralda/state-backups/<UTC>)"
+        ),
+    )
+    st_migrate.add_argument(
+        "--timeout",
+        type=_positive_seconds,
+        default=600.0,
+        help="seconds allowed for each unit's terragrunt init command (default: 600)",
+    )
+    _add_common_ops_flags(st_migrate, with_env=False)
 
     catalog_p = sub.add_parser(
         "catalog",

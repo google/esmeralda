@@ -147,7 +147,22 @@ The entry point VIP is reserved by Layer 2 in the core subnet: GCP picks a free 
 | [`jq`](https://jqlang.org/download/) | any | Parsing Terraform outputs in the `make` targets (`build-images`, `deploy-all`) and `scripts/` (`esmeralda verify`) |
 | `git`, `make`, `bash` | any | Checkout, `make` targets and helper scripts |
 
-`uv run esmeralda doctor --env dev` (or `make preflight`) checks that these tools are on your `PATH` (and Python >= 3.10, Terraform >= 1.5). Export your billing account (`ESMERALDA_BILLING_ACCOUNT`, and optionally `ESMERALDA_ORG_ID` and `ESMERALDA_ALERT_EMAIL`, the address that receives the governance alerts) and review `infrastructure/live/<env>/env.yaml`. If your projects sit under a folder (`folder_id`), set `ESMERALDA_ORG_ID`, or give the identity running Terraform `resourcemanager.folders.get` on the folder chain (for example `roles/browser`) so the Agent Identity trust domain can resolve the organization.
+`uv run esmeralda doctor --env dev` (or `make preflight`) checks that these tools are on your `PATH` (and Python >= 3.10, Terraform >= 1.5). Then review `infrastructure/live/<env>/env.yaml`.
+
+<a id="configure-your-environment"></a>
+#### Configure your environment (`ESMERALDA_*` variables)
+
+Terragrunt and the `esmeralda` CLI read a few `ESMERALDA_*` variables from a user-local env file **outside the repository**. [`infrastructure/esmeralda.env.example`](infrastructure/esmeralda.env.example) lists every one of them (required, needed only when a feature is enabled in `env.yaml`, or optional), who reads it and its format:
+
+```bash
+mkdir -p ~/.config/esmeralda
+cp -n infrastructure/esmeralda.env.example ~/.config/esmeralda/env  # -n: keep an existing file; or the path in $ESMERALDA_ENV_FILE
+chmod 600 ~/.config/esmeralda/env                                 # never commit it
+# edit it: ESMERALDA_BILLING_ACCOUNT is required; uncomment the optional ones you need
+uv run esmeralda doctor --env dev                                 # where each variable comes from (values never shown)
+```
+
+`ESMERALDA_BILLING_ACCOUNT` is the only variable every environment needs. If your projects sit under a folder (`folder_id`), set `ESMERALDA_ORG_ID`, or give the identity running Terraform `resourcemanager.folders.get` on the folder chain (for example `roles/browser`) so the Agent Identity trust domain can resolve the organization. Variables already exported in your shell win over the file.
 
 #### 1. Using the `esmeralda` CLI (Recommended)
 
@@ -184,6 +199,8 @@ uv run esmeralda destroy --env dev --confirm dev     # layers 5 -> 1, never laye
 ```
 
 `--dry-run` plans each unit against the deployed outputs of the units it depends on. On a fresh environment it can only plan layers 0 and 1, so deploy the first time layer by layer: `esmeralda deploy` plans every unit before applying it.
+
+Layer 0 creates a GCS bucket for Terraform state. Once it exists, `apply` and `deploy` stop on local state for every other unit and print the `esmeralda state migrate --bucket <bucket> --write-env` command to run first (`esmeralda doctor` shows it too); see [Remote Terraform state](docs/src/1-platform-foundations/01-projects-and-finops.md#flow-a-zero-to-one-bootstrap-layer-0-bucket).
 
 Coding agents can also inspect the workspace directly via the read-only MCP server:
 

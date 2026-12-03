@@ -25,8 +25,10 @@ guard, apply the saved planfile), in the order the Makefile's ``deploy-*`` chain
   (``release.verify_images``);
 * ``--all``: layer 0 -> 1-3 -> 4 -> image builds -> layer 5 (as ``make deploy-all``).
 
-It stops at the first failure or destroy-guard refusal and reports every step. ``dry_run`` plans
-each unit (read-only) and prints the build commands instead.
+It stops at the first failure, destroy-guard refusal or local-state-guard refusal (a unit other than
+layer 0 while the env still uses local state although layer 0 created the GCS state bucket; see
+``state.local_state_refusal``) and reports every step. ``dry_run`` plans each unit (read-only) and
+prints the build commands instead.
 """
 
 from __future__ import annotations
@@ -59,6 +61,7 @@ class Step:
 @dataclass
 class Options:
     allow_destroy: bool = False
+    allow_local_state: bool = False
     timeout: float = DEFAULT_TIMEOUT
     dry_run: bool = False
     cicd_dir: str | None = None
@@ -183,7 +186,13 @@ def _unit(root: Path, env: str, step: Step, opts: Options) -> dict[str, Any]:
             "would_refuse": destructive > 0 and not opts.allow_destroy,
         }
     applied = infra.apply_unit(
-        root, env, step.name, allow_destroy=opts.allow_destroy, timeout=opts.timeout, directory=directory
+        root,
+        env,
+        step.name,
+        allow_destroy=opts.allow_destroy,
+        allow_local_state=opts.allow_local_state,
+        timeout=opts.timeout,
+        directory=directory,
     )
     return {**applied, "status": "refused" if applied.get("refused") else "applied"}
 
@@ -210,9 +219,17 @@ def _verify(root: Path, step: Step, opts: Options) -> dict[str, Any]:
 
 def deploy(root: Path, env: str, steps: list[Step], opts: Options) -> dict[str, Any]:
     """Runs ``steps`` in order; stops at the first failure or refusal. Never raises for a step failure."""
+    from esmeralda.ops import state
+
     results: list[dict[str, Any]] = []
     exit_code = 0
     started = time.monotonic()
+    warning = None
+    if opts.dry_run and not opts.allow_local_state:
+        if any(s.kind == "unit" and not state.is_layer0(s.name) for s in steps):
+            warning = state.local_state_warning(root, env)
+        if warning:
+            opts.progress(warning)
     for index, step in enumerate(steps, 1):
         verb = "plan" if opts.dry_run and step.kind == "unit" else ("apply" if step.kind == "unit" else step.kind)
         opts.progress(
@@ -237,15 +254,19 @@ def deploy(root: Path, env: str, steps: list[Step], opts: Options) -> dict[str, 
             exit_code = 2 if outcome["status"] == "refused" else int(outcome.get("exit_code") or 1)
             break
     pending = [{"step": s.name, "kind": s.kind, "status": "pending"} for s in steps[len(results) :]]
-    return {
+    data = {
         "env": env,
         "dry_run": opts.dry_run,
         "allow_destroy": opts.allow_destroy,
+        "allow_local_state": opts.allow_local_state,
         "ok": exit_code == 0,
         "exit_code": exit_code,
         "steps": results + pending,
         "seconds": round(time.monotonic() - started, 1),
     }
+    if warning:
+        data["local_state_warning"] = warning
+    return data
 
 
 # ------------------------------------------------------------------------------------------

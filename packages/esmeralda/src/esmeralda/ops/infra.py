@@ -181,13 +181,21 @@ def list_units(root: Path, env: str, *, layer: int | None = None) -> dict[str, A
         cicd_hcl = root / repo.LIVE / "shared" / "layer-0-cicd" / repo.UNIT_FILE
         if cicd_hcl.is_file():
             cicd_state = root / repo.LIVE / ".local_states" / "shared" / "layer-0-cicd" / "terraform.tfstate"
+            cicd_bucket, _ = repo.state_bucket(root, "shared")
+            if cicd_bucket and (root / repo.LIVE / "shared" / "env.yaml").is_file():
+                cicd_st = repo.unit_state(root, "shared", "layer-0-cicd")
+                cicd_deployed: bool | None = cicd_st.deployed
+                cicd_resources: int | None = cicd_st.resources
+            else:
+                cicd_deployed = cicd_state.is_file()
+                cicd_resources = None
             items.append(
                 {
                     "unit": "shared/layer-0-cicd",
                     "layer": 0,
-                    "deployed": cicd_state.is_file(),
+                    "deployed": cicd_deployed,
                     "local_state": cicd_state.is_file(),
-                    "resources": None,
+                    "resources": cicd_resources,
                     "enabled": True,
                     "excluded": False,
                     "dependencies": [],
@@ -497,11 +505,23 @@ def apply_unit(
     unit: str,
     *,
     allow_destroy: bool = False,
+    allow_local_state: bool = False,
     timeout: float = 900.0,
     directory: Path | None = None,
 ) -> dict[str, Any]:
-    """Plans ``unit`` to a planfile first, enforces the destroy guard, and applies the saved planfile."""
+    """Plans ``unit`` to a planfile first, enforces the destroy guard, and applies the saved planfile.
+
+    Before planning, the local-state guard refuses (exit 2, no Terragrunt call) any unit other than
+    ``shared/layer-0-cicd`` while ``env`` uses the local backend although Layer 0 already exports
+    ``tfstate_bucket_name``, unless ``allow_local_state`` is set.
+    """
     resolved, directory = locate_unit(root, env, unit, directory=directory)
+    if not allow_local_state:
+        from esmeralda.ops import state
+
+        refusal = state.local_state_refusal(root, env, resolved)
+        if refusal:
+            return refusal
     planned = plan_unit(root, env, resolved, timeout=timeout, directory=directory)
     counts = planned.get("counts") or {}
     destroy_count = int(counts.get("destroy", 0)) + int(counts.get("replace", 0))

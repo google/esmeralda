@@ -517,6 +517,7 @@ def test_hints_and_error_lines():
     assert "gcloud auth login" in repo.hint("ERROR: Reauthentication required.")
     assert "application-default login" in repo.hint("Could not find default credentials")
     assert "ESMERALDA_BILLING_ACCOUNT" in repo.hint('Error: get_env: "ESMERALDA_BILLING_ACCOUNT" not set')
+    assert "infrastructure/esmeralda.env.example" in repo.hint('get_env: "ESMERALDA_BILLING_ACCOUNT" not set')
     assert repo.hint("all good") is None
     text = "noise\n\x1b[31m│ Error: boom\x1b[0m\n│\nmore noise\n"
     assert repo.error_lines(text) == ["Error: boom"]

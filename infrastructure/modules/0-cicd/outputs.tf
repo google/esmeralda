@@ -54,3 +54,13 @@ output "build_source_bucket" {
   description = "GCS bucket where `gcloud builds submit` stages build sources."
   value       = google_storage_bucket.build_source.name
 }
+
+output "tfstate_bucket_name" {
+  description = "Hardened GCS bucket for remote Terraform state (opt-in via ESMERALDA_STATE_BUCKET)."
+  value       = google_storage_bucket.tfstate.name
+}
+
+output "tfstate_bucket_url" {
+  description = "gs:// URL of the hardened GCS bucket for remote Terraform state."
+  value       = "gs://${google_storage_bucket.tfstate.name}"
+}
