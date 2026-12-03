@@ -67,7 +67,13 @@ which reads this unit's `hub_url`, `instance_name` and `zone` outputs.
 ## Access
 
 `iap_members` (`user:` / `group:` only) get `roles/iap.httpsResourceAccessor` on the proxy; users
-also become hub admins. The live units read them from `ESMERALDA_FACTORY_HUB_MEMBERS` in the
+also become hub admins. In addition, the module creates a dedicated zero-GCP-privilege headless
+admin service account (`scion-hub-<name>-admin`, exported as `factory_admin_sa_email`), grants it
+`roles/iap.httpsResourceAccessor` on the proxy, includes it in `server.hub.admin_emails` (so Scion
+auto-provisions it as super-admin on its first IAP request with zero manual UI clicks), and grants
+`roles/iam.serviceAccountTokenCreator` on it strictly to `iap_members` (never agent SAs) plus
+self-sign so `esmeralda factory bootstrap|status|sync|start --auth sa` runs headless from
+workstations and CI. The live units read `iap_members` from `ESMERALDA_FACTORY_HUB_MEMBERS` in the
 user-local env file, never from the repository. The deployer needs `roles/compute.networkUser` on the
 factory subnet (layer 2 grants it only to the Cloud Run service agent) to reserve the address and
 create the VM there; an organization or Shared VPC administrator already has it.

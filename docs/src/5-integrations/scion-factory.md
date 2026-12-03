@@ -263,23 +263,26 @@ For every step from an empty environment to a working hub (apply order, Terrafor
 `esmeralda factory` keeps every team Scion project equal to the catalog. It reads the hub URL, VM and factory project from the Terraform outputs (`factories/scion-hub`, `layer-1-projects`), never from the repository:
 
 ```bash
-uv run --frozen esmeralda factory status --env dev
-uv run --frozen esmeralda factory sync --env dev --dry-run
-uv run --frozen esmeralda factory sync --env dev
+uv run --frozen esmeralda factory bootstrap --env dev --auth sa --dry-run
+uv run --frozen esmeralda factory bootstrap --env dev --auth sa [--broker scion-gke-broker --set-default-broker]
+uv run --frozen esmeralda factory status --env dev --auth sa
+uv run --frozen esmeralda factory sync --env dev --auth sa --dry-run
+uv run --frozen esmeralda factory sync --env dev --auth sa
 ```
 
+* **`bootstrap`** runs an idempotent, zero-touch hub setup from the catalog and Terraform outputs (recommended with `--auth sa`, which uses the hub's zero-GCP-privilege headless admin SA `factory_admin_sa_email` via `signJwt` — no browser, no OAuth client secret, no Scion token, and no manual UI clicks): disables `default_scratchpad` when GKE is enabled (or `--no-default-scratchpad`), creates missing team projects, registers and verifies every compiled `(team × agent)` GCP service account, grants least-privilege `project-viewer` to `sa-factory-reconcile-<env>` (printing the one-line `gcloud run jobs execute` command if not auto-provisioned yet), attaches an online `--broker` (and sets it as default with `--set-default-broker`), invokes `factory sync`, and prints the direct UI link for any project still needing its one-step external GitHub App OAuth binding.
 * **`status`** shows hub health, who you are on the hub, and per team project the drift: the project missing, env vars missing or outdated, service accounts not registered or not verified, settings, the `esmeralda-rules` skill not published or not auto-injected, templates missing or outdated (file by file), or a stored `GITHUB_TOKEN` secret. Items marked `[manual]` need the hub UI. Exit `3` when anything drifts.
 * **`sync`** fixes the rest, per project: the model gateway env vars (`GOOGLE_GENAI_USE_VERTEXAI`, `GOOGLE_VERTEX_BASE_URL`, `GOOGLE_CLOUD_PROJECT` = the layer-1 CX agents project, `GOOGLE_CLOUD_LOCATION=global`, `NODE_EXTRA_CA_CERTS`), `ESMERALDA_BILLED_TEAM` / `ESMERALDA_BILLED_COST_CENTER`, `FACTORY_SA_<AGENT>` (that team's account for each agent), registration and verification of those accounts, **Assign** mode with the team's lead account as default and `defaultHarnessConfig=gemini-cli`, the skill (published as `--skill-version`, default `1.2.0`, and auto-injected) and one template per agent (`tests/` stays in the repository). It is idempotent, never starts agents, and `--team <team>` limits it to one team. `--dry-run --offline` prints the desired state without contacting the hub.
-* **`start`** starts one run in a team's project as that team's service account for the agent, labelled with the team, agent and issue, and prints its link: `uv run --frozen esmeralda factory start --env dev --team esmeralda-contributors --agent esmeralda-lead --issue 123` (the lead gets agent role `full`, so it can dispatch children; add `--dry-run` to see the request first).
+* **`start`** starts one run in a team's project as that team's service account for the agent, labelled with the team, agent and issue, and prints its link: `uv run --frozen esmeralda factory start --env dev --auth sa --team esmeralda-contributors --agent esmeralda-lead --issue 123` (the lead gets agent role `full`, so it can dispatch children; use `--auth sa` or `--auth iap` so Scion authenticates an interactive web-session admin rather than a UAT, which cannot hold `project.secret_read`; add `--dry-run` to see the request first).
 
 How the CLI reaches the IAP-protected hub (`--auth`, default `auto`):
 
 | Mode | Hub identity | Needs (user-local env file `~/.config/esmeralda/env`, never the repository) |
 |---|---|---|
+| `sa` | headless admin or job service account, through IAP via `Proxy-Authorization` (no browser, no OAuth client secret, no Scion token, no key; full admin & `role=full`) | Automatically resolves `factory_admin_sa_email` from `factories/scion-hub` Terraform outputs (or override via `--sa` / `ESMERALDA_FACTORY_HUB_SA`). Signs a short-lived JWT via IAM Credentials `signJwt` (`aud = <hub_url>/*`) using your workstation ADC (granted `serviceAccountTokenCreator` via `iap_members`) or self-sign in CI/Cloud Run. Also used by `factory reconcile --scheduled` |
 | `tunnel` | the user who created the Scion token | `ESMERALDA_SCION_HUB_TOKEN`: a Scion User Access Token (create it in the hub UI). The CLI opens an SSH port forward through IAP to the VM's `127.0.0.1:8080` (`gcloud compute ssh --tunnel-through-iap`), so you need IAP TCP forwarding and OS Login on the VM |
-| `iap` | you, through IAP (no Scion token) | `ESMERALDA_FACTORY_HUB_OAUTH_CLIENT_ID` / `_SECRET`: a desktop OAuth client that the hub proxy's IAP settings allow as a programmatic client. The first run signs you in through the browser and caches a refresh token in `~/.config/esmeralda/` (mode 0600) |
+| `iap` | you (or impersonated SA), through IAP as an interactive web session (no Scion token; full admin & `role=full`) | Sent in `Proxy-Authorization: Bearer <id_token>` (never `Authorization`). For human operators: Desktop OAuth PKCE via `ESMERALDA_FACTORY_HUB_OAUTH_CLIENT_ID` / `_SECRET` (caches refresh token in `~/.config/esmeralda/` mode 0600). For service accounts (or `--impersonate-sa` / `ESMERALDA_FACTORY_IAP_IMPERSONATE_SA`): `gcloud auth print-identity-token` with `--iap-audience` / `ESMERALDA_FACTORY_IAP_CLIENT_ID` / `ESMERALDA_FACTORY_BROKER_IAP_CLIENT_ID` |
 | `token` | the token's user | `ESMERALDA_SCION_HUB_TOKEN` and `--hub-url` for a hub reachable without IAP (for example on the VM itself) |
-| `sa` | the service account, through IAP (no Scion token, no key) | `ESMERALDA_FACTORY_HUB_SA`: a service account with `roles/iap.httpsResourceAccessor` on the hub proxy and `iam.serviceAccounts.signJwt` (granted to itself on Cloud Run, or to an impersonator locally). Used by `factory reconcile --scheduled` |
 
 `auto` picks `iap` when its client is configured, else `tunnel`, else `sa`. A Scion token cannot register GCP service accounts (the hub keeps that for interactive admin sessions): with `tunnel` or `token`, `sync` reports those items as failed with the UI path (**Project Settings → GCP Service Accounts**), and they sync on the next run once registered. Tokens are never printed.
 
@@ -337,7 +340,7 @@ uv run --frozen pytest apps/harnesses/scion-gemini-cli/test_llm_gateway_proxy.py
 uv run --frozen pytest integrations/scion/mcp/test_mcp_oidc_proxy.py
 uv run --frozen pytest integrations/scion/triggers/validate_triggers.py
 uv run --frozen --package esmeralda --extra dev pytest tests/security/test_factory_identities.py tests/security/test_factory_reconcile_unit.py tests/security/test_factory_gke.py
-uv run --frozen --package esmeralda --extra dev pytest packages/esmeralda/tests/test_factory.py packages/esmeralda/tests/test_verify_factory.py
+uv run --frozen --package esmeralda --extra dev pytest packages/esmeralda/tests/test_factory.py packages/esmeralda/tests/test_factory_bootstrap.py packages/esmeralda/tests/test_verify_factory.py
 uv run --frozen --package esmeralda --extra dev pytest packages/esmeralda/tests/test_factory_reconcile.py packages/esmeralda/tests/test_factory_reconcile_scheduled.py packages/esmeralda/tests/test_factory_outcomes.py
 uv run --frozen --package esmeralda --extra dev pytest tests/governance/test_factory_hourly_cost.py tests/governance/test_factory_cost_per_issue.py
 uv run --frozen --package esmeralda --extra dev pytest tests/apigee/test_run_origin.py tests/gateway/test_run_origin.py

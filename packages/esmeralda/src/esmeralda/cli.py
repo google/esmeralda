@@ -948,7 +948,7 @@ def _factory_reconcile(args: argparse.Namespace, root: Path, ctx: Any) -> int:
         agents = factory_reconcile.agents_from_payload(payload)
         teams = {str(k): str(v) for k, v in (payload.get("project_teams") or {}).items()} if isinstance(payload, dict) else {}
     else:
-        with factory.connect(ctx, args.auth) as client:
+        with _factory_connect(ctx, args) as client:
             teams = factory_reconcile.hub_project_teams(client, projects)
             agents = factory_reconcile.fetch_hub_agents(client, teams)
     data = factory_reconcile.report(day, usage, agents, teams)
@@ -1046,9 +1046,23 @@ def _factory_outcomes(args: argparse.Namespace) -> int:
         return 2
 
 
+def _factory_connect(ctx: Any, args: argparse.Namespace) -> Any:
+    from esmeralda.ops import factory
+
+    kw: dict[str, Any] = {}
+    if getattr(args, "iap_audience", None):
+        kw["iap_audience"] = args.iap_audience
+    if getattr(args, "impersonate_sa", None):
+        kw["impersonate_sa"] = args.impersonate_sa
+    if getattr(args, "sa", None):
+        kw["sa_email"] = args.sa
+    return factory.connect(ctx, args.auth, **kw)
+
+
 def _factory(args: argparse.Namespace) -> int:
-    """``factory status | sync | start | reconcile | outcomes | logs | look | conversations | inspect``: exit 0 ok,
-    1 sync failures (sync) or nothing to look at (look), 2 error, 3 drift / discrepancies (status, reconcile)."""
+    """``factory bootstrap | status | sync | start | reconcile | outcomes | logs | look | conversations | inspect``:
+    exit 0 ok, 1 failures (sync, bootstrap) or nothing to look at (look), 2 error, 3 drift / discrepancies
+    (status, reconcile)."""
     from esmeralda.ops import factory
     from esmeralda.ops.repo import OpsError
     from esmeralda.ops.scion_hub import HubError
@@ -1078,7 +1092,25 @@ def _factory(args: argparse.Namespace) -> int:
             return 0
         if args.factory_cmd == "reconcile":
             return _factory_reconcile(args, root, ctx)
-        with factory.connect(ctx, args.auth) as client:
+        with _factory_connect(ctx, args) as client:
+            if args.factory_cmd == "bootstrap":
+                from esmeralda.ops import factory_bootstrap
+
+                data = factory_bootstrap.bootstrap(
+                    root,
+                    ctx,
+                    client,
+                    team=args.team,
+                    dry_run=args.dry_run,
+                    default_scratchpad=args.default_scratchpad,
+                    reconciler_sa=args.reconciler_sa,
+                    broker=args.broker,
+                    set_default_broker=args.set_default_broker,
+                    git_remote=args.git_remote or "",
+                    skill_version=args.skill_version,
+                )
+                print(json.dumps(data, indent=2) if args.json else factory_bootstrap.format_bootstrap(data))
+                return 1 if data["failed"] else 0
             if args.factory_cmd == "status":
                 data = factory.status(root, ctx, client, team=args.team, skill_version=args.skill_version)
                 print(json.dumps(data, indent=2) if args.json else factory.format_status(data))
@@ -1102,7 +1134,7 @@ def _factory(args: argparse.Namespace) -> int:
 
 def _factory_debug(args: argparse.Namespace, root: Path, ctx: Any) -> int:
     """``factory logs | look | conversations | inspect`` (errors are handled by ``_factory``)."""
-    from esmeralda.ops import factory, factory_debug
+    from esmeralda.ops import factory_debug
 
     def emit(data: dict, text: str) -> None:
         print(json.dumps(data, indent=2) if args.json else text)
@@ -1116,7 +1148,7 @@ def _factory_debug(args: argparse.Namespace, root: Path, ctx: Any) -> int:
         emit(data, factory_debug.format_inspect(data))
         return 0
     slugs = factory_debug.project_slugs(root, ctx.env, args.team)
-    with factory.connect(ctx, args.auth) as client:
+    with _factory_connect(ctx, args) as client:
         if args.factory_cmd == "logs":
             data = factory_debug.logs(client, slugs, args.agent, tail=args.tail)
             emit(data, factory_debug.format_logs(data))
@@ -1560,12 +1592,41 @@ def _parser() -> argparse.ArgumentParser:
 
     factory_p = sub.add_parser(
         "factory",
-        help="agent factory Scion hub: drift against the catalog (status), declarative sync, start one run, and "
-        "read-only debugging (logs, look, conversations, inspect)",
+        help="agent factory Scion hub: zero-touch bootstrap, drift against the catalog (status), declarative sync, "
+        "start one run, and read-only debugging (logs, look, conversations, inspect)",
     )
     # Literal copies of esmeralda.ops.factory defaults (not imported here: it pulls in httpx); a test pins them.
     factory_defaults = {"base_url": "http://127.0.0.1:8787", "skill_version": "1.2.0"}
     factory_sub = factory_p.add_subparsers(dest="factory_cmd", required=True)
+    f_bootstrap = factory_sub.add_parser(
+        "bootstrap",
+        help="idempotent zero-touch Scion Hub bootstrap from the catalog: project defaults, team projects, GCP SAs, "
+        "reconciler project-viewer access, optional runtime broker attachment, catalog sync, and GitHub App checklist",
+    )
+    f_bootstrap.add_argument("--dry-run", action="store_true", help="show what would change, modify nothing on the hub")
+    f_bootstrap.add_argument(
+        "--default-scratchpad",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="set hub default_scratchpad (default: auto-disable when integrations.scion.gke.enabled is true)",
+    )
+    f_bootstrap.add_argument(
+        "--reconciler-sa",
+        help="reconciler service account email to grant project-viewer (default: factories/scion-reconcile output)",
+    )
+    f_bootstrap.add_argument(
+        "--broker",
+        help="online runtime broker name/slug to attach as a provider on every team project (e.g. scion-gke-broker)",
+    )
+    f_bootstrap.add_argument(
+        "--set-default-broker",
+        action="store_true",
+        help="with --broker: also set the broker as each team project's default runtime broker",
+    )
+    f_bootstrap.add_argument(
+        "--git-remote",
+        help="optional git repository HTTPS URL used when creating missing team projects (workspaceMode: per-agent)",
+    )
     f_status = factory_sub.add_parser(
         "status", help="hub health, team projects, and drift between the catalog and the hub (exit 3 on drift)"
     )
@@ -1603,7 +1664,7 @@ def _parser() -> argparse.ArgumentParser:
         help="the daily job's mode: no checkout or state, inputs from ESMERALDA_* env vars, the hub through IAP as "
         "ESMERALDA_FACTORY_HUB_SA (--auth sa), one structured log line; exit 0 when the check ran, 2 when it failed",
     )
-    for f_p in (f_status, f_sync, f_start, f_reconcile):
+    for f_p in (f_bootstrap, f_status, f_sync, f_start, f_reconcile):
         f_p.add_argument(
             "--team", required=f_p is f_start,
             help="only this team's Scion project (team name or project slug)" if f_p is not f_start
@@ -1611,9 +1672,24 @@ def _parser() -> argparse.ArgumentParser:
         )
         f_p.add_argument(
             "--auth", choices=["auto", "iap", "tunnel", "token", "sa"], default="auto",
-            help="how to reach the IAP-protected hub: iap (you, via an IAP programmatic OAuth client), tunnel (IAP "
-            "SSH tunnel + ESMERALDA_SCION_HUB_TOKEN), token (--hub-url + token), sa (IAP as the service account in "
-            "ESMERALDA_FACTORY_HUB_SA, JWT signed by IAM Credentials); auto: iap if configured, else tunnel, else sa",
+            help="how to reach the IAP-protected hub: iap (you, via Proxy-Authorization and a programmatic IAP OAuth "
+            "client), tunnel (IAP SSH tunnel + ESMERALDA_SCION_HUB_TOKEN), token (--hub-url + token), sa (IAP as "
+            "ESMERALDA_FACTORY_HUB_SA); auto: iap if configured, else tunnel, else sa",
+        )
+        f_p.add_argument(
+            "--iap-audience",
+            help="programmatic IAP OAuth Client ID audience for --auth iap (default: ESMERALDA_FACTORY_IAP_CLIENT_ID "
+            "or ESMERALDA_FACTORY_BROKER_IAP_CLIENT_ID)",
+        )
+        f_p.add_argument(
+            "--impersonate-sa",
+            help="service account to impersonate for --auth iap with gcloud print-identity-token "
+            "(default: ESMERALDA_FACTORY_IAP_IMPERSONATE_SA)",
+        )
+        f_p.add_argument(
+            "--sa",
+            help="service account email for --auth sa (default: ESMERALDA_FACTORY_HUB_SA, else "
+            "factories/scion-hub output factory_admin_sa_email)",
         )
         f_p.add_argument("--hub-url", help="hub URL (default: factories/scion-hub output hub_url)")
         f_p.add_argument(
@@ -1693,8 +1769,23 @@ def _parser() -> argparse.ArgumentParser:
         f_p.add_argument("--team", help="team name or Scion project slug (default: every team project in the catalog)")
         if f_p is not f_inspect:
             f_p.add_argument(
-                "--auth", choices=["auto", "iap", "tunnel", "token"], default="auto",
+                "--auth", choices=["auto", "iap", "tunnel", "token", "sa"], default="auto",
                 help="how to reach the hub, as for `factory status` (default: auto)",
+            )
+            f_p.add_argument(
+                "--iap-audience",
+                help="programmatic IAP OAuth Client ID audience for --auth iap "
+                "(default: ESMERALDA_FACTORY_IAP_CLIENT_ID or ESMERALDA_FACTORY_BROKER_IAP_CLIENT_ID)",
+            )
+            f_p.add_argument(
+                "--impersonate-sa",
+                help="service account to impersonate for --auth iap with gcloud print-identity-token "
+                "(default: ESMERALDA_FACTORY_IAP_IMPERSONATE_SA)",
+            )
+            f_p.add_argument(
+                "--sa",
+                help="service account email for --auth sa (default: ESMERALDA_FACTORY_HUB_SA, else "
+                "factories/scion-hub output factory_admin_sa_email)",
             )
             f_p.add_argument("--hub-url", help="hub URL (default: factories/scion-hub output hub_url)")
         f_p.add_argument(

@@ -190,10 +190,10 @@ def _balanced_body(text: str, start: re.Match[str] | None) -> str | None:
 
 
 def integrations_block(root: Path, env: str) -> dict[str, Any]:
-    """The ``integrations = { enabled, scion = { runtime, hub = { vm = { enabled } } } }`` block of env.yaml.
+    """The ``integrations = { enabled, scion = { runtime, hub = { vm = { enabled } }, gke, reconcile } }`` block.
 
-    Returns ``{"enabled": [...], "scion_runtime": str, "scion_hub_vm": bool}`` (what gates the
-    layer-5 ``factories/`` units); empty when the block is absent.
+    Returns ``{"enabled": [...], "scion_runtime": str, "scion_hub_vm": bool, "scion_gke": bool,
+    "scion_reconcile": bool}`` (what gates the layer-5 ``factories/`` units); empty when absent.
     """
     text = re.sub(r"#.*", "", env_locals(root, env))
     body = _balanced_body(text, re.search(r"^\s*integrations\s*=\s*\{", text, re.MULTILINE))
@@ -206,11 +206,17 @@ def integrations_block(root: Path, env: str) -> dict[str, Any]:
     vm_enabled = re.search(r"\benabled\s*=\s*(true|false)", vm)
     outcomes = _balanced_body(scion, re.search(r"\boutcomes\s*=\s*\{", scion)) or ""
     outcomes_enabled = re.search(r"\benabled\s*=\s*(true|false)", outcomes)
+    gke = _balanced_body(scion, re.search(r"\bgke\s*=\s*\{", scion)) or ""
+    gke_enabled = re.search(r"\benabled\s*=\s*(true|false)", gke)
+    reconcile = _balanced_body(scion, re.search(r"\breconcile\s*=\s*\{", scion)) or ""
+    reconcile_enabled = re.search(r"\benabled\s*=\s*(true|false)", reconcile)
     return {
         "enabled": re.findall(r'"([^"]+)"', enabled.group(1)) if enabled else [],
         "scion_runtime": runtime.group(1) if runtime else "vm",
         "scion_hub_vm": bool(vm_enabled and vm_enabled.group(1) == "true"),
         "scion_outcomes": bool(outcomes_enabled and outcomes_enabled.group(1) == "true"),
+        "scion_gke": bool(gke_enabled and gke_enabled.group(1) == "true"),
+        "scion_reconcile": bool(reconcile_enabled and reconcile_enabled.group(1) == "true"),
     }
 
 

@@ -31,10 +31,18 @@ locals {
     ? "${local.instance_name}-xport"
     : "scion-hub-${substr(var.hub_name, 0, 9)}-${substr(sha256(var.hub_name), 0, 4)}-xport"
   )
+  admin_sa_id = (
+    length("${local.instance_name}-admin") <= 30
+    ? "${local.instance_name}-admin"
+    : "scion-hub-${substr(var.hub_name, 0, 9)}-${substr(sha256(var.hub_name), 0, 4)}-admin"
+  )
   # What the hub checks IAP assertions against; the hub also derives its public https base URL
   # (the Cloud Run deterministic URL) from it, so the VM never needs the proxy's URL.
   iap_audience = "/projects/${data.google_project.factory.number}/locations/${var.region}/services/${local.proxy_service}"
-  admin_emails = [for m in var.iap_members : trimprefix(m, "user:") if startswith(m, "user:")]
+  admin_emails = distinct(concat(
+    [for m in var.iap_members : trimprefix(m, "user:") if startswith(m, "user:")],
+    [google_service_account.bootstrap_admin.email],
+  ))
 
   internal_tls_enabled = var.internal_tls_secret_id != "" && var.internal_tls_hostname != ""
   # When local nginx terminates TLS on :8443 -> 127.0.0.1:8080, Scion's ConfidentialArrival
