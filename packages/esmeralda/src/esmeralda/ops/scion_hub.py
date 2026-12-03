@@ -18,12 +18,14 @@ The hub runs behind a Cloud Run service with IAP turned on (layer-5 unit ``facto
 Three ways in, chosen by ``--auth`` (``auto`` picks the first one that is configured):
 
 ``iap``
-    As the human user, with no Scion token: an OIDC ID token for a customer-owned desktop OAuth
-    client that the proxy's IAP settings allow as a programmatic client, sent in
-    ``Proxy-Authorization`` (IAP strips it and hands the hub a signed assertion with the user's
-    email; the hub never reads ``Proxy-Authorization``, and any ``Authorization: Bearer`` would win
-    over the assertion). Needs ``ESMERALDA_FACTORY_HUB_OAUTH_CLIENT_ID`` /
-    ``..._CLIENT_SECRET`` in the user-local env file and that client allowed on the proxy.
+    As the human user, with no Scion token: an OIDC ID token for an OAuth client that the proxy's
+    IAP settings allow as a programmatic client, sent in ``Proxy-Authorization`` (IAP strips it and
+    hands the hub a signed assertion with the user's email; the hub never reads
+    ``Proxy-Authorization``, and any ``Authorization: Bearer`` would win over the assertion). Works
+    either via ``gcloud auth print-identity-token --audiences=<client_id>`` using ``--iap-audience``
+    / ``ESMERALDA_FACTORY_IAP_CLIENT_ID`` / ``ESMERALDA_FACTORY_BROKER_IAP_CLIENT_ID``, or via a
+    desktop OAuth PKCE loopback login using ``ESMERALDA_FACTORY_HUB_OAUTH_CLIENT_ID`` /
+    ``..._CLIENT_SECRET`` in the user-local env file.
 ``tunnel``
     An SSH port forward through IAP TCP forwarding to the hub VM's ``127.0.0.1:8080`` (only
     ``tcp:22`` is open to IAP), plus a Scion User Access Token (``scion_pat_...``) from
@@ -65,6 +67,8 @@ import httpx
 
 TOKEN_VAR = "ESMERALDA_SCION_HUB_TOKEN"
 SA_VAR = "ESMERALDA_FACTORY_HUB_SA"
+IAP_CLIENT_ID_VAR = "ESMERALDA_FACTORY_IAP_CLIENT_ID"
+BROKER_IAP_CLIENT_ID_VAR = "ESMERALDA_FACTORY_BROKER_IAP_CLIENT_ID"
 OAUTH_CLIENT_ID_VAR = "ESMERALDA_FACTORY_HUB_OAUTH_CLIENT_ID"
 OAUTH_CLIENT_SECRET_VAR = "ESMERALDA_FACTORY_HUB_OAUTH_CLIENT_SECRET"
 OAUTH_CACHE = Path("~/.config/esmeralda/factory-hub-oauth.json")
@@ -227,6 +231,96 @@ class IapUserAuth:
             raise HubError("the OAuth token endpoint returned no refresh token")
         self._store(refresh)
         return refresh
+
+
+def resolve_iap_audience(environ: Mapping[str, str], iap_audience: str | None = None) -> str:
+    """Resolve the programmatic IAP OAuth Client ID audience from flag or environment.
+
+    Order: explicit ``--iap-audience`` > ``ESMERALDA_FACTORY_IAP_CLIENT_ID`` >
+    ``ESMERALDA_FACTORY_BROKER_IAP_CLIENT_ID`` > ``ESMERALDA_FACTORY_HUB_OAUTH_CLIENT_ID``.
+    """
+    for candidate in (
+        iap_audience,
+        environ.get(IAP_CLIENT_ID_VAR),
+        environ.get(BROKER_IAP_CLIENT_ID_VAR),
+        environ.get(OAUTH_CLIENT_ID_VAR),
+    ):
+        value = str(candidate or "").strip()
+        if value:
+            return value
+    return ""
+
+
+def _jwt_expiry(token: str, default_ttl: float = 2700.0) -> float:
+    """Read the unverified ``exp`` claim of a JWT for local cache lifetime only."""
+    parts = token.split(".")
+    if len(parts) == 3:
+        try:
+            padded = parts[1] + "=" * (-len(parts[1]) % 4)
+            payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+            exp = payload.get("exp")
+            if isinstance(exp, (int, float)) and exp > 0:
+                return float(exp)
+        except (ValueError, UnicodeDecodeError):
+            pass
+    return time.time() + default_ttl
+
+
+@dataclass
+class IapGcloudAuth:
+    """IAP programmatic access via ``gcloud auth print-identity-token --audiences=<client_id>``.
+
+    Sends the OIDC ID token in ``Proxy-Authorization: Bearer <token>`` (never ``Authorization``)
+    so Cloud Run IAP verifies it, strips ``Proxy-Authorization``, and forwards
+    ``X-Goog-IAP-JWT-Assertion`` to Scion Hub, which authenticates the caller as an interactive
+    web session (full admin privileges, no Scion UAT restrictions).
+    """
+
+    audience: str
+    env: Mapping[str, str] | None = None
+    runner: Callable[[list[str]], subprocess.CompletedProcess[str]] | None = None
+    _id_token: str = field(default="", repr=False)
+    _expires: float = 0.0
+
+    def headers(self) -> dict[str, str]:
+        return {"Proxy-Authorization": f"Bearer {self.id_token()}"}
+
+    def id_token(self) -> str:
+        if self._id_token and time.time() < self._expires - 120:
+            return self._id_token
+        cmd = ["gcloud", "auth", "print-identity-token", f"--audiences={self.audience}"]
+        try:
+            if self.runner is not None:
+                proc = self.runner(cmd)
+            else:
+                proc = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    env=dict(self.env) if self.env is not None else None,
+                    check=False,
+                )
+        except FileNotFoundError as exc:
+            raise HubError(
+                "gcloud CLI not found: install gcloud or configure desktop OAuth "
+                f"({OAUTH_CLIENT_ID_VAR} + {OAUTH_CLIENT_SECRET_VAR})"
+            ) from exc
+        except subprocess.TimeoutExpired as exc:
+            raise HubError("gcloud auth print-identity-token timed out after 30s") from exc
+        if proc.returncode != 0:
+            detail = " ".join((proc.stderr or "").strip().splitlines()[-2:])[:240]
+            raise HubError(
+                f"gcloud auth print-identity-token failed (exit {proc.returncode}): {detail} "
+                f"(run `gcloud auth login`, or set {OAUTH_CLIENT_ID_VAR} + {OAUTH_CLIENT_SECRET_VAR} "
+                "for desktop OAuth PKCE)"
+            )
+        token = (proc.stdout or "").strip()
+        if not token:
+            raise HubError("gcloud auth print-identity-token returned an empty token")
+        self._id_token = token
+        self._expires = _jwt_expiry(token)
+        return token
 
 
 @dataclass
@@ -461,6 +555,16 @@ class HubClient:
         data = self.request("GET", "/api/v1/projects", params={"slug": slug})
         return next((p for p in data.get("projects") or [] if p.get("slug") == slug), None)
 
+    def get_project_defaults(self) -> dict[str, Any]:
+        """Hub-level project creation defaults (``GET /api/v1/admin/project-defaults``)."""
+        data = self.request("GET", "/api/v1/admin/project-defaults")
+        return data if isinstance(data, dict) else {}
+
+    def get_project_github(self, project_id: str) -> dict[str, Any]:
+        """Project GitHub App association status (``GET /api/v1/projects/{id}/github``)."""
+        data = self.request("GET", f"/api/v1/projects/{_q(project_id)}/github")
+        return data if isinstance(data, dict) else {}
+
     def list_env(self, project_id: str) -> dict[str, dict[str, Any]]:
         data = self.request("GET", "/api/v1/env", params={"scope": "project", "scopeId": project_id})
         return {e["key"]: e for e in data.get("envVars") or [] if e.get("key")}
@@ -472,6 +576,66 @@ class HubClient:
     def list_service_accounts(self, project_id: str) -> list[dict[str, Any]]:
         data = self.request("GET", "/api/v1/gcp-service-accounts", params={"scope": "project", "scopeId": project_id})
         return [sa for sa in data.get("items") or [] if isinstance(sa, dict)]
+
+    def list_gcp_service_accounts(self, project_id: str) -> list[dict[str, Any]]:
+        """Alias for :meth:`list_service_accounts`."""
+        return self.list_service_accounts(project_id)
+
+    def list_users(self, *, search: str = "") -> list[dict[str, Any]]:
+        """Users registered on the hub (``GET /api/v1/users``)."""
+        data = self.request("GET", "/api/v1/users", params={"search": search or None, "limit": 200})
+        return [u for u in data.get("users") or [] if isinstance(u, dict)]
+
+    def find_user_by_email(self, email: str) -> dict[str, Any] | None:
+        target = email.strip().lower()
+        for user in self.list_users(search=email):
+            if str(user.get("email") or "").strip().lower() == target:
+                return user
+        return None
+
+    def list_roles(self) -> list[dict[str, Any]]:
+        """Role definitions on the hub (``GET /api/v1/admin/roles``)."""
+        data = self.request("GET", "/api/v1/admin/roles")
+        return [r for r in data.get("items") or [] if isinstance(r, dict)]
+
+    def find_role_id(self, name: str, *, scope_type: str = "project") -> str | None:
+        for role in self.list_roles():
+            if role.get("name") == name and (not scope_type or role.get("scopeType") == scope_type):
+                return str(role.get("id") or "") or None
+        return None
+
+    def list_project_members(self, project_id: str, *, max_pages: int = 10) -> list[dict[str, Any]]:
+        """Direct project membership bindings (``GET /api/v1/projects/{id}/members``)."""
+        items: list[dict[str, Any]] = []
+        offset = 0
+        limit = 200
+        for _ in range(max_pages):
+            data = self.request(
+                "GET",
+                f"/api/v1/projects/{_q(project_id)}/members",
+                params={"limit": limit, "offset": offset if offset else None},
+            )
+            page = [m for m in data.get("items") or [] if isinstance(m, dict)]
+            items.extend(page)
+            total = int(data.get("totalCount") or len(items))
+            if not page or len(items) >= total:
+                break
+            offset += len(page)
+        return items
+
+    def list_runtime_brokers(self, *, name: str = "", status: str = "") -> list[dict[str, Any]]:
+        """Runtime brokers registered with the hub (``GET /api/v1/runtime-brokers``)."""
+        data = self.request(
+            "GET",
+            "/api/v1/runtime-brokers",
+            params={"name": name or None, "status": status or None},
+        )
+        return [b for b in data.get("brokers") or [] if isinstance(b, dict)]
+
+    def list_project_providers(self, project_id: str) -> list[dict[str, Any]]:
+        """Runtime brokers attached to a project (``GET /api/v1/projects/{id}/providers``)."""
+        data = self.request("GET", f"/api/v1/projects/{_q(project_id)}/providers")
+        return [p for p in data.get("providers") or [] if isinstance(p, dict)]
 
     def get_settings(self, project_id: str) -> dict[str, Any]:
         data = self.request("GET", f"/api/v1/projects/{_q(project_id)}/settings")
@@ -574,6 +738,41 @@ class HubClient:
 
     # -- writes -------------------------------------------------------------------------------
 
+    def update_project_defaults(self, *, default_scratchpad: bool | None = None) -> dict[str, Any]:
+        """Update hub-level project defaults (``PUT /api/v1/admin/project-defaults``)."""
+        body: dict[str, Any] = {}
+        if default_scratchpad is not None:
+            body["default_scratchpad"] = default_scratchpad
+        data = self.request("PUT", "/api/v1/admin/project-defaults", body=body)
+        return data if isinstance(data, dict) else {}
+
+    def create_project(
+        self,
+        name: str,
+        *,
+        slug: str = "",
+        git_remote: str = "",
+        workspace_mode: str = "",
+        labels: Mapping[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Create a project on the hub (``POST /api/v1/projects``)."""
+        body: dict[str, Any] = {"name": name}
+        if slug:
+            body["slug"] = slug
+        if git_remote:
+            body["gitRemote"] = git_remote
+        if workspace_mode:
+            body["workspaceMode"] = workspace_mode
+        if labels:
+            body["labels"] = dict(labels)
+        data = self.request("POST", "/api/v1/projects", body=body)
+        return data.get("project") if isinstance(data.get("project"), dict) else data
+
+    def update_project(self, project_id: str, updates: Mapping[str, Any]) -> dict[str, Any]:
+        """Patch mutable fields on a project (``PATCH /api/v1/projects/{id}``)."""
+        data = self.request("PATCH", f"/api/v1/projects/{_q(project_id)}", body=dict(updates))
+        return data.get("project") if isinstance(data.get("project"), dict) else data
+
     def set_env(self, project_id: str, key: str, value: str) -> None:
         self.request("PUT", f"/api/v1/env/{_q(key)}",
                      body={"value": value, "scope": "project", "scopeId": project_id, "injectionMode": "always"})
@@ -583,8 +782,91 @@ class HubClient:
                             body={"email": email, "projectId": gcp_project, "displayName": display_name})
         return data.get("serviceAccount") if isinstance(data.get("serviceAccount"), dict) else data
 
+    def register_gcp_service_account(
+        self, project_id: str, email: str, gcp_project: str, display_name: str
+    ) -> dict[str, Any]:
+        """Alias for :meth:`register_service_account`."""
+        return self.register_service_account(project_id, email, gcp_project, display_name)
+
     def verify_service_account(self, project_id: str, sa_id: str) -> dict[str, Any]:
         return self.request("POST", f"/api/v1/projects/{_q(project_id)}/gcp-service-accounts/{_q(sa_id)}/verify")
+
+    def verify_gcp_service_account(self, project_id: str, sa_id: str) -> dict[str, Any]:
+        """Alias for :meth:`verify_service_account`."""
+        return self.verify_service_account(project_id, sa_id)
+
+    def add_project_member(
+        self,
+        project_id: str,
+        *,
+        role_definition_id: str,
+        principal_type: str,
+        principal_id: str,
+    ) -> dict[str, Any]:
+        """Grant a project membership role binding (``POST /api/v1/projects/{id}/members``)."""
+        return self.request(
+            "POST",
+            f"/api/v1/projects/{_q(project_id)}/members",
+            body={
+                "roleDefinitionId": role_definition_id,
+                "principalType": principal_type,
+                "principalId": principal_id,
+            },
+        )
+
+    def ensure_project_member_role(
+        self,
+        project_id: str,
+        *,
+        email: str,
+        role_name: str = "project-viewer",
+        user_id: str = "",
+        role_definition_id: str = "",
+    ) -> dict[str, Any]:
+        """Ensure ``email`` holds ``role_name`` on ``project_id`` (idempotent).
+
+        Returns ``{"status": "present" | "granted" | "user-missing", ...}``.
+        """
+        resolved_uid = user_id
+        if not resolved_uid:
+            user = self.find_user_by_email(email)
+            if user is None:
+                return {"status": "user-missing", "email": email, "role": role_name}
+            resolved_uid = str(user.get("id") or "")
+        role_id = role_definition_id or self.find_role_id(role_name, scope_type="project")
+        if not role_id:
+            raise HubError(f"role definition {role_name!r} not found on hub (/api/v1/admin/roles)")
+        members = self.list_project_members(project_id)
+        target_email = email.strip().lower()
+        for member in members:
+            if member.get("principalType") != "user":
+                continue
+            pid = str(member.get("principalId") or "")
+            if pid != resolved_uid and pid.lower() != target_email:
+                continue
+            if member.get("roleName") == role_name or member.get("roleDefinitionId") == role_id:
+                return {"status": "present", "email": email, "role": role_name, "bindingId": member.get("id") or ""}
+        binding = self.add_project_member(
+            project_id,
+            role_definition_id=role_id,
+            principal_type="user",
+            principal_id=resolved_uid,
+        )
+        return {"status": "granted", "email": email, "role": role_name, "bindingId": binding.get("id") or ""}
+
+    def add_project_provider(
+        self, project_id: str, broker_id: str, *, local_path: str = ""
+    ) -> dict[str, Any]:
+        """Attach a runtime broker as a provider on ``project_id`` (``POST /api/v1/projects/{id}/providers``)."""
+        body: dict[str, Any] = {"brokerId": broker_id}
+        if local_path:
+            body["localPath"] = local_path
+        data = self.request("POST", f"/api/v1/projects/{_q(project_id)}/providers", body=body)
+        return data.get("provider") if isinstance(data.get("provider"), dict) else data
+
+    def set_project_default_broker(self, project_id: str, broker_id: str) -> dict[str, Any]:
+        """Set a project's default runtime broker (``PATCH /api/v1/projects/{id}``)."""
+        return self.update_project(project_id, {"defaultRuntimeBrokerId": broker_id})
 
     def put_settings(self, project_id: str, settings: Mapping[str, Any]) -> None:
         self.request("PUT", f"/api/v1/projects/{_q(project_id)}/settings", body=dict(settings))
