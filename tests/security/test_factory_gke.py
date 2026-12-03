@@ -249,6 +249,7 @@ def test_scion_gke_k8s_module_manages_quotas_spiffe_ca_and_broker_declaratively(
         "ESMERALDA_CA_CERT",
         "SSL_CERT_DIR",
         "/etc/ssl/certs:/etc/esmeralda",
+        "/usr/local/bin/entrypoint-wrapper.sh",
         'failurePolicy      = "Fail"',
     ):
         assert required in admission_tf, f"scion-gke-k8s/admission.tf missing {required!r}"

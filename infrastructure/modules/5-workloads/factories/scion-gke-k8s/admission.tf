@@ -20,6 +20,12 @@
 #      ConfigMap volume at `/etc/esmeralda`, sets `ESMERALDA_CA_CERT=/etc/esmeralda/internal-ca.pem`,
 #      and sets `SSL_CERT_DIR=/etc/ssl/certs:/etc/esmeralda` so Go binaries (`sciontool`) trust both
 #      system public roots and Esmeralda's internal Root CA (`scion-hub.<internal_domain>:8443`).
+#   3. Preserves the harness image's `/usr/local/bin/entrypoint-wrapper.sh` (localhost `llm-gateway`
+#      auth-swap proxy + `sciontool credential-helper`): Scion's Kubernetes runtime overrides the
+#      container `command` with its startup gate (`exec sciontool init -- sh -c "$SCION_START_CMD"`),
+#      bypassing Docker `ENTRYPOINT`. Wrapping that invocation with a conditional `-x` check restores
+#      the exact `Dockerfile` `ENTRYPOINT` on `scion-gemini-cli` while leaving `scion-base` (`shell`)
+#      untouched.
 
 locals {
   enable_admission_policy = local.enable_spiffe_identity || local.has_internal_ca
@@ -108,7 +114,39 @@ locals {
     }
   ] : []
 
-  admission_mutations = concat(local.spiffe_mutation, local.internal_ca_mutation)
+  entrypoint_wrapper_mutation = [
+    {
+      patchType = "JSONPatch"
+      jsonPatch = {
+        expression = <<-CEL
+          size(object.spec.containers) > 0 &&
+          has(object.spec.containers[0].command) &&
+          size(object.spec.containers[0].command) == 3 &&
+          object.spec.containers[0].command[0] == "sh" &&
+          object.spec.containers[0].command[1] == "-c" &&
+          !object.spec.containers[0].command[2].contains('/usr/local/bin/entrypoint-wrapper.sh') &&
+          object.spec.containers[0].command[2].contains('exec sciontool init -- sh -c "$SCION_START_CMD"')
+          ? [
+              JSONPatch{
+                op: "replace",
+                path: "/spec/containers/0/command/2",
+                value: object.spec.containers[0].command[2].replace(
+                  'exec sciontool init -- sh -c "$SCION_START_CMD"',
+                  'if [ -x /usr/local/bin/entrypoint-wrapper.sh ]; then exec sciontool init -- /usr/local/bin/entrypoint-wrapper.sh sh -c "$SCION_START_CMD"; else exec sciontool init -- sh -c "$SCION_START_CMD"; fi'
+                )
+              }
+            ]
+          : []
+        CEL
+      }
+    }
+  ]
+
+  admission_mutations = concat(
+    local.spiffe_mutation,
+    local.internal_ca_mutation,
+    local.entrypoint_wrapper_mutation,
+  )
 }
 
 resource "kubernetes_manifest" "spiffe_admission_policy" {
