@@ -186,17 +186,17 @@ def test_products_creates_mcp_tool_scoping_quota_attributes_and_secrets() -> Non
 
 @pytest.mark.parametrize("env", LIVE_ENVS)
 def test_live_terragrunt_units_excluded_by_default_and_define_partner_tiers(env: str) -> None:
-    """Verify live dev/prd Terragrunt units exist, exclude when Apigee is disabled, and define partner tiers."""
+    """The platform needs Apigee enabled; partner products also need partner access."""
     base_dir = REPO_ROOT / "infrastructure" / "live" / env / "layer-5-workloads" / "apigee"
     platform_hcl = (base_dir / "platform" / "terragrunt.hcl").read_text(encoding="utf-8")
     products_hcl = (base_dir / "products" / "terragrunt.hcl").read_text(encoding="utf-8")
 
-    expected_exclude = (
-        '!try(local.env.governance.apigee.enabled, false) && '
-        '!contains(try(local.env.gateways.enabled, []), "apigee")'
-    )
-    assert expected_exclude in platform_hcl
-    assert expected_exclude in products_hcl
+    assert '!try(local.env.governance.apigee.enabled, false)' in platform_hcl
+    assert (
+        '!(try(local.env.governance.apigee.enabled, false) && '
+        'try(local.env.governance.capabilities.partner_access, "none") == "apigee")'
+    ) in products_hcl
+    assert "gateways.enabled" not in platform_hcl + products_hcl
 
     assert "esmeralda-partner-standard" in products_hcl
     assert "esmeralda-partner-premium" in products_hcl

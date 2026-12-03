@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from esmeralda.ops import repo, testvm
+from esmeralda.ops import infra, repo, testvm
 from esmeralda.ops.repo import OpsError
 
 AGENTS_DIR = Path("apps/agents")
@@ -342,7 +342,7 @@ python3 "${WORK}/probe.py"
 
 
 def run_partner_probes(root: Path, env: str, *, timeout: float = 300.0) -> subprocess.CompletedProcess[str]:
-    """Live partner front-door probes from the test VM, or an offline notice when Apigee is not deployed.
+    """Live partner front-door probes from the test VM when Apigee partner access is enabled and deployed.
 
     The live probes are the catalog's (``tests/partner/scenarios.py``, every scenario with a ``probe``
     number), run by ``tests/partner/probe.py`` on the VM. The Apigee bundle invariants are offline
@@ -355,6 +355,9 @@ def run_partner_probes(root: Path, env: str, *, timeout: float = 300.0) -> subpr
         return subprocess.CompletedProcess(
             cmd, 0, f"ℹ️  Apigee platform directory not deployed in {env}: no live probes ({offline}).\n", ""
         )
+    if not infra.unit_enabled(root, env, testvm.APIGEE_PRODUCTS_UNIT):
+        notice = f"ℹ️  Partner access is disabled in {env}: no live probes ({offline}).\n"
+        return subprocess.CompletedProcess(cmd, 0, notice, "")
     if not testvm.apigee_env(root, env):
         notice = f"ℹ️  Apigee is disabled in {env} (no live state in {platform}): no live probes ({offline}).\n"
         return subprocess.CompletedProcess(cmd, 0, notice, "")

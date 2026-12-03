@@ -317,22 +317,134 @@ def test_model_gateway_apigee_passes(tmp_path: pathlib.Path):
     assert outputs["capabilities"]["model_gateway"] == "apigee"
 
 
-def test_model_gateway_apigee_requires_the_entry_point_apigee_backend(tmp_path: pathlib.Path):
-    """The entry point only enables its Apigee backend with partner_access = "apigee"."""
+def test_model_gateway_apigee_does_not_require_partner_access(tmp_path: pathlib.Path):
     config = {
         "apigee": {"enabled": True, "byo": False, "environment_type": "INTERMEDIATE"},
         "capabilities": {"model_gateway": "apigee", "usage_metering": "apigee"},
     }
-    with pytest.raises(AssertionError) as exc_info:
-        evaluate_capabilities(tmp_path / "model-gateway-no-partner", config)
-
-    assert 'model_gateway = "apigee" requires partner_access = "apigee"' in _squash(str(exc_info.value))
+    outputs = evaluate_capabilities(tmp_path / "model-gateway-no-partner", config)
+    assert outputs["capabilities"]["model_gateway"] == "apigee"
+    assert outputs["capabilities"]["partner_access"] == "none"
 
 
 @pytest.mark.parametrize("env", ["dev", "prd"])
-def test_entry_point_routes_the_model_gateway_host_to_apigee(env: str):
-    """With model_gateway = "apigee", the entry point sends apigee.<domain> to the Apigee backend."""
+def test_entry_point_enables_apigee_dependency_for_either_capability(env: str):
+    """Either capability enables the live dependency on the shared Apigee backend."""
     hcl = (REPO_ROOT / "infrastructure" / "live" / env / "layer-5-workloads" / "entrypoint" / "terragrunt.hcl").read_text(
         encoding="utf-8"
     )
-    assert 'capabilities.model_gateway, "none") == "apigee" ? { "apigee" = "apigee" } : {}' in hcl
+    assert 'capabilities.model_gateway, "none") == "apigee"' in hcl
+    assert 'capabilities.partner_access, "none") == "apigee"' in hcl
+    assert "local.apigee_platform_enabled && (local.apigee_partner_access || local.apigee_model_gateway)" in hcl
+
+
+@pytest.fixture
+def entrypoint_plan(tmp_path: pathlib.Path):
+    """Evaluate the real entry-point routing and variable validation without cloud providers."""
+    module = REPO_ROOT / "infrastructure/modules/5-workloads/entrypoint"
+    shutil.copy2(module / "variables.tf", tmp_path)
+    routing = (module / "main.tf").read_text(encoding="utf-8").split('resource "google_compute_region_url_map"', 1)[0]
+    (tmp_path / "routing.tf").write_text(
+        routing + '\noutput "rules" { value = local.rules }\n'
+        'output "backends" { value = local.adapter_backends }\n'
+        'output "matchers" { value = local.adapter_matchers }\n',
+        encoding="utf-8",
+    )
+    inputs = {
+        "project_id": "esm-dev-gateway-mock",
+        "region": "us-central1",
+        "vpc_id": "mock-vpc",
+        "subnet_id": "mock-subnet",
+        "ip_address": "10.0.0.1",
+        "ssl_certificate_id": "mock-cert",
+        "domain": "esmeralda.internal",
+        "catalog": {"orders": {"kind": "mcp", "token": "id"}},
+        "direct_hosts": {"orders": {"backend_service_id": "mock-direct"}},
+        "direct_default_backend_service_id": "mock-direct",
+    }
+
+    def plan(**overrides):
+        (tmp_path / "terraform.tfvars.json").write_text(json.dumps(inputs | overrides), encoding="utf-8")
+        return _run_tf(tmp_path, "plan", "-input=false", "-no-color", "-out=plan")
+
+    return plan
+
+
+@pytest.mark.parametrize(
+    ("platform_enabled", "partner_access", "model_gateway", "expected_hosts", "default_backend"),
+    [
+        (True, True, True, {"partner", "apigee"}, "direct"),
+        (True, True, False, {"partner"}, "direct"),
+        (True, True, False, {"partner"}, "envoy"),
+        (True, False, True, {"apigee"}, "direct"),
+        (True, False, True, {"apigee"}, "envoy"),
+        (True, False, False, set(), "direct"),
+        (False, False, False, set(), "direct"),
+    ],
+)
+def test_entrypoint_apigee_routes(
+    entrypoint_plan, tmp_path, platform_enabled, partner_access, model_gateway, expected_hosts, default_backend
+):
+    adapters = {"envoy": "mock-envoy"} if default_backend == "envoy" else {}
+    host_rules = {"orders": "envoy"} if adapters else {}
+    result = entrypoint_plan(
+        adapters=adapters,
+        default_backend=default_backend,
+        host_rules=host_rules,
+        apigee={
+            "platform_enabled": platform_enabled,
+            "partner_access": partner_access,
+            "model_gateway": model_gateway,
+            "backend_service_id": "mock-apigee" if expected_hosts else None,
+        }
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    plan = _run_tf(tmp_path, "show", "-json", "plan")
+    assert plan.returncode == 0, plan.stderr
+    outputs = json.loads(plan.stdout)["planned_values"]["outputs"]
+    assert outputs["rules"]["value"] == host_rules | dict.fromkeys(expected_hosts, "apigee")
+    assert outputs["backends"]["value"] == adapters | ({"apigee": "mock-apigee"} if expected_hosts else {})
+
+    expected_matchers = {}
+    if adapters:
+        expected_matchers["gw-envoy"] = {
+            "hosts": ["orders.esmeralda.internal"],
+            "default_service": "mock-envoy",
+            "path_rules": [],
+        }
+    if "partner" in expected_hosts:
+        expected_matchers["gw-apigee"] = {
+            "hosts": ["partner.esmeralda.internal"],
+            "default_service": "mock-apigee",
+            "path_rules": [] if model_gateway else [
+                {"paths": ["/llm", "/llm/*"], "service": f"mock-{default_backend}"},
+            ],
+        }
+    if "apigee" in expected_hosts:
+        # The model matcher must stay scoped when partner access is toggled off. Apigee may still
+        # have partner proxies deployed, but this matcher forwards only the model proxy's paths.
+        expected_matchers["model-gateway"] = {
+            "hosts": ["apigee.esmeralda.internal"],
+            "default_service": f"mock-{default_backend}",
+            "path_rules": [{"paths": ["/llm", "/llm/*"], "service": "mock-apigee"}],
+        }
+    assert outputs["matchers"]["value"] == expected_matchers
+
+
+@pytest.mark.parametrize(
+    ("apigee", "host_rules", "diagnostic"),
+    [
+        ({"legacy_adapter_enabled": True}, {}, 'Remove "apigee" from gateways.enabled'),
+        ({"partner_access": True}, {}, "requires governance.apigee.enabled = true"),
+        ({"model_gateway": True}, {}, "requires governance.apigee.enabled = true"),
+        (
+            {"platform_enabled": True, "model_gateway": True, "backend_service_id": "mock-apigee"},
+            {"apigee.esmeralda.internal": "direct"},
+            "Remove host rules for active Apigee routes",
+        ),
+    ],
+)
+def test_entrypoint_rejects_apigee_configuration_conflicts(entrypoint_plan, apigee, host_rules, diagnostic):
+    result = entrypoint_plan(apigee=apigee, host_rules=host_rules)
+    assert result.returncode != 0
+    assert diagnostic in _squash(result.stderr)

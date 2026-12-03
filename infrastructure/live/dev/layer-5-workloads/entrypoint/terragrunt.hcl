@@ -3,9 +3,8 @@
 # Serves every catalog host (env.yaml catalog) through gateways.default, and the hosts in
 # gateways.host_rules through their backend: "direct" (built-in, gateways/direct unit) or an enabled
 # adapter (gateways.enabled). The reserved IP + DNS records come from layer 2, the certificate from layer 3.
-# Applied after the backends: the direct unit always, plus one dependency block per known adapter,
-# enabled only when it is listed in gateways.enabled. Adding an adapter (e.g. apigee) = one more
-# dependency block below plus its entry in inputs.adapters.
+# Applied after the direct backend, enabled adapters, and the Apigee platform when a capability
+# selects Apigee routing.
 # Mocks below only serve `validate`/`plan` before the inputs exist; `apply` requires real outputs.
 include "root" {
   path = find_in_parent_folders("root.hcl")
@@ -14,6 +13,10 @@ include "root" {
 locals {
   env_vars = read_terragrunt_config(find_in_parent_folders("env.yaml"))
   gateways = local.env_vars.locals.gateways
+
+  apigee_platform_enabled = try(local.env_vars.locals.governance.apigee.enabled, false)
+  apigee_partner_access   = try(local.env_vars.locals.governance.capabilities.partner_access, "none") == "apigee"
+  apigee_model_gateway    = try(local.env_vars.locals.governance.capabilities.model_gateway, "none") == "apigee"
 }
 
 terraform {
@@ -78,7 +81,7 @@ dependency "envoy" {
 
 dependency "apigee" {
   config_path = "../apigee/platform"
-  enabled     = contains(local.env_vars.locals.gateways.enabled, "apigee") || (try(local.env_vars.locals.governance.apigee.enabled, false) && try(local.env_vars.locals.governance.capabilities.partner_access, "none") == "apigee")
+  enabled     = local.apigee_platform_enabled && (local.apigee_partner_access || local.apigee_model_gateway)
   mock_outputs = {
     backend_service_id = "projects/mock/regions/us-central1/backendServices/mock-apigee"
   }
@@ -113,16 +116,16 @@ inputs = {
   # Validated by the module: default and every host_rules value must be direct or an enabled adapter.
   adapters = {
     for name, id in {
-      envoy  = try(dependency.envoy.outputs.backend_service_id, null)
-      apigee = try(dependency.apigee.outputs.backend_service_id, null)
-    } : name => id if contains(local.gateways.enabled, name) || (name == "apigee" && try(local.env_vars.locals.governance.apigee.enabled, false) && try(local.env_vars.locals.governance.capabilities.partner_access, "none") == "apigee")
+      envoy = try(dependency.envoy.outputs.backend_service_id, null)
+    } : name => id if contains(local.gateways.enabled, name)
+  }
+  apigee = {
+    platform_enabled       = local.apigee_platform_enabled
+    partner_access         = local.apigee_partner_access
+    model_gateway          = local.apigee_model_gateway
+    backend_service_id     = try(dependency.apigee.outputs.backend_service_id, null)
+    legacy_adapter_enabled = contains(local.gateways.enabled, "apigee")
   }
   default_backend = local.gateways.default
-  host_rules = merge(
-    try(local.env_vars.locals.governance.apigee.enabled, false) && try(local.env_vars.locals.governance.capabilities.partner_access, "none") == "apigee" ? { "partner" = "apigee" } : {},
-    # Model gateway (llm-gateway proxy) on apigee.<domain>; Layer 4 requires partner_access = "apigee",
-    # which enables the Apigee adapter above.
-    try(local.env_vars.locals.governance.apigee.enabled, false) && try(local.env_vars.locals.governance.capabilities.model_gateway, "none") == "apigee" ? { "apigee" = "apigee" } : {},
-    local.gateways.host_rules
-  )
+  host_rules      = local.gateways.host_rules
 }
