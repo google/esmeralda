@@ -10,6 +10,16 @@ locals {
   allowed_capability_providers = ["none", "agent_gateway", "apigee"]
   allowed_apigee_env_types     = ["BASE", "INTERMEDIATE", "COMPREHENSIVE"]
 
+  implemented_capability_providers = {
+    egress_allowlist = ["agent_gateway"]
+    content_safety   = ["none", "agent_gateway"]
+    partner_access   = ["none", "apigee"]
+    token_quota      = ["none", "apigee"]
+    usage_metering   = ["none", "agent_gateway", "apigee"]
+    cross_cloud      = ["none", "agent_gateway", "apigee"]
+    model_gateway    = ["none", "apigee"]
+  }
+
   apigee_capabilities = [
     for k, v in var.governance_config.capabilities : k
     if v == "apigee"
@@ -66,6 +76,26 @@ variable "governance_config" {
   validation {
     condition     = var.governance_config.capabilities.egress_allowlist != "none"
     error_message = "governance_config.capabilities.egress_allowlist cannot be \"none\": agent egress must always be governed."
+  }
+
+  validation {
+    condition     = var.governance_config.capabilities.egress_allowlist != "apigee"
+    error_message = "governance_config.capabilities.egress_allowlist = \"apigee\" is not implemented yet (use \"agent_gateway\"; see docs/src/3-agentops-and-lifecycle/04-capability-based-governance.md)."
+  }
+
+  validation {
+    condition     = var.governance_config.capabilities.content_safety != "apigee"
+    error_message = "governance_config.capabilities.content_safety = \"apigee\" is not implemented yet (use \"agent_gateway\" or \"none\"; see docs/src/3-agentops-and-lifecycle/04-capability-based-governance.md)."
+  }
+
+  validation {
+    condition     = var.governance_config.capabilities.partner_access != "agent_gateway"
+    error_message = "governance_config.capabilities.partner_access = \"agent_gateway\" is not implemented yet (use \"apigee\" or \"none\"; see docs/src/3-agentops-and-lifecycle/04-capability-based-governance.md)."
+  }
+
+  validation {
+    condition     = var.governance_config.capabilities.token_quota != "agent_gateway"
+    error_message = "governance_config.capabilities.token_quota = \"agent_gateway\" is not implemented yet (use \"apigee\" or \"none\"; see docs/src/3-agentops-and-lifecycle/04-capability-based-governance.md)."
   }
 
   validation {
