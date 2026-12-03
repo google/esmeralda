@@ -46,12 +46,9 @@ flowchart LR
 | Agent accounts in `allowed_callers`, `caller_workloads` (`<agent>`), and `caller_teams` | Terraform, layer 5 | `esmeralda apply .../llm-gateway` |
 | Agent accounts in `principal_teams` (paying team) and `factory_agent_owners` (owner team) | Terraform, layer 5 | `esmeralda apply iap-egress` |
 | Hub VM, data disk, Cloud Run IAP proxy and its service account (`integrations.scion.hub.vm`) | Terraform, layer 5 | `esmeralda apply layer-5-workloads/factories/scion-hub` (section 3) |
-<<<<<<< HEAD
-| Harness, shell, and IAP proxy images | Cloud Build | `esmeralda build scion`, deployed by digest (section 3) |
-=======
 | Daily run-reconciliation Cloud Run job, Cloud Scheduler, reconciler SA, log-match alerts (`integrations.scion.reconcile`) | Terraform, layer 5 | `esmeralda apply layer-5-workloads/factories/scion-reconcile` (section 5.7) |
-| Harness, IAP proxy, and reconciler job images | Cloud Build | `esmeralda build scion`, deployed by digest (section 3) |
->>>>>>> c951110 (feat(factory): schedule daily run reconciliation and alert on discrepancies)
+| Optional GKE Standard runtime cluster, in-cluster broker (`deploy/scion-broker`), and internal VPC TLS (`:8443`) (`integrations.scion.gke`) | Terraform, layers 1–3 & 5 | `esmeralda apply .../factories/scion-gke` + `.../scion-gke-k8s` (section 5.8) |
+| Harness, shell, IAP proxy, broker, and reconciler job images | Cloud Build | `esmeralda build scion` + `esmeralda build scion-broker`, deployed by digest (sections 3 & 5.8) |
 | Hub settings, experiments, project, GitHub App | **Out of band** | Hub web UI (section 5) |
 
 ---
@@ -214,6 +211,7 @@ Open the hub at the proxy URL (`uv run --frozen esmeralda status --env <env> --u
 | Env vars, `FACTORY_SA_*`, `esmeralda-rules` skill, 7 agent templates, roles, Assign mode | **Automated** | `uv run --frozen esmeralda factory sync --env <env>` |
 | Human execution container (`dev-exec`) + ADC login | **Manual** | New Agent (`shell`, GCP Identity `Block`) + Profile → Settings + IAP SSH |
 | Grant reconciler SA (`sa-factory-reconcile-<env>`) `project-viewer` on each team project | **Manual** | Project Settings → Access / Members (or Hub REST role binding; section 5.7) |
+| Join in-cluster `scion-gke-broker` over internal VPC TLS (`:8443`) + link to existing project | **Manual** (once per broker PVC / existing project) | Hub-boundary PAT (`1h`) + `scion runtime-broker join` + `provide` (section 5.8) |
 
 ### 5.1 Experiments
 
@@ -320,6 +318,70 @@ Because Scion has no declarative role-binding config, one hub step is manual per
    gcloud run jobs execute esmeralda-factory-reconcile-<env> --region <region> --project <governance-project-id> --wait
    ```
    Check Cloud Logging for `resource.type="cloud_run_job" AND resource.labels.job_name="esmeralda-factory-reconcile-<env>"`: expect `ESMERALDA_FACTORY_RECONCILE_OK` (`INFO`) on a clean day, or `ESMERALDA_FACTORY_RECONCILE_DISCREPANCIES` (`WARNING`) when usage records disagree with the hub (still exit `0`; triggers the discrepancy alert policy).
+
+### 5.8 Optional GKE runtime broker (`scion-gke-broker`) over internal VPC TLS
+
+When `integrations.scion.gke.enabled = true` and `integrations.scion.gke.broker_transport_mode = ""` (the default internal VPC TLS path), the in-cluster Kubernetes runtime broker (`deploy/scion-broker` in namespace `scion-system`) connects directly to the Hub VM over internal VPC TLS on port `8443` instead of traversing Cloud Run IAP:
+
+* **Layer 2 (`layer-2-networking`):** scopes `allow-factory-gke-pods-to-hub-<env>` to `tcp:8443` from the GKE Pod CIDR to the Hub VM tag.
+* **Layer 3 (`layer-3-security`):** signs a leaf certificate for `scion-hub.<internal_domain>` with Esmeralda's internal Root CA, stores the leaf + private key in Secret Manager (the Root CA key never leaves layer 3, and the leaf key never enters Terragrunt outputs or GCE instance metadata), and grants `roles/secretmanager.secretAccessor` on that single secret to the Hub VM service account.
+* **Layer 5 (`factories/scion-hub`):** registers `scion-hub.<internal_domain>.` in the layer-2 private DNS zone, runs `nginx-light` on `:8443` (`TLSv1.2`/`TLSv1.3`, WebSocket upgrade, `3600s` timeouts, stripping `X-Goog-IAP-JWT-Assertion`) proxying to `127.0.0.1:8080`, adds loopback to `server.trusted_proxies`, sets `server.hub.agent_endpoint` to `https://scion-hub.<internal_domain>:8443` for remote GKE agent callbacks, and keeps `server.broker.container_hub_endpoint` on `http://host.docker.internal:8080` for co-located Docker agents.
+* **Layer 5 (`factories/scion-gke-k8s`):** publishes `ConfigMap/esmeralda-internal-ca` in both `scion-system` and `scion-agents`, mounts `/etc/esmeralda`, and injects `SSL_CERT_DIR=/etc/ssl/certs:/etc/esmeralda` into `deploy/scion-broker` and managed `fa-*` agent Pods (via `MutatingAdmissionPolicy`) so Go clients trust both public roots and Esmeralda's internal Root CA.
+
+#### 1. Verify internal VPC TLS from the broker Pod
+
+```bash
+kubectl exec -n scion-system deploy/scion-broker -- \
+  /usr/local/bin/scion --hub https://scion-hub.<internal_domain>:8443 hub status
+```
+
+Expect `Connection: ok` and `Hub Status: healthy`.
+
+#### 2. Register and join `scion-gke-broker` with HMAC credentials (once per PVC)
+
+1. **Create a temporary Hub-boundary PAT (`1h`):** in the Hub Web UI (**Profile → Access Tokens**), choose boundary **Hub** (not a team project), set a short expiry (for example `1h`), and grant only **`broker:create`** and **`broker:read`**.
+2. **Create the broker record and mint a single-use join token (`scion_join_...`):** pass the PAT on stdin so it never appears in shell history or process arguments:
+   ```bash
+   printf '%s\n' '<temporary-hub-pat>' | kubectl exec -i -n scion-system deploy/scion-broker -- /bin/sh -ec \
+     'IFS= read -r SCION_HUB_TOKEN; export SCION_HUB_TOKEN; exec /usr/local/bin/scion --hub https://scion-hub.<internal_domain>:8443 hub brokers join-token create scion-gke-broker --ttl 30m --json'
+   ```
+   Copy `brokerId` and `joinToken` from the JSON output.
+3. **Redeem the join token inside `deploy/scion-broker` via stdin (`--token-file -`):**
+   ```bash
+   printf '%s\n' '<join-token>' | kubectl exec -i -n scion-system deploy/scion-broker -- \
+     /usr/local/bin/scion --hub https://scion-hub.<internal_domain>:8443 \
+     runtime-broker join --broker-id <broker-id> --token-file - --force
+   ```
+   The broker exchanges the single-use join token over TLS `:8443` for a 256-bit HMAC secret, saves it to `/home/scion/.scion/hub-credentials/` on its PVC (`scion-broker-state`), and brings up its WebSocket control channel and heartbeat automatically. No PAT or IAP token is stored in the Pod.
+4. **Verify `online` status and PVC persistence across restarts:**
+   ```bash
+   kubectl rollout restart deployment/scion-broker -n scion-system
+   kubectl rollout status deployment/scion-broker -n scion-system --timeout=120s
+   kubectl logs -n scion-system deploy/scion-broker --tail=30
+   ```
+   Expect `auth=hmac`, `heartbeat=true`, `control_channel=true`, `Connected to Hub control channel`, and `Initial heartbeat sent to Hub`.
+5. **Revoke the temporary Hub-boundary PAT immediately** in **Profile → Access Tokens** once `scion-gke-broker` shows **`online`** in the Hub UI.
+
+#### 3. Link `scion-gke-broker` to a project (new vs. existing project)
+
+* **New project:** when `scion-gke-broker` is already **`online`**, the Hub Web UI (**Projects → New Project**) lets you select it during project creation.
+* **Existing project (for example during a VM → GKE migration on `esmeralda-contributors`):** in Scion `v0.4.0-preview.5`, **Projects → `<project>` → Settings → Runtime Brokers** only supports changing the default broker or removing providers — there is **no "Add Broker" button** in the UI, and associating a broker requires an interactive Hub user session (User Access Tokens cannot satisfy broker-ownership consent). Link the broker using one of:
+  * **Recommended (authenticated `scion` CLI):**
+    ```bash
+    scion runtime-broker provide --broker scion-gke-broker --project <project-slug>
+    ```
+  * **Fallback without a local signed-in `scion` CLI (browser DevTools Console on an authenticated Hub UI tab):**
+    ```javascript
+    await fetch('/api/v1/projects/<project-id>/providers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ brokerId: '<broker-id>' }),
+    }).then(r => r.json())
+    ```
+
+Reload **Projects → `<project>` → Settings → Runtime Brokers** and confirm `scion-gke-broker` appears alongside `Hosted Broker`. You can keep `Hosted Broker` as the default while validating agents explicitly dispatched to `scion-gke-broker`.
+
+*(Verified live in `dev`: internal VPC TLS `:8443`, HMAC join, PVC persistence across pod restart, and `online` control channel + heartbeat.)*
 
 ---
 
