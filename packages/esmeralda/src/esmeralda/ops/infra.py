@@ -180,13 +180,21 @@ def list_units(root: Path, env: str, *, layer: int | None = None) -> dict[str, A
         cicd_hcl = root / repo.LIVE / "shared" / "layer-0-cicd" / repo.UNIT_FILE
         if cicd_hcl.is_file():
             cicd_state = root / repo.LIVE / ".local_states" / "shared" / "layer-0-cicd" / "terraform.tfstate"
+            cicd_bucket, _ = repo.state_bucket(root, "shared")
+            if cicd_bucket and (root / repo.LIVE / "shared" / "env.yaml").is_file():
+                cicd_st = repo.unit_state(root, "shared", "layer-0-cicd")
+                cicd_deployed: bool | None = cicd_st.deployed
+                cicd_resources: int | None = cicd_st.resources
+            else:
+                cicd_deployed = cicd_state.is_file()
+                cicd_resources = None
             items.append(
                 {
                     "unit": "shared/layer-0-cicd",
                     "layer": 0,
-                    "deployed": cicd_state.is_file(),
+                    "deployed": cicd_deployed,
                     "local_state": cicd_state.is_file(),
-                    "resources": None,
+                    "resources": cicd_resources,
                     "enabled": True,
                     "excluded": False,
                     "dependencies": [],

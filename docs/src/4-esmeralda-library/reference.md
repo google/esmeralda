@@ -442,6 +442,8 @@ esmeralda verify [--env dev|prd] [--scenario store|factory|all] [--runtime auto|
 esmeralda logs <target> [--env dev|prd] [--minutes 30] [--severity DEFAULT] [--limit 50] [--json] [--repo PATH]
 esmeralda contracts [--section all|entrypoint|gateway_adapter|agent_card|env_yaml] [--json] [--repo PATH]
 esmeralda guard [--staged | --diff RANGE | --all | --message-file FILE] [--json] [--repo PATH]
+esmeralda state status [--env all|shared|dev|prd] [--json] [--repo PATH]
+esmeralda state migrate [--bucket NAME] [--env all|shared|dev|prd] [--dry-run] [--yes] [--write-env] [--backup-dir DIR] [--timeout 600] [--json] [--repo PATH]
 ```
 
 | Subcommand | Backed by | Description |
@@ -460,6 +462,7 @@ esmeralda guard [--staged | --diff RANGE | --all | --message-file FILE] [--json]
 | `logs` | `esmeralda.ops.logs.agent_logs` | Pulls recent Cloud Logging entries for an agent (Reasoning Engine) or MCP/gateway service (Cloud Run), collapsing tracebacks and deduplicating repeats |
 | `contracts` | `esmeralda.ops.contracts.describe_contracts` | Prints architectural contracts (`all`, `entrypoint`, `gateway_adapter`, `agent_card`, `env_yaml`) |
 | `guard` | `esmeralda.ops.guard.run_guard` | Public-repository sensitive-content scanner across `--staged` changes, `--diff <range>`, `--all` tracked files, or `--message-file`. Exits non-zero if any secret, forbidden path, or internal/customer marker is detected. Committed catalog snapshots (`*/snapshots/*.json`, or any JSON file with the `esmeralda.catalog.snapshot` header) are also rejected when they hold a raw 12-digit project number, an organization or folder id, an email or IAM member, or a token-like string |
+| `state` | `esmeralda.ops.state.state_status` / `migrate` | `status` reports the active Terraform backend (`local` vs `gcs`), `ESMERALDA_STATE_BUCKET` configuration, Layer 0 `tfstate_bucket_name` discovery, and local state files across environments. `migrate` resolves the target bucket (`--bucket` > `ESMERALDA_STATE_BUCKET` > `layer-0-cicd` `tfstate_bucket_name`), previews the ordered plan with `--dry-run`, and with `--yes` writes a `0700` backup outside the repo before running `terragrunt init -migrate-state -force-copy` per unit (`shared/layer-0-cicd` → `dev/*` → `prd/*`); `--write-env` persists `ESMERALDA_STATE_BUCKET` in `~/.config/esmeralda/env` (`chmod 600`) after a clean migration |
 
 ### Catalog subcommands
 

@@ -145,12 +145,20 @@ def main_checkout(root: Path) -> Path | None:
     return common.resolve().parent
 
 
+def _cicd_uses_gcs(root: Path) -> bool:
+    """Whether the shared layer-0 CI/CD unit uses the remote GCS backend."""
+    bucket, _ = repo.state_bucket(root, "shared")
+    return bool(bucket)
+
+
 def resolve_cicd_dir(root: Path, override: str | os.PathLike | None = None) -> tuple[Path, bool]:
     """``(layer-0 unit directory, read_from_main_checkout)``, as the Makefile resolved ``CICD_DIR``."""
     explicit = override or os.environ.get(CICD_DIR_ENV)
     if explicit:
         path = Path(explicit).expanduser()
         return (path if path.is_absolute() else (root / path)), False
+    if _cicd_uses_gcs(root):
+        return root / CICD_UNIT, False
     if not (root / CICD_STATE).is_file():
         main = main_checkout(root)
         if main and main != root.resolve() and (main / CICD_STATE).is_file():
@@ -159,9 +167,12 @@ def resolve_cicd_dir(root: Path, override: str | os.PathLike | None = None) -> t
 
 
 def cicd_outputs(cicd_dir: Path, *, timeout: float = 180.0) -> dict[str, Any]:
-    """Layer-0 outputs: the local state file next to ``cicd_dir`` if present, else ``terragrunt output -json``."""
+    """Layer-0 outputs: local state file when using the local backend, else ``terragrunt output -json``."""
+    candidate_root = cicd_dir.resolve().parents[3] if len(cicd_dir.resolve().parents) >= 4 else cicd_dir.resolve()
+    shared_env = "shared" if (candidate_root / repo.LIVE / "shared" / "env.yaml").is_file() else None
+    use_gcs = bool(repo.state_bucket(candidate_root, shared_env)[0])
     state = cicd_dir.parent.parent / ".local_states" / "shared" / cicd_dir.name / "terraform.tfstate"
-    if state.is_file():
+    if not use_gcs and state.is_file():
         try:
             return repo.parse_state(cicd_dir.name, json.loads(state.read_text())).outputs
         except (OSError, json.JSONDecodeError) as exc:
@@ -172,7 +183,9 @@ def cicd_outputs(cicd_dir: Path, *, timeout: float = 180.0) -> dict[str, Any]:
     if result.returncode != 0:
         return {}
     try:
-        return repo.parse_output_json(cicd_dir.name, json.loads(result.stdout or "{}")).outputs
+        stdout = result.stdout or "{}"
+        start = stdout.find("{")
+        return repo.parse_output_json(cicd_dir.name, json.loads(stdout[start:] if start >= 0 else stdout)).outputs
     except json.JSONDecodeError:
         return {}
 

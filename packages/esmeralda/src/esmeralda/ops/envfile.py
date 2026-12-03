@@ -22,9 +22,11 @@ the repository**, to ``$ESMERALDA_ENV_FILE`` if set, else ``~/.config/esmeralda/
     cp -n infrastructure/esmeralda.env.example ~/.config/esmeralda/env
     chmod 600 ~/.config/esmeralda/env   # never commit it; plain KEY=VALUE, no quotes
 
-``env.yaml`` reads ``ESMERALDA_BILLING_ACCOUNT`` (required) and ``ESMERALDA_ORG_ID`` (optional); the
+``env.yaml`` reads ``ESMERALDA_BILLING_ACCOUNT`` (required) and ``ESMERALDA_ORG_ID`` (optional);
+``root.hcl`` reads ``ESMERALDA_STATE_BUCKET`` (optional, enables remote GCS state); the
 ``layer-4-governance`` units read ``ESMERALDA_ALERT_EMAIL`` (optional), and opt-in units and the
-``factory`` / ``verify --partner`` / ``catalog`` commands read the others listed in the example.
+``state`` / ``factory`` / ``verify --partner`` / ``catalog`` commands read the others listed in the
+example.
 
 Only ``ESMERALDA_*`` keys are read, and only when the variable is not already set in the
 environment (the environment wins). Values are never printed.
@@ -150,3 +152,49 @@ def source(key: str, environ: Mapping[str, str] | None = None, env_file: EnvFile
     if (env_file.values.get(key) or "").strip():
         return "env-file"
     return "missing"
+
+
+def set_key(
+    key: str,
+    value: str,
+    *,
+    environ: Mapping[str, str] | None = None,
+    path: Path | None = None,
+) -> Path:
+    """Safely writes or updates a plain ``KEY=VALUE`` entry in the user-local env file (mode ``0600``).
+
+    Only ``ESMERALDA_*`` keys (excluding ``ESMERALDA_ENV_FILE``) are accepted. Existing comments and
+    other entries are preserved untouched.
+    """
+    if not _KEY_RE.match(key) or not key.startswith(PREFIX) or key == ENV_FILE_VAR:
+        raise ValueError(f"Unsupported env file key: {key!r} (must start with {PREFIX})")
+    if any(ch in value for ch in ("\n", "\r", "'", '"')):
+        raise ValueError(f"Invalid value for {key}: must be a single unquoted line")
+
+    target = path if path is not None else env_file_path(environ)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        target.parent.chmod(0o700)
+    except OSError:
+        pass
+
+    lines: list[str] = target.read_text(encoding="utf-8").splitlines() if target.exists() else []
+    new_line = f"{key}={value}"
+    updated = False
+    out_lines: list[str] = []
+    for raw in lines:
+        stripped = raw.strip()
+        candidate = stripped[len("export ") :].lstrip() if stripped.startswith("export ") else stripped
+        k, sep, _ = candidate.partition("=")
+        if sep and k.strip() == key:
+            if not updated:
+                out_lines.append(new_line)
+                updated = True
+            continue
+        out_lines.append(raw)
+    if not updated:
+        out_lines.append(new_line)
+
+    target.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+    target.chmod(0o600)
+    return target

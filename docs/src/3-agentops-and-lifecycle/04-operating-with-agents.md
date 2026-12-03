@@ -64,6 +64,7 @@ Every operational subcommand accepts `--repo PATH` (defaults to `$ESMERALDA_REPO
 | `esmeralda logs <target> [--env dev\|prd] [--minutes 30] [--severity DEFAULT] [--limit 50] [--json]` | `make logs TARGET_NAME=... ENV=dev` | Pulls recent Cloud Logging entries for an agent (Reasoning Engine) or MCP/gateway service (Cloud Run), collapsing multi-line Python tracebacks and deduplicating repeated messages with an `(xN)` counter. |
 | `esmeralda contracts [--section all\|entrypoint\|gateway_adapter\|agent_card\|env_yaml] [--json]` | — | Prints the architectural contracts (`entrypoint`, `gateway_adapter`, `agent_card`, `env_yaml`) and each environment's current `gateways` configuration so teams can verify interface compatibility before writing code. |
 | `esmeralda guard [--staged \| --diff <range> \| --all] [--json]` | `make guard` | Public-repository sensitive-content scanner across staged changes, a diff range, or all tracked files. Exits `1` if any secret, forbidden path, or internal/customer marker is detected. |
+| `esmeralda state <status\|migrate> [--bucket <name>] [--env all\|shared\|dev\|prd] [--dry-run] [--yes] [--write-env] [--json]` | — | Inspects the active Terraform state backend (`local` vs `gcs`) and safely migrates local `.local_states` units to a Layer 0 or BYO GCS bucket with an automatic pre-migration backup outside the repository. |
 
 ---
 
