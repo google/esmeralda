@@ -314,6 +314,17 @@ For multi-tenant execution on Kubernetes, [`infrastructure/modules/5-workloads/f
 * **In-Cluster Scion Runtime Broker (`ns scion-system`)**: Non-root digest-pinned `scion-broker` image (`.cloudbuild/scion-broker.yaml`, `uv run --frozen esmeralda build scion-broker`) managed by `scion-gke-k8s` with `strategy: Recreate`, least-privilege namespaced RBAC on `scion-agents`, persistent `/home/scion/.scion` PVC, loopback-only broker API (`127.0.0.1:9800`), and outbound HTTPS WebSocket transport to the Hub VM's Cloud Run IAP proxy (`SCION_TRANSPORT_MODE=iap`, `roles/iap.httpsResourceAccessor` for `sa-scion-gke-brk-<env>`, and `google_iap_settings` `programmatic_clients` bound to `ESMERALDA_FACTORY_BROKER_IAP_CLIENT_ID`).
 * **Namespace Quotas & Phase 3C Hook**: Configurable `ResourceQuota` (`max_pods = 8` default in `dev`, `40` in `prd`), `LimitRange`, and `PriorityClass` bound compute spend. Dedicated Secure Web Proxy (SWP), ambient networking, Private CA, and Agent Gateway egress enforcement are deferred to Phase 3C so Phase 3A keeps standard Shared VPC Cloud NAT egress without fixed SWP cost.
 
+### Automated End-to-End Factory Verification
+
+`esmeralda verify --scenario factory` runs a self-cleaning end-to-end smoke check against the live Scion Hub, Apigee `llm-gateway`, and BigQuery `usage_events`:
+
+```bash
+uv run --frozen esmeralda verify --env dev --scenario factory --runtime vm
+uv run --frozen esmeralda verify --env dev --scenario factory --runtime gke
+```
+
+The command verifies Hub health and target broker availability (`--runtime auto|vm|gke`), starts an ephemeral `esmeralda-builder` smoke agent (`agentRole=baseline`, no file edits or git pushes), polls completion, asserts the resulting `usage_events` row (`http_status_code = 200`, `caller_verified = true`, expected `billing_team`, `workload_name = esmeralda-builder`, and either the VM GSA or GKE SPIFFE `principal://.../ns/scion-agents/sa/fa-...` identity), and always deletes the ephemeral agent on exit unless `--keep-agent` is passed.
+
 ---
 
 ## 6. Offline Validation
@@ -325,7 +336,7 @@ uv run --frozen pytest apps/harnesses/scion-gemini-cli/test_llm_gateway_proxy.py
 uv run --frozen pytest integrations/scion/mcp/test_mcp_oidc_proxy.py
 uv run --frozen pytest integrations/scion/triggers/validate_triggers.py
 uv run --frozen --package esmeralda --extra dev pytest tests/security/test_factory_identities.py tests/security/test_factory_reconcile_unit.py tests/security/test_factory_gke.py
-uv run --frozen --package esmeralda --extra dev pytest packages/esmeralda/tests/test_factory.py
+uv run --frozen --package esmeralda --extra dev pytest packages/esmeralda/tests/test_factory.py packages/esmeralda/tests/test_verify_factory.py
 uv run --frozen --package esmeralda --extra dev pytest packages/esmeralda/tests/test_factory_reconcile.py packages/esmeralda/tests/test_factory_reconcile_scheduled.py packages/esmeralda/tests/test_factory_outcomes.py
 uv run --frozen --package esmeralda --extra dev pytest tests/governance/test_factory_hourly_cost.py tests/governance/test_factory_cost_per_issue.py
 uv run --frozen --package esmeralda --extra dev pytest tests/apigee/test_run_origin.py tests/gateway/test_run_origin.py

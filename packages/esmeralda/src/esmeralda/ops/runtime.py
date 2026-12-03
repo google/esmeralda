@@ -24,6 +24,7 @@ from the agent unit's ``engine_id`` output, ``agent.yaml`` from ``apps/agents/<a
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import os
@@ -443,7 +444,7 @@ VERIFY_SCENARIOS: dict[str, VerifyScenario] = {
 }
 
 DEFAULT_VERIFY_SCENARIO = "store"
-VERIFY_SCENARIO_CHOICES: tuple[str, ...] = (*VERIFY_SCENARIOS.keys(), "all")
+VERIFY_SCENARIO_CHOICES: tuple[str, ...] = (*VERIFY_SCENARIOS.keys(), "factory", "all")
 DEFAULT_VERIFY_MESSAGE = VERIFY_SCENARIOS["store"].message
 DEFAULT_A2A_FOLLOWUP_MESSAGE = VERIFY_SCENARIOS["store"].followup
 DEFAULT_VERIFY_AGENTS = VERIFY_SCENARIOS["store"].agents
@@ -578,13 +579,35 @@ async def verify(
     catalog_strict: bool = False,
     message: str | None = None,
     timeout: float = 300.0,
+    runtime: str = "auto",
+    team: str | None = None,
+    keep_agent: bool = False,
+    auth: str = "auto",
+    hub_url: str | None = None,
+    state_repo: str | None = None,
 ) -> dict[str, Any]:
-    """End-to-end verification: gateway conformance probes + remote queries, or partner conformance (--partner).
+    """End-to-end verification: gateway conformance probes + remote queries, partner (--partner),
+    Model Armor (--model-armor), or Agent Factory (--scenario factory).
 
     The ``catalog-drift`` step (skipped with ``probe`` or ``skip_catalog``) only warns unless
     ``catalog_strict`` or ``policy.verify.catalog_drift: fail``.
     """
     started = time.monotonic()
+    if scenario == "factory":
+        from esmeralda.ops.verify_factory import verify_factory
+
+        return await asyncio.to_thread(
+            verify_factory,
+            root,
+            env,
+            runtime=runtime,
+            team=team,
+            keep_agent=keep_agent,
+            auth=auth,
+            hub_url=hub_url,
+            state_repo=state_repo,
+            agent_timeout=timeout,
+        )
     scenarios = resolve_verify_scenarios(scenario)
     if model_armor:
         from esmeralda.ops.model_armor import verify_model_armor

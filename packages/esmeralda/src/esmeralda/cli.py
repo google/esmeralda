@@ -39,8 +39,9 @@ Repository & platform operations (backed by ``esmeralda.ops``):
 * ``esmeralda lock [PKG...] [--dry-run] | esmeralda lock --check``
 * ``esmeralda lock --terraform | esmeralda lock --terraform --check``
 * ``esmeralda release status|promote [--version vX.Y.Z --source dev-<sha> [--verified DATE] [--dry-run]] [--json]``
-* ``esmeralda verify [--env dev|prd] [--scenario store|all] [--probe <name>] [--skip-query]
-  [--skip-catalog] [--catalog-strict] [--partner] [--model-armor] [--json]``
+* ``esmeralda verify [--env dev|prd] [--scenario store|factory|all] [--runtime auto|vm|gke] [--team TEAM]
+  [--keep-agent] [--probe <name>] [--skip-query] [--skip-catalog] [--catalog-strict] [--partner]
+  [--model-armor] [--json]``
 * ``esmeralda logs <target> [--env dev|prd] [--minutes 30] [--severity DEFAULT] [--limit 50] [--json]``
 * ``esmeralda contracts [--section all|entrypoint|gateway_adapter|agent_card|env_yaml] [--json]``
 * ``esmeralda guard [--staged | --diff <range> | --all] [--json]``
@@ -851,19 +852,38 @@ def _ops_dispatch(args: argparse.Namespace) -> int:
             return int(data.get("exit_code", 2 if data.get("refused") else 0))
 
         if args.cmd == "verify":
-            data = asyncio.run(
-                runtime.verify(
-                    root,
-                    args.env,
-                    scenario=getattr(args, "scenario", runtime.DEFAULT_VERIFY_SCENARIO),
-                    probe=args.probe,
-                    skip_query=args.skip_query,
-                    partner=getattr(args, "partner", False),
-                    model_armor=getattr(args, "model_armor", False),
-                    skip_catalog=getattr(args, "skip_catalog", False),
-                    catalog_strict=getattr(args, "catalog_strict", False),
-                )
+            scenario = getattr(args, "scenario", runtime.DEFAULT_VERIFY_SCENARIO)
+            factory_flags_used = (
+                getattr(args, "runtime", "auto") != "auto"
+                or getattr(args, "team", None) is not None
+                or bool(getattr(args, "keep_agent", False))
+                or getattr(args, "auth", "auto") != "auto"
+                or getattr(args, "hub_url", None) is not None
+                or getattr(args, "state_repo", None) is not None
             )
+            if scenario != "factory" and factory_flags_used:
+                raise OpsError(
+                    "--runtime, --team, --keep-agent, --auth, --hub-url and --state-repo require --scenario factory"
+                )
+            verify_kwargs: dict[str, Any] = {
+                "scenario": scenario,
+                "probe": args.probe,
+                "skip_query": args.skip_query,
+                "partner": getattr(args, "partner", False),
+                "model_armor": getattr(args, "model_armor", False),
+                "skip_catalog": getattr(args, "skip_catalog", False),
+                "catalog_strict": getattr(args, "catalog_strict", False),
+            }
+            if scenario == "factory":
+                verify_kwargs.update(
+                    runtime=args.runtime,
+                    team=args.team,
+                    keep_agent=args.keep_agent,
+                    auth=args.auth,
+                    hub_url=args.hub_url,
+                    state_repo=args.state_repo,
+                )
+            data = asyncio.run(runtime.verify(root, args.env, **verify_kwargs))
             print(json.dumps(data, indent=2) if args.json else _format_verify(data))
             return 0 if data.get("passed") else 1
 
@@ -1354,9 +1374,41 @@ def _parser() -> argparse.ArgumentParser:
     )
     verify.add_argument(
         "--scenario",
-        choices=["store", "all"],
+        choices=["store", "factory", "all"],
         default="store",
-        help="verification scenario: store (Garimpo, default) or all",
+        help="verification scenario: store (Garimpo, default), factory (Scion agent factory), or all",
+    )
+    verify.add_argument(
+        "--runtime",
+        choices=["auto", "vm", "gke"],
+        default="auto",
+        help="with --scenario factory: target runtime broker & principal check (auto, vm, or gke; default: auto)",
+    )
+    verify.add_argument(
+        "--team",
+        help="with --scenario factory: target team name or Scion project slug (default: esmeralda-contributors)",
+    )
+    verify.add_argument(
+        "--keep-agent",
+        action="store_true",
+        help="with --scenario factory: keep the ephemeral smoke agent after verification for debugging",
+    )
+    verify.add_argument(
+        "--auth",
+        choices=["auto", "iap", "tunnel", "token", "sa"],
+        default="auto",
+        help="with --scenario factory: how to reach the Scion Hub (default: auto)",
+    )
+    verify.add_argument(
+        "--hub-url",
+        help="with --scenario factory: Scion Hub URL override (default: factories/scion-hub output hub_url)",
+    )
+    verify.add_argument(
+        "--state-repo",
+        help=(
+            "with --scenario factory: checkout holding the Terraform state "
+            "(default: this one, else the main checkout)"
+        ),
     )
     verify.add_argument("--probe", help="filter gateway conformance check to a specific host or probe kind")
     verify.add_argument(
