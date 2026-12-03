@@ -156,9 +156,27 @@ def select_environments(root: Path, env: str = "all") -> list[str]:
 
 
 def ordered_units(root: Path, env: str) -> list[str]:
-    """Units of ``env`` in safe migration order (foundations 0..4 first, then layer 5 sorted)."""
+    """Units of ``env`` in safe dependency order (foundations 0..4 first, then layer 5 by DAG depth).
+
+    Migrating dependencies before dependents prevents Terragrunt from auto-initializing an
+    unmigrated dependency against GCS with an empty state while resolving ``dependency`` blocks.
+    """
+    from esmeralda.ops import infra
+
     found = repo.units(root, env)
-    return sorted(found, key=lambda u: (_FOUNDATION_ORDER.get(u, 50), u))
+    inside = set(found)
+    deps = {u: [d for d in infra.unit_dependencies(root, env, u) if d in inside and d != u] for u in found}
+    depth: dict[str, int] = {}
+
+    def level(unit: str, seen: tuple[str, ...] = ()) -> int:
+        if unit in depth:
+            return depth[unit]
+        if unit in seen:
+            raise OpsError(f"Dependency cycle in {env}: {' -> '.join((*seen, unit))}")
+        depth[unit] = 1 + max((level(d, (*seen, unit)) for d in deps[unit]), default=-1)
+        return depth[unit]
+
+    return sorted(found, key=lambda u: (_FOUNDATION_ORDER.get(u, 50), level(u), u))
 
 
 def _local_state_resources(path: Path) -> int | None:

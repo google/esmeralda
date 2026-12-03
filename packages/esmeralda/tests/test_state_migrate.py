@@ -442,3 +442,41 @@ def test_cli_state_status_and_migrate_dry_run(state_checkout: Path, capsys: pyte
     rc = cli.main(["state", "migrate", "--repo", str(state_checkout)])
     assert rc == 2
     assert "--yes" in capsys.readouterr().err
+
+
+def test_ordered_units_respects_terragrunt_dependency_dag(tmp_path: Path) -> None:
+    """Layer-5 dependencies migrate before dependents even when alphabetically later (e.g. platform < cross-cloud)."""
+    root = tmp_path / "repo"
+    live = root / "infrastructure" / "live"
+    (live / "dev").mkdir(parents=True)
+    (live / "root.hcl").write_text("# root\n")
+    (live / "dev" / "env.yaml").write_text(_env_yaml("dev"))
+
+    units = {
+        "layer-1-projects": "",
+        "layer-5-workloads/apigee/platform": (
+            'dependency "projects" {\n  config_path = "../../../layer-1-projects"\n}\n'
+        ),
+        "layer-5-workloads/apigee/capabilities/cross-cloud": (
+            'dependency "platform" {\n  config_path = "../../platform"\n}\n'
+        ),
+        "layer-5-workloads/entrypoint": (
+            'dependency "direct" {\n  config_path = "../gateways/direct"\n}\n'
+        ),
+        "layer-5-workloads/gateways/direct": (
+            'dependency "orders" {\n  config_path = "../../services/orders"\n}\n'
+        ),
+        "layer-5-workloads/services/orders": "",
+    }
+    for rel, body in units.items():
+        udir = live / "dev" / rel
+        udir.mkdir(parents=True, exist_ok=True)
+        (udir / "terragrunt.hcl").write_text(body)
+
+    ordered = state.ordered_units(root, "dev")
+    assert ordered.index("layer-1-projects") == 0
+    assert ordered.index("layer-5-workloads/apigee/platform") < ordered.index(
+        "layer-5-workloads/apigee/capabilities/cross-cloud"
+    )
+    assert ordered.index("layer-5-workloads/services/orders") < ordered.index("layer-5-workloads/gateways/direct")
+    assert ordered.index("layer-5-workloads/gateways/direct") < ordered.index("layer-5-workloads/entrypoint")
