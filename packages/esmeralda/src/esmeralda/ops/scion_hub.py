@@ -644,20 +644,6 @@ class HubClient:
             offset += len(page)
         return items
 
-    def list_runtime_brokers(self, *, name: str = "", status: str = "") -> list[dict[str, Any]]:
-        """Runtime brokers registered with the hub (``GET /api/v1/runtime-brokers``)."""
-        data = self.request(
-            "GET",
-            "/api/v1/runtime-brokers",
-            params={"name": name or None, "status": status or None},
-        )
-        return [b for b in data.get("brokers") or [] if isinstance(b, dict)]
-
-    def list_project_providers(self, project_id: str) -> list[dict[str, Any]]:
-        """Runtime brokers attached to a project (``GET /api/v1/projects/{id}/providers``)."""
-        data = self.request("GET", f"/api/v1/projects/{_q(project_id)}/providers")
-        return [p for p in data.get("providers") or [] if isinstance(p, dict)]
-
     def get_settings(self, project_id: str) -> dict[str, Any]:
         data = self.request("GET", f"/api/v1/projects/{_q(project_id)}/settings")
         return data.get("settings") if isinstance(data.get("settings"), dict) else data
@@ -693,9 +679,19 @@ class HubClient:
         raw = data.get("providers") or data.get("items") or []
         return [p for p in raw if isinstance(p, dict)]
 
-    def list_runtime_brokers(self, project_id: str | None = None) -> list[dict[str, Any]]:
+    def list_runtime_brokers(
+        self,
+        project_id: str | None = None,
+        *,
+        name: str = "",
+        status: str = "",
+    ) -> list[dict[str, Any]]:
         """Registered runtime brokers (``GET /api/v1/runtime-brokers``)."""
-        params = {"projectId": project_id} if project_id else None
+        params = {
+            "projectId": project_id or None,
+            "name": name or None,
+            "status": status or None,
+        }
         data = self.request("GET", "/api/v1/runtime-brokers", params=params)
         if not isinstance(data, dict):
             return []
