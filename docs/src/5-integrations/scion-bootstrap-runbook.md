@@ -212,6 +212,7 @@ Open the hub at the proxy URL (`uv run --frozen esmeralda status --env <env> --u
 | Human execution container (`dev-exec`) + ADC login | **Manual** | New Agent (`shell`, GCP Identity `Block`) + Profile → Settings + IAP SSH |
 | Grant reconciler SA (`sa-factory-reconcile-<env>`) `project-viewer` on each team project | **Manual** | Project Settings → Access / Members (or Hub REST role binding; section 5.7) |
 | Join in-cluster `scion-gke-broker` over internal VPC TLS (`:8443`) + link to existing project | **Manual** (once per broker PVC / existing project) | Hub-boundary PAT (`1h`) + `scion runtime-broker join` + `provide` (section 5.8) |
+| Governed GitHub MCP secret (`github-mcp-app-private-key`) + App/Installation IDs | **Manual** (until automated) | GitHub App `.pem` in `~/.config/esmeralda/` (`0600`) → Secret Manager (`<mcps-project-id>`) + `~/.config/esmeralda/env` (section 5.9) |
 
 ### 5.1 Experiments
 
@@ -401,6 +402,36 @@ By default, Scion creates a `scratchpad` shared directory on every project (`pro
 If a fleet *does* require shared directories across GKE agent Pods, set `shared_dir_storage_class` (for example `standard-rwx` or a custom NFS StorageClass) on `factories/scion-gke-k8s` instead.
 
 *(Verified live in `dev`: internal VPC TLS `:8443`, HMAC join, PVC persistence across pod restart, `online` control channel + heartbeat, and Hub-dispatched GKE agent execution.)*
+
+### 5.9 Optional Governed GitHub MCP Server (`mcps/github-mcp`)
+
+When enabling the opt-in **Enterprise Governed GitHub MCP Server** (`integrations.scion.github_mcp.enabled = true`, layer-5 unit `layer-5-workloads/mcps/github-mcp`; see [6.3 Governed GitHub MCP Server](github-mcp.md)), credential provisioning is **manual today**: Terraform never stores or manages the GitHub App private key material, and the non-secret App IDs stay in your user-local environment file outside the repository.
+
+1. **Generate and safeguard the GitHub App private key (`.pem`) outside the repository:**
+   Download the private key from your GitHub App settings page (you can reuse the least-privilege GitHub App from section 5.5) and move it immediately out of any repository or workspace folder into `~/.config/esmeralda/` with strict permissions:
+   ```bash
+   mv /path/to/downloaded-key.pem ~/.config/esmeralda/github-mcp-app-private-key.pem
+   chmod 600 ~/.config/esmeralda/github-mcp-app-private-key.pem
+   ```
+   Confirm no `.pem` file remains in your workspace or git checkout.
+2. **Upload the private key to Secret Manager in the `mcps` project (`<mcps-project-id>`):**
+   ```bash
+   gcloud secrets create github-mcp-app-private-key \
+     --project=<mcps-project-id> \
+     --replication-policy=automatic
+   gcloud secrets versions add github-mcp-app-private-key \
+     --project=<mcps-project-id> \
+     --data-file=~/.config/esmeralda/github-mcp-app-private-key.pem
+   ```
+   The Terraform module (`infrastructure/modules/5-workloads/mcps/github-mcp`) grants `roles/secretmanager.secretAccessor` on this secret exclusively to `sa-github-mcp-<env>` and injects it via Cloud Run `secret_key_ref`.
+3. **Record the numeric App ID, Installation ID, and optional fork write repository in `~/.config/esmeralda/env` (outside the repository, `chmod 600`):**
+   ```text
+   ESMERALDA_GITHUB_MCP_APP_ID=<app-id>
+   ESMERALDA_GITHUB_MCP_INSTALLATION_ID=<installation-id>
+   ESMERALDA_GITHUB_MCP_WRITE_REPOS=<fork-owner>/<fork-repo>
+   ```
+   All three are read by `layer-5-workloads/mcps/github-mcp/terragrunt.hcl` at plan/apply time and never committed (keeping personal fork names out of `env.yaml`).
+4. **Build and deploy:** build the image (`uv run --frozen esmeralda build github-mcp`), enable `integrations.scion.github_mcp` in `infrastructure/live/<env>/env.yaml` with your fork in `allowed_write_repos` (keeping `google/esmeralda` in `denied_write_repos` and `allow_pr_approve = false`), and apply `layer-5-workloads/mcps/github-mcp`.
 
 ---
 

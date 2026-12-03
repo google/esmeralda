@@ -485,6 +485,16 @@ def test_build_scion_submits_the_factory_pipelines_and_stays_out_of_images(check
         "--substitutions=_IMAGE=scion-broker,_REPOSITORY_URL=us-central1-docker.pkg.dev/demo-cicd/containers,"
         "_TAG=t1,_SHA_TAG=dev-abc1234"
     ]
+    assert commands["github-mcp"] == [
+        "uv export --frozen --package orders --no-dev --no-emit-workspace --quiet "
+        "-o apps/mcps/github-mcp/requirements.lock",
+        "gcloud builds submit apps/mcps/github-mcp --config=.cloudbuild/github-mcp.yaml "
+        "--project=demo-cicd "
+        "--service-account=projects/demo-cicd/serviceAccounts/builder@demo-cicd.iam.gserviceaccount.com "
+        "--gcs-source-staging-dir=gs://demo-cicd-build-source/source "
+        "--substitutions=_IMAGE=github-mcp,_REPOSITORY_URL=us-central1-docker.pkg.dev/demo-cicd/containers,"
+        "_TAG=t1,_SHA_TAG=dev-abc1234",
+    ]
     repo_root = Path(__file__).resolve().parents[3]
     for img in build.FACTORY:
         assert (repo_root / img.config).is_file()
@@ -492,6 +502,7 @@ def test_build_scion_submits_the_factory_pipelines_and_stays_out_of_images(check
     assert [i.name for i in build.select("scion-hub-iap-proxy")[0]] == ["scion-hub-iap-proxy"]
     assert [i.name for i in build.select("factory-reconcile")[0]] == ["factory-reconcile"]
     assert [i.name for i in build.select("scion-broker")[0]] == ["scion-broker"]
+    assert [i.name for i in build.select("github-mcp")[0]] == ["github-mcp"]
 
 
 def test_build_fails_early_without_layer0_outputs(checkout):

@@ -1,0 +1,314 @@
+{
+  "tools": [
+    {
+      "name": "github_get_issue",
+      "description": "Fetch details for a single GitHub issue in an allowlisted repository.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Repository owner or organization (e.g. 'google')."
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name (e.g. 'esmeralda')."
+          },
+          "issue_number": {
+            "type": "integer",
+            "description": "Positive integer issue number."
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "issue_number"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "github_list_issues",
+      "description": "List issues (excluding pull requests) in an allowlisted GitHub repository.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Repository owner or organization."
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed",
+              "all"
+            ],
+            "default": "open",
+            "description": "Issue state filter."
+          },
+          "labels": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null,
+            "description": "Optional comma-separated label names to filter by."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 30,
+            "description": "Maximum number of issues to return (1..100)."
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "github_get_pr",
+      "description": "Fetch metadata for a single pull request in an allowlisted repository.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Repository owner or organization."
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name."
+          },
+          "pr_number": {
+            "type": "integer",
+            "description": "Positive integer pull request number."
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "pr_number"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "github_list_prs",
+      "description": "List pull requests in an allowlisted GitHub repository.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Repository owner or organization."
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed",
+              "all"
+            ],
+            "default": "open",
+            "description": "Pull request state filter."
+          },
+          "limit": {
+            "type": "integer",
+            "default": 30,
+            "description": "Maximum number of pull requests to return (1..100)."
+          }
+        },
+        "required": [
+          "owner",
+          "repo"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "github_get_pr_diff",
+      "description": "Fetch a size-bounded unified diff for a pull request in an allowlisted repository.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Repository owner or organization."
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name."
+          },
+          "pr_number": {
+            "type": "integer",
+            "description": "Positive integer pull request number."
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "pr_number"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "github_get_pr_checks",
+      "description": "Fetch CI check runs and commit statuses for a pull request's head commit.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Repository owner or organization."
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name."
+          },
+          "pr_number": {
+            "type": "integer",
+            "description": "Positive integer pull request number."
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "pr_number"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "github_comment_issue",
+      "description": "Post a comment on an issue or pull request in an allowlisted write repository.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Repository owner or organization."
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name."
+          },
+          "issue_number": {
+            "type": "integer",
+            "description": "Positive integer issue or pull request number."
+          },
+          "body": {
+            "type": "string",
+            "description": "Non-empty Markdown comment body."
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "issue_number",
+          "body"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "github_create_pr_review",
+      "description": "Submit a pull request review in an allowlisted write repository (APPROVE forbidden by default).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Repository owner or organization."
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repository name."
+          },
+          "pr_number": {
+            "type": "integer",
+            "description": "Positive integer pull request number."
+          },
+          "body": {
+            "type": "string",
+            "description": "Non-empty Markdown review summary."
+          },
+          "event": {
+            "type": "string",
+            "enum": [
+              "COMMENT",
+              "REQUEST_CHANGES"
+            ],
+            "default": "COMMENT",
+            "description": "Review action (COMMENT or REQUEST_CHANGES; APPROVE forbidden unless ALLOW_PR_APPROVE=true)."
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "pr_number",
+          "body"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "github_create_pr",
+      "description": "Open a pull request in a strictly allowlisted write repository (e.g. a fork).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Target repository owner or organization (must be in ALLOWED_WRITE_REPOS)."
+          },
+          "repo": {
+            "type": "string",
+            "description": "Target repository name."
+          },
+          "title": {
+            "type": "string",
+            "description": "Pull request title."
+          },
+          "body": {
+            "type": "string",
+            "description": "Pull request description (Markdown)."
+          },
+          "head": {
+            "type": "string",
+            "description": "Source branch name (or 'owner:branch')."
+          },
+          "base": {
+            "type": "string",
+            "default": "main",
+            "description": "Target base branch (default 'main')."
+          },
+          "draft": {
+            "type": "boolean",
+            "default": true,
+            "description": "Open as a draft pull request (default true)."
+          }
+        },
+        "required": [
+          "owner",
+          "repo",
+          "title",
+          "body",
+          "head"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}
