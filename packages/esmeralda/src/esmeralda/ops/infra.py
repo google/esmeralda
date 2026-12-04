@@ -152,6 +152,12 @@ def unit_enabled(root: Path, env: str, unit: str) -> bool:
         return (
             "scion" in integ.get("enabled", []) and integ.get("scion_runtime") == "vm" and bool(integ.get("scion_hub_vm"))
         )
+    if unit == "layer-5-workloads/factories/scion-hub-gke":
+        # Same condition as the unit's exclude block: scion on, gke.enabled, hub.gke.enabled.
+        integ = repo.integrations_block(root, env)
+        return (
+            "scion" in integ.get("enabled", []) and bool(integ.get("scion_gke")) and bool(integ.get("scion_hub_gke"))
+        )
     if unit == "layer-5-workloads/factories/scion-outcomes":
         integ = repo.integrations_block(root, env)
         return "scion" in integ.get("enabled", []) and bool(integ.get("scion_outcomes"))

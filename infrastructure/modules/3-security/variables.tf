@@ -218,3 +218,14 @@ variable "factory_gke_runtime_namespace" {
   type        = string
   default     = "scion-agents"
 }
+
+variable "factory_gke_system_namespace" {
+  description = "Kubernetes namespace hosting the in-cluster Scion runtime broker and Phase 3B Scion Hub (used for internal TLS certificate SANs)."
+  type        = string
+  default     = "scion-system"
+
+  validation {
+    condition     = can(regex("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", var.factory_gke_system_namespace))
+    error_message = "factory_gke_system_namespace must be a valid DNS-1123 Kubernetes namespace label."
+  }
+}
