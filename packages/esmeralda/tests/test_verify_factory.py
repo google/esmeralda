@@ -770,4 +770,88 @@ def test_verify_factory_discovers_gke_broker_via_project_providers_and_recovers_
     assert result["passed"] is True
     assert result["resolved_runtime"] == "gke"
     assert hub.created_bodies[0]["runtimeBrokerId"] == "brk-gke-provider-1"
+    assert hub.created_bodies[0]["acceptAsyncLaunch"] is True
+    assert hub.deleted_agents == [("pid-esmeralda-contributors", "agent-smoke-1")]
+
+
+def test_verify_factory_recovers_http_504_start_outcome_unknown_via_agent_id(repo_root: Path) -> None:
+    """HTTP 504 with error.code=start_outcome_unknown carries error.details.agentId; recover and poll it."""
+    hub = FakeVerifyHub(
+        poll_states=[
+            {"id": "ag-504-uuid", "slug": "verify-factory-504", "phase": "starting"},
+            {"id": "ag-504-uuid", "slug": "verify-factory-504", "phase": "running", "activity": "working"},
+            {"id": "ag-504-uuid", "slug": "verify-factory-504", "phase": "stopped", "exitCode": 0},
+        ],
+    )
+    orig_handle = hub.handle
+    fetched_refs: list[str] = []
+
+    def handle_with_504(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path.endswith("/agents"):
+            body = json.loads(request.content)
+            hub.created_bodies.append(body)
+            return httpx.Response(
+                504,
+                json={
+                    "error": {
+                        "code": "start_outcome_unknown",
+                        "message": "broker dispatch timed out",
+                        "details": {"agentId": "ag-504-uuid", "phase": "starting"},
+                    }
+                },
+            )
+        if request.method == "GET" and "/agents/" in request.url.path and not request.url.path.endswith("/logs"):
+            fetched_refs.append(request.url.path.rsplit("/", 1)[1])
+        return orig_handle(request)
+
+    hub.handle = handle_with_504  # type: ignore[method-assign]
+    clock = FakeClock()
+
+    result = verify_factory.verify_factory(
+        repo_root,
+        "dev",
+        runtime="vm",
+        ctx=_ctx(),
+        client=hub.client(),
+        governance_project=GOV_PROJECT,
+        query_usage_fn=lambda *a, **kw: [_usage_row()],
+        agent_name="verify-factory-504",
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
+    )
+
+    assert result["passed"] is True
+    assert hub.created_bodies[0]["acceptAsyncLaunch"] is True
+    assert fetched_refs and all(ref == "ag-504-uuid" for ref in fetched_refs)
+    start_step = next(s for s in result["steps"] if s["step"] == "factory:start-agent")
+    assert start_step["passed"] is True
+    assert "start_outcome_unknown" in start_step["detail"]
+    assert hub.deleted_agents == [("pid-esmeralda-contributors", "ag-504-uuid")]
+
+
+def test_verify_factory_cleans_up_when_async_launch_enters_error_phase(repo_root: Path) -> None:
+    hub = FakeVerifyHub(
+        poll_states=[
+            {"id": "agent-smoke-1", "slug": "verify-factory-err", "phase": "error"},
+        ],
+        logs_text="pod failed to schedule\n",
+    )
+    clock = FakeClock()
+
+    result = verify_factory.verify_factory(
+        repo_root,
+        "dev",
+        runtime="vm",
+        ctx=_ctx(),
+        client=hub.client(),
+        governance_project=GOV_PROJECT,
+        query_usage_fn=lambda *a, **kw: pytest.fail("BigQuery should not run when async launch failed"),
+        sleep=clock.sleep,
+        monotonic=clock.monotonic,
+    )
+
+    assert result["passed"] is False
+    start_step = next(s for s in result["steps"] if s["step"] == "factory:start-agent")
+    assert start_step["passed"] is False
+    assert "error" in start_step["detail"]
     assert hub.deleted_agents == [("pid-esmeralda-contributors", "agent-smoke-1")]

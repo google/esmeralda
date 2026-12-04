@@ -82,23 +82,39 @@ AUTH_MODES = ("auto", "iap", "tunnel", "token", "sa")
 class HubError(Exception):
     """A Hub call failed; ``status`` is the HTTP status (0: no response)."""
 
-    def __init__(self, message: str, *, status: int = 0) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        status: int = 0,
+        code: str = "",
+        details: Mapping[str, Any] | None = None,
+    ) -> None:
         super().__init__(message)
         self.status = status
+        self.code = code
+        self.details: dict[str, Any] = dict(details) if isinstance(details, Mapping) else {}
 
 
-def _detail(response: httpx.Response, limit: int = 300) -> str:
+def _error_info(response: httpx.Response, limit: int = 300) -> tuple[str, str, dict[str, Any]]:
     try:
         data = response.json()
     except ValueError:
         text = response.text.strip().replace("\n", " ")
-        return text[:limit]
+        return text[:limit], "", {}
     if isinstance(data, dict):
         err = data.get("error")
         if isinstance(err, dict):
-            return str(err.get("message") or err.get("code") or err)[:limit]
-        return str(err or data.get("message") or data)[:limit]
-    return str(data)[:limit]
+            code = str(err.get("code") or "")
+            raw_details = err.get("details")
+            details = dict(raw_details) if isinstance(raw_details, dict) else {}
+            return str(err.get("message") or code or err)[:limit], code, details
+        return str(err or data.get("message") or data)[:limit], "", {}
+    return str(data)[:limit], "", {}
+
+
+def _detail(response: httpx.Response, limit: int = 300) -> str:
+    return _error_info(response, limit=limit)[0]
 
 
 # ------------------------------------------------------------------------------------------
@@ -525,9 +541,12 @@ class HubClient:
             hint = ""
             if response.status_code in (401, 403) and "iap" in response.text.lower():
                 hint = " (rejected by IAP: check --auth and your IAP access)"
+            detail, code, details = _error_info(response)
             raise HubError(
-                f"Hub {method} {path} failed (HTTP {response.status_code}){hint}: {_detail(response)}",
+                f"Hub {method} {path} failed (HTTP {response.status_code}){hint}: {detail}",
                 status=response.status_code,
+                code=code,
+                details=details,
             )
         if not response.content.strip():
             return {}
@@ -547,8 +566,11 @@ class HubClient:
             and parsed_url.netloc
             and parsed_url.netloc == parsed_pub.netloc
         ):
-            # Reverse proxies whose internal backend hop is plain HTTP (such as the Cloud Run IAP
-            # proxy -> GKE ILB :8080) can cause the hub to emit http:// upload URLs for its own host.
+            # Scion's request-derived base URL ignores server.hub.public_url when minting
+            # local-storage upload URLs. Behind an HTTPS reverse proxy whose internal backend
+            # hop is plain HTTP (e.g. IAP proxy -> internal LB :8080), the hub emits
+            # http://<same-host>/..., which the proxy redirects with 302. Upgrade same-host
+            # http:// to self.base_url (never attaching credentials to external hosts).
             tail = parsed_url.path + (f"?{parsed_url.query}" if parsed_url.query else "")
             url = self.base_url + tail
         elif not url.startswith(("http://", "https://")):

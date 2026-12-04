@@ -224,6 +224,10 @@ class FakeHub:
             agent = {"id": self._id("agent"), "name": body["name"], "phase": "provisioning"}
             self.agents.append(body)
             return ok({"agent": agent, "warnings": []}, 201)
+        if "/agents/" in path and method == "GET":
+            ref = path.rsplit("/", 1)[1]
+            name = self.agents[-1]["name"] if self.agents else ref
+            return ok({"agent": {"id": ref, "name": name, "phase": "running"}})
         if path.startswith("/blobs/") and method == "PUT":
             self.blobs[path[len("/blobs/"):]] = request.content
             return httpx.Response(200)
@@ -396,8 +400,10 @@ def test_start_request_uses_the_teams_service_account(root):
     assert body["labels"] == {"esmeralda-team": "garimpo", "esmeralda-agent": "esmeralda-lead",
                               "esmeralda-issue": "42"}
     assert body["agentRole"] == "full" and "#42" in body["task"]
+    assert body["acceptAsyncLaunch"] is True
     _, builder = factory.start_request(root, _ctx(), team="garimpo", agent="esmeralda-builder", task="fix", now=0)
     assert "agentRole" not in builder and builder["name"] == "bld-19700101-000000"
+    assert builder["acceptAsyncLaunch"] is True
     with pytest.raises(OpsError, match="may not pay"):
         factory.start_request(root, _ctx(), team="cx", agent="esmeralda-builder", task="x")
     with pytest.raises(OpsError, match="unknown factory agent"):
@@ -421,9 +427,14 @@ def test_start_dry_run_and_real_start_on_the_fake_hub(root):
     with pytest.raises(OpsError, match="factory sync"):
         factory.start(root, _ctx(), _client(hub), team="cx", agent="esmeralda-lead", issue=7)
     factory.sync(root, _ctx(), _client(hub), team="cx")
-    data = factory.start(root, _ctx(), _client(hub), team="cx", agent="esmeralda-lead", issue=7)
+    data = factory.start(
+        root, _ctx(), _client(hub), team="cx", agent="esmeralda-lead", issue=7,
+        poll_initial=0.0, sleep=lambda _: None,
+    )
     assert data["agent"]["url"] == f"{PUBLIC}/agents/{data['agent']['id']}"
+    assert data["agent"]["phase"] == "running"
     assert hub.agents[0]["projectId"] == "pid-cx-factory" and hub.agents[0]["template"] == "esmeralda-lead"
+    assert hub.agents[0]["acceptAsyncLaunch"] is True
     assert "Started" in factory.format_start(data)
     assert data["recovered_after_timeout"] is False
 
@@ -433,33 +444,100 @@ def test_start_recovers_agent_created_before_read_timeout(root):
     factory.sync(root, _ctx(), _client(hub), team="cx")
     client = _client(hub)
     seen_timeouts: list[float | None] = []
+    clock = [0.0]
+
+    def advance(dt: float) -> None:
+        clock[0] += dt
 
     def slow_create(pid, body, *, timeout=None):
         seen_timeouts.append(timeout)
+        assert body["acceptAsyncLaunch"] is True
         raise scion_hub.HubError("Hub POST /agents: ReadTimeout: The read operation timed out")
 
+    poll_phases = iter(["provisioning", "running"])
     client.create_agent = slow_create  # type: ignore[method-assign]
-    client.get_agent = lambda pid, slug: {"id": "ag-cold-1", "slug": slug, "phase": "provisioning"}  # type: ignore[method-assign]
-    data = factory.start(root, _ctx(), client, team="cx", agent="esmeralda-lead", issue=270)
+    client.get_agent = lambda pid, _ref: {"id": "ag-cold-1", "slug": "lead-270", "phase": next(poll_phases, "running")}  # type: ignore[method-assign]
+    data = factory.start(
+        root, _ctx(), client, team="cx", agent="esmeralda-lead", issue=270,
+        poll_initial=1.0, poll_max=2.0, sleep=advance, monotonic=lambda: clock[0],
+    )
     assert seen_timeouts == [factory.START_TIMEOUT]
     assert data["recovered_after_timeout"] is True
     assert data["agent"] == {
         "id": "ag-cold-1",
         "name": "lead-270",
-        "phase": "provisioning",
+        "phase": "running",
         "url": f"{PUBLIC}/agents/ag-cold-1",
     }
     assert any("read timeout" in w for w in data["warnings"])
 
-    # Also recover when the hub itself returns HTTP 504 after waiting 3m on cold node startup.
-    def hub_504(pid, body, *, timeout=None):
+    # Recover HTTP 504 start_outcome_unknown using error.details.agentId and poll to running.
+    looked_up: list[str] = []
+    unknown_phases = iter(["starting", "running"])
+
+    def hub_504_unknown(pid, body, *, timeout=None):
+        seen_timeouts.append(timeout)
+        raise scion_hub.HubError(
+            "Hub POST /agents failed (HTTP 504): start outcome unknown",
+            status=504,
+            code="start_outcome_unknown",
+            details={"agentId": "ag-uuid-504", "phase": "starting", "warnings": ["broker slow"]},
+        )
+
+    def get_by_ref(pid, ref):
+        looked_up.append(ref)
+        return {"id": "ag-uuid-504", "name": "lead-270", "phase": next(unknown_phases, "running")}
+
+    client.create_agent = hub_504_unknown  # type: ignore[method-assign]
+    client.get_agent = get_by_ref  # type: ignore[method-assign]
+    data_504 = factory.start(
+        root, _ctx(), client, team="cx", agent="esmeralda-lead", issue=270,
+        poll_initial=1.0, poll_max=2.0, sleep=advance, monotonic=lambda: clock[0],
+    )
+    assert data_504["recovered_after_timeout"] is True
+    assert data_504["agent"]["id"] == "ag-uuid-504"
+    assert data_504["agent"]["phase"] == "running"
+    assert looked_up == ["ag-uuid-504", "ag-uuid-504"]
+    assert any("start_outcome_unknown" in w for w in data_504["warnings"])
+    assert "broker slow" in data_504["warnings"]
+
+    # Also verify HubClient.request parses error.code and error.details from real HTTP 504 JSON.
+    def handler_504(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            504,
+            json={
+                "error": {
+                    "code": "start_outcome_unknown",
+                    "message": "dispatch timed out",
+                    "details": {"agentId": "ag-wire-504", "phase": "provisioning"},
+                }
+            },
+        )
+
+    wire_client = HubClient(PUBLIC, scion_hub.UatAuth(TOKEN), transport=httpx.MockTransport(handler_504))
+    with pytest.raises(scion_hub.HubError) as exc_info:
+        wire_client.create_agent("pid-1", {"name": "lead-270"})
+    assert exc_info.value.status == 504
+    assert exc_info.value.code == "start_outcome_unknown"
+    assert exc_info.value.details == {"agentId": "ag-wire-504", "phase": "provisioning"}
+
+    # Generic HTTP 504 without start_outcome_unknown still recovers by slug and reports warning if unsettled.
+    clock[0] = 0.0
+
+    def hub_504_generic(pid, body, *, timeout=None):
         seen_timeouts.append(timeout)
         raise scion_hub.HubError("Hub POST /agents failed (HTTP 504): runtime broker did not answer", status=504)
 
-    client.create_agent = hub_504  # type: ignore[method-assign]
-    data_504 = factory.start(root, _ctx(), client, team="cx", agent="esmeralda-lead", issue=270)
-    assert data_504["recovered_after_timeout"] is True
-    assert any("HTTP 504" in w for w in data_504["warnings"])
+    client.create_agent = hub_504_generic  # type: ignore[method-assign]
+    client.get_agent = lambda pid, slug: {"id": "ag-cold-2", "slug": slug, "phase": "provisioning"}  # type: ignore[method-assign]
+    data_unsettled = factory.start(
+        root, _ctx(), client, team="cx", agent="esmeralda-lead", issue=270,
+        timeout=5.0, poll_initial=3.0, poll_max=5.0, sleep=advance, monotonic=lambda: clock[0],
+    )
+    assert data_unsettled["recovered_after_timeout"] is True
+    assert data_unsettled["agent"]["phase"] == "provisioning"
+    assert any("HTTP 504" in w for w in data_unsettled["warnings"])
+    assert any("still in phase 'provisioning'" in w for w in data_unsettled["warnings"])
 
     # If the agent was NOT created on the hub, re-raise the original timeout error.
     client.create_agent = slow_create  # type: ignore[method-assign]
