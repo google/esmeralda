@@ -278,10 +278,10 @@ build-service-notifications: ## Build and push the Notifications MCP image
 build-service-envoy: ## Build and push the Envoy gateway image (digest-pinned upstream Envoy, no custom code)
 	@$(ESM) build envoy-gateway $(BUILD_FLAGS)
 
-build-services: ## Build all MCP service + Envoy gateway images concurrently
+build-services: ## Build all MCP service images concurrently (and re-tag envoy-gateway if it already exists)
 	@$(ESM) build services $(BUILD_FLAGS)
 
-build-images: build-services build-agents ## Build every image deployed by Layer 5
+build-images: build-services build-agents ## Build or re-tag every image deployed by Layer 5
 
 # ==============================================================================
 # Layer 5: workloads (agents -> MCP services -> gateways -> entry point -> IAP egress), Terragrunt DAG order

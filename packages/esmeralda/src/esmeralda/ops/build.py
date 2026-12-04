@@ -71,6 +71,10 @@ class Image:
     wheel: str | None = None
     aliases: tuple[str, ...] = ()
     config: str = BUILD_CONFIG
+    retag_if_exists: bool = False
+
+
+_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 
 
 # Same order as the Makefile's build-services / build-agents targets.
@@ -80,7 +84,12 @@ SERVICES = (
     Image("customers", "apps/services/customers", "customers", aliases=("service-customers",)),
     Image("refunds", "apps/services/refunds", "refunds", aliases=("service-refunds",)),
     Image("notifications", "apps/services/notifications", "notifications", aliases=("service-notifications",)),
-    Image("envoy-gateway", "apps/services/envoy", aliases=("envoy", "service-envoy")),
+    Image(
+        "envoy-gateway",
+        "apps/services/envoy",
+        aliases=("envoy", "service-envoy"),
+        retag_if_exists=True,
+    ),
 )
 AGENTS = (
     Image("order-ops-specialist", "apps/agents/order-ops-specialist", "order-ops-specialist", "esmeralda"),
@@ -310,7 +319,39 @@ def _tail(path: Path, lines: int = 15) -> list[str]:
         return []
 
 
-def _build_one(root: Path, img: Image, commands: list[list[str]], *, timeout: float) -> dict[str, Any]:
+def _existing_image_digest(root: Path, ref: str, *, timeout: float = 60.0) -> str:
+    """Returns the ``sha256:...`` digest of ``ref`` in Artifact Registry, or ``""`` if not found."""
+    if not repo.which("gcloud"):
+        raise OpsError(f"gcloud not found on PATH: {repo.INSTALL_HINTS['gcloud']}")
+    try:
+        res = subprocess.run(
+            ["gcloud", "artifacts", "docker", "images", "describe", ref, "--format=value(image_summary.digest)"],
+            cwd=root,
+            env=repo.tool_env(),
+            capture_output=True,
+            text=True,
+            stdin=subprocess.DEVNULL,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise OpsError(f"gcloud timed out after {timeout:.0f}s inspecting {ref}") from exc
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise OpsError(f"gcloud failed inspecting {ref}: {exc}") from exc
+    if res.returncode == 0:
+        digest = (res.stdout or "").strip()
+        if _DIGEST_RE.match(digest):
+            return digest
+        raise OpsError(f"Unexpected digest output from gcloud for {ref}: {res.stdout!r}")
+    err = (res.stderr or res.stdout or "").strip()
+    if "not_found" in err.lower() or "not found" in err.lower():
+        return ""
+    raise OpsError(f"Failed to inspect {ref}: {err or f'exit {res.returncode}'}")
+
+
+def _build_one(
+    root: Path, img: Image, commands: list[list[str]], *, timeout: float, success_status: str = "built"
+) -> dict[str, Any]:
     log_path = root / LOG_DIR / f"{img.name}.log"
     log_path.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
@@ -323,7 +364,7 @@ def _build_one(root: Path, img: Image, commands: list[list[str]], *, timeout: fl
                     result.update(status="failed", exit_code=code, failed_command=shlex.join(cmd))
                     break
             else:
-                result.update(status="built", exit_code=0)
+                result.update(status=success_status, exit_code=0)
     except OpsError as exc:
         result.update(status="failed", exit_code=1, error=str(exc))
     result["seconds"] = round(time.monotonic() - started, 1)
@@ -379,14 +420,38 @@ def build_images(
             raise
         _say(f"⚠️  {exc} (dry run: showing placeholders)")
         settings = PLACEHOLDERS
-    plans = [[(img, image_commands(img, settings, tag=tag, sha=sha)) for img in batch] for batch in batches]
+    plans = []
+    for batch in batches:
+        planned_batch: list[tuple[Image, list[list[str]], str]] = []
+        for img in batch:
+            if not dry_run and target in GROUPS and img.retag_if_exists:
+                existing = _existing_image_digest(root, f"{settings.repository_url}/{img.name}:{tag}")
+                if existing:
+                    retag_cmd = [
+                        "gcloud",
+                        "artifacts",
+                        "docker",
+                        "tags",
+                        "add",
+                        f"{settings.repository_url}/{img.name}@{existing}",
+                        f"{settings.repository_url}/{img.name}:dev-{sha}",
+                    ]
+                    planned_batch.append((img, [retag_cmd], "retagged"))
+                    continue
+            planned_batch.append((img, image_commands(img, settings, tag=tag, sha=sha), "built"))
+        plans.append(planned_batch)
 
     if dry_run:
         for batch in plans:
-            for img, commands in batch:
-                result["images"].append(
-                    {"image": img.name, "status": "dry-run", "commands": [shlex.join(c) for c in commands]}
-                )
+            for img, commands, _ in batch:
+                entry: dict[str, Any] = {
+                    "image": img.name,
+                    "status": "dry-run",
+                    "commands": [shlex.join(c) for c in commands],
+                }
+                if target in GROUPS and img.retag_if_exists:
+                    entry["note"] = f"re-tags existing :{tag} digest as :dev-{sha} if present, else builds"
+                result["images"].append(entry)
         result.update(ok=True, exit_code=0)
         return result
 
@@ -398,16 +463,30 @@ def build_images(
             result.update(ok=False, exit_code=code)
             return result
     for batch in plans:
-        names = ", ".join(img.name for img, _ in batch)
-        _say(f"🏗️  Building {names} (:{tag}, :dev-{sha}) in the shared CI/CD project (logs in {LOG_DIR}/)...")
+        building = [img.name for img, _, status in batch if status == "built"]
+        retagging = [img.name for img, _, status in batch if status == "retagged"]
+        if building:
+            _say(
+                f"🏗️  Building {', '.join(building)} (:{tag}, :dev-{sha}) in the shared CI/CD project "
+                f"(logs in {LOG_DIR}/)..."
+            )
+        if retagging:
+            _say(
+                f"🏷️  Re-tagging {', '.join(retagging)} (:{tag} -> :dev-{sha}) in the shared CI/CD project "
+                f"(logs in {LOG_DIR}/)..."
+            )
         workers = max(1, min(jobs or len(batch), len(batch)))
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            done = list(pool.map(lambda item: _build_one(root, item[0], item[1], timeout=timeout), batch))
+            done = list(
+                pool.map(
+                    lambda item: _build_one(root, item[0], item[1], timeout=timeout, success_status=item[2]), batch
+                )
+            )
         for item in done:
-            icon = "✅" if item["status"] == "built" else "❌"
-            _say(f"  {icon} {item['image']} ({item['seconds']}s, log {item['log']})")
+            icon = "✅" if item["status"] in ("built", "retagged") else "❌"
+            _say(f"  {icon} {item['image']} ({item['status']}, {item['seconds']}s, log {item['log']})")
         result["images"].extend(done)
-        if any(item["status"] != "built" for item in done):
+        if any(item["status"] not in ("built", "retagged") for item in done):
             result.update(ok=False, exit_code=1)
             return result
     result.update(ok=True, exit_code=0)
