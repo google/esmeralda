@@ -388,7 +388,7 @@ def test_live_scion_gke_units_and_env_yaml_wiring_have_dev_prd_parity():
     assert dev["cluster_location"] == "us-central1-c"
     assert dev["system_pool"]["machine_type"] == "e2-standard-2"
     assert dev["agent_pool"]["machine_type"] == "e2-standard-4"
-    assert dev["agent_pool"]["min_nodes"] == 0 and dev["agent_pool"]["max_nodes"] == 2
+    assert dev["agent_pool"]["min_nodes"] == 0 and dev["agent_pool"]["max_nodes"] == 4
     assert prd["enabled"] is False
     assert prd["broker_transport_mode"] == ""
     assert prd["cluster_location"] == "us-central1"
