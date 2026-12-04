@@ -340,9 +340,9 @@ def test_env_manifests_have_key_parity_and_valid_capabilities():
         )
 
         for cap_name, provider in caps.items():
-            assert provider in ALLOWED_CAPABILITY_PROVIDERS, (
-                f"{env_name}: capability {cap_name!r} uses invalid provider {provider!r}"
-            )
+            assert (
+                provider in ALLOWED_CAPABILITY_PROVIDERS or (cap_name == "usage_metering" and provider == "workload")
+            ), f"{env_name}: capability {cap_name!r} uses invalid provider {provider!r}"
             if not apigee["enabled"]:
                 assert provider != "apigee", (
                     f"{env_name}: capability {cap_name!r} cannot be 'apigee' when apigee.enabled is false"

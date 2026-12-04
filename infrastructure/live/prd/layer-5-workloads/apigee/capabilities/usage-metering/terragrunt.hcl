@@ -12,7 +12,7 @@ terraform {
 }
 
 exclude {
-  if      = !(try(local.env.governance.apigee.enabled, false) && try(local.env.governance.capabilities.usage_metering, "agent_gateway") == "apigee")
+  if      = !(try(local.env.governance.apigee.enabled, false) && try(local.env.governance.capabilities.usage_metering, "workload") == "apigee")
   actions = ["all"]
 }
 
