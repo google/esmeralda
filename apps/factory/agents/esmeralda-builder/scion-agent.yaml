@@ -20,15 +20,6 @@ max_turns: 0
 max_model_calls: 400
 max_duration: "60m"
 
-# Explicit CPU request avoids Kubernetes copying Scion's built-in limits.cpu: "2"
-# into requests.cpu: "2" (which limits packing to 1 pod per e2-standard-4 node).
-# Omit resources.disk so Scion does not turn it into a hard ephemeral eviction limit.
-resources:
-  requests:
-    cpu: "1"
-  limits:
-    cpu: "2"
-
 # Public upstream repository the issues are read from (read-only). Override per
 # project with a Hub env var of the same name. The fork the PR goes to is the
 # project's own repository (the clone's `origin`), never hardcoded here.
