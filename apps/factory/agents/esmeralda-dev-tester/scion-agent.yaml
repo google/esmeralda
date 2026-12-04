@@ -23,6 +23,15 @@ max_turns: 0
 max_model_calls: 150
 max_duration: "2h"
 
+# Explicit CPU request avoids Kubernetes copying Scion's built-in limits.cpu: "2"
+# into requests.cpu: "2" (which limits packing to 1 pod per e2-standard-4 node).
+# Omit resources.disk so Scion does not turn it into a hard ephemeral eviction limit.
+resources:
+  requests:
+    cpu: "1"
+  limits:
+    cpu: "2"
+
 persistence: ephemeral
 message_mode: project
 

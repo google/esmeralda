@@ -564,6 +564,32 @@ def test_factory_agent_run_limits():
             assert EXPECTED_LIMITS["esmeralda-lead"][1] >= calls
 
 
+EXPECTED_CPU_RESOURCES = {
+    "esmeralda-lead": ("500m", "2"),
+    "esmeralda-reviewer": ("500m", "2"),
+    "esmeralda-security-reviewer": ("500m", "2"),
+    "esmeralda-architect": ("500m", "2"),
+    "esmeralda-builder": ("1", "2"),
+    "esmeralda-mcp-builder": ("1", "2"),
+    "esmeralda-dev-tester": ("1", "2"),
+}
+
+
+def test_factory_agent_cpu_resources():
+    """Every template sets explicit string CPU requests/limits and omits disk (eviction limit)."""
+    assert set(EXPECTED_CPU_RESOURCES) == set(EXPECTED_OWNERS)
+    for name, (want_req, want_lim) in EXPECTED_CPU_RESOURCES.items():
+        path = AGENTS_DIR / name / "scion-agent.yaml"
+        doc = yaml.safe_load(path.read_text())
+        resources = doc.get("resources")
+        assert isinstance(resources, dict), f"{path}: missing resources block"
+        assert "disk" not in resources, f"{path}: omit resources.disk (Scion sets it as a hard limit)"
+        req_cpu = (resources.get("requests") or {}).get("cpu")
+        lim_cpu = (resources.get("limits") or {}).get("cpu")
+        assert isinstance(req_cpu, str) and req_cpu == want_req, f"{path}: requests.cpu={req_cpu!r}, want {want_req!r}"
+        assert isinstance(lim_cpu, str) and lim_cpu == want_lim, f"{path}: limits.cpu={lim_cpu!r}, want {want_lim!r}"
+
+
 def test_lead_waits_for_events_slices_real_asks_and_checks_approvals():
     """The lead doesn't poll, slices by the issue's asks, checks approvals and reports in the chat."""
     playbook = (AGENTS_DIR / "esmeralda-lead/agents.md").read_text()
