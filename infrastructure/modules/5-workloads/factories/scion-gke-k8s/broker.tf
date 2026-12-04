@@ -94,10 +94,28 @@ locals {
     }
   }
 
+  # Explicit agent resource defaults driven from env.yaml quotas (agent_limit_range).
+  # Without an explicit CPU request, Scion's built-in limits.cpu: "2" causes Kubernetes
+  # to default requests.cpu to "2" (bypassing LimitRange and limiting packing to 1 pod
+  # per e2-standard-4 node). Scion strips `resources` from templates
+  # (StripTemplateEnvironmentKeys), so defaults must live at the broker/settings tier.
+  # Omit `limits.memory` (enforced by LimitRange) and `disk` (Scion turns disk into a
+  # hard ephemeral-storage eviction limit).
+  broker_default_resources = {
+    requests = {
+      cpu    = var.agent_limit_range.default_request_cpu
+      memory = var.agent_limit_range.default_request_memory
+    }
+    limits = {
+      cpu = var.agent_limit_range.default_limit_cpu
+    }
+  }
+
   broker_settings = merge(
     {
-      schema_version = "1"
-      active_profile = "gke"
+      schema_version    = "1"
+      active_profile    = "gke"
+      default_resources = local.broker_default_resources
       server = {
         broker = local.broker_server_config
       }

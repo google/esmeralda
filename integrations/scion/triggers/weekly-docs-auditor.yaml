@@ -16,19 +16,19 @@ template: esmeralda-reviewer
 agentName: weekly-docs-auditor
 branch: main
 task: |
-  Run the weekly documentation accuracy and public-repo hygiene audit on `main`.
+  Run the weekly documentation accuracy and public-repo hygiene audit on main.
 
   Audit checklist:
-  1. Run repository guard and contract checks:
-     - `uv run --frozen esmeralda guard --all`
-     - `uv run --frozen esmeralda contracts`
-  2. Audit documentation (`README.md`, `docs/`, `integrations/`) against current code and CLI flags:
-     - Verify documented `esmeralda` CLI commands, flags, and Make targets match the implementation.
+  1. Run repository guard and contract checks (UV_FROZEN=1 is set in the container and Makefile):
+     - make guard
+     - uv run esmeralda contracts
+  2. Audit documentation (README.md, docs/, integrations/) against current code and CLI flags:
+     - Verify documented esmeralda CLI commands, flags, and Make targets match the implementation.
      - Verify Terraform/Terragrunt paths, agent names, and service paths referenced in docs still exist.
      - Flag stale version references, broken relative markdown links, or mismatched examples.
   3. Audit public-repo hygiene across tracked files:
      - Confirm zero credentials, tokens, private keys, real cloud project IDs, billing IDs, or personal emails exist in tracked files.
   4. Report findings:
-     - If issues are found, open a single GitHub issue (or draft PR if fixes are mechanical and verified by `uv run --frozen pytest`) summarizing concrete findings with file paths and line numbers.
+     - If issues are found, open a single GitHub issue (or draft PR if fixes are mechanical and verified by make test) summarizing concrete findings with file paths and line numbers.
      - If no issues are found, exit cleanly with a brief status summary.
-  5. Never push directly to `main`, never auto-approve or auto-merge PRs, and never include `@<app> /<command>` mentions in GitHub comments.
+  5. Never push directly to main, never auto-approve or auto-merge PRs, and never include '@<app> /<command>' mentions in GitHub comments.

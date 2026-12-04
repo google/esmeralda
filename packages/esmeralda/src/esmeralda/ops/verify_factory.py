@@ -314,6 +314,7 @@ def build_smoke_request(
         "name": name or smoke_agent_name(),
         "template": SMOKE_AGENT,
         "task": SMOKE_PROMPT,
+        "acceptAsyncLaunch": True,
         "agentRole": SMOKE_ROLE,
         "labels": {
             "esmeralda-team": target.team,
@@ -753,14 +754,9 @@ def verify_factory(
         )
         create_timeout = max(60.0, min(agent_timeout, 180.0))
         try:
-            try:
-                response = hub.create_agent(project_id, {**req_body, "projectId": project_id}, timeout=create_timeout)
-                created = response.get("agent") if isinstance(response.get("agent"), dict) else response
-            except HubError as exc:
-                # On cold-start GKE node autoscaling, POST /agents may time out after creating the agent record.
-                if exc.status != 0 or "Timeout" not in str(exc):
-                    raise
-                created = hub.get_agent(project_id, req_body["name"])
+            created, start_warnings, _, recovered = factory.create_agent_with_recovery(
+                hub, project_id, req_body, timeout=create_timeout,
+            )
             agent_id = str(created.get("id") or "")
             agent_slug = str(created.get("slug") or created.get("name") or req_body["name"])
             created_agent_ref = agent_id or agent_slug
@@ -771,16 +767,6 @@ def verify_factory(
                 "role": SMOKE_ROLE,
                 "phase": str(created.get("phase") or "provisioning"),
             }
-            steps.append(
-                {
-                    "step": "factory:start-agent",
-                    "passed": True,
-                    "seconds": round(monotonic() - step_started, 1),
-                    "detail": (
-                        f"started '{agent_slug}' (id={agent_id or '-'}, template={SMOKE_AGENT}, role={SMOKE_ROLE})"
-                    ),
-                }
-            )
         except (OpsError, HubError) as exc:
             steps.append(
                 {
@@ -804,8 +790,67 @@ def verify_factory(
                 monotonic=monotonic,
             )
 
-        # 3 & 4 inside try/finally so the ephemeral smoke agent is ALWAYS deleted (unless --keep-agent)
+        # Launch wait, 3 & 4 inside try/finally so the ephemeral smoke agent is ALWAYS deleted (unless --keep-agent)
         try:
+            launch_remaining = max(0.0, create_timeout - (monotonic() - step_started))
+            created, settled = factory.wait_for_launch(
+                hub,
+                project_id,
+                created_agent_ref,
+                created,
+                timeout=launch_remaining,
+                poll_initial=poll_initial,
+                poll_max=poll_max,
+                sleep=sleep,
+                monotonic=monotonic,
+            )
+            agent_id = str(created.get("id") or agent_id)
+            agent_slug = str(created.get("slug") or created.get("name") or agent_slug)
+            created_agent_ref = agent_id or agent_slug
+            launch_phase = str(created.get("phase") or "provisioning").strip().lower()
+            agent_info["phase"] = launch_phase
+            if launch_phase in _FAILURE_PHASES:
+                launch_detail = f"agent '{agent_slug}' entered phase '{launch_phase}' during async launch"
+                snippet = _failure_log_snippet(hub, project_id, created_agent_ref)
+                if snippet:
+                    launch_detail = f"{launch_detail} | logs: {snippet}"
+                steps.append(
+                    {
+                        "step": "factory:start-agent",
+                        "passed": False,
+                        "seconds": round(monotonic() - step_started, 1),
+                        "detail": repo.short(launch_detail, 360),
+                    }
+                )
+                return _result(
+                    env=env,
+                    runtime=runtime,
+                    resolved_runtime=resolved_runtime,
+                    target=target,
+                    broker=broker_info,
+                    agent=agent_info,
+                    usage=usage_row,
+                    keep_agent=keep_agent,
+                    steps=steps,
+                    started=started,
+                    monotonic=monotonic,
+                )
+            start_detail = (
+                f"started '{agent_slug}' (id={agent_id or '-'}, template={SMOKE_AGENT}, "
+                f"role={SMOKE_ROLE}, phase={launch_phase})"
+            )
+            if recovered and start_warnings:
+                start_detail = f"{start_detail} [recovered: {start_warnings[0]}]"
+            elif not settled:
+                start_detail = f"{start_detail} [still launching]"
+            steps.append(
+                {
+                    "step": "factory:start-agent",
+                    "passed": True,
+                    "seconds": round(monotonic() - step_started, 1),
+                    "detail": repo.short(start_detail, 300),
+                }
+            )
             # 3. Poll agent completion
             step_started = monotonic()
             agent_ok = False

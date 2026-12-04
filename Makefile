@@ -94,7 +94,7 @@ endif
 # Terraform CLI for validation and the gateway harness: terraform if installed, else OpenTofu.
 TF ?= $(shell command -v terraform 2>/dev/null || command -v tofu 2>/dev/null || echo terraform)
 
-.PHONY: help bootstrap lock lock-check test test-all test-agents test-terraform test-gateway-unit test-guards test-apigee test-partner run-mcp-local \
+.PHONY: help bootstrap lock lock-check test test-all test-agents test-file test-terraform test-gateway-unit test-guards test-apigee test-partner run-mcp-local \
 	test-e2e serve deploy-cicd deploy-projects deploy-networking deploy-security \
 	query deploy-foundations deploy-governance \
 	build-order-ops-specialist build-support-assistant build-agents \
@@ -103,7 +103,7 @@ TF ?= $(shell command -v terraform 2>/dev/null || command -v tofu 2>/dev/null ||
 	deploy-order-ops-specialist deploy-support-assistant \
 	deploy-agents deploy-gateway deploy-entrypoint test-gateway deploy-iap-egress deploy-all destroy-all status-release \
 	verify promote load-test load-test-partner docs-serve docs-build clean preflight \
-	status doctor units plan apply logs guard hooks build-package
+	status doctor units plan apply logs guard guard-staged hooks build-package
 
 help: ## Show this help message
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -132,6 +132,10 @@ test-agents: ## Fast execution for agent unit tests only
 	@echo "🧪 Running unit tests for the esmeralda library..."
 	@uv run --package esmeralda --extra dev pytest packages/esmeralda/tests/
 	@echo "✅ Agent tests passed!"
+
+test-file: ## Run one pytest file or node id in the full locked CI workspace venv: T=path/to/test.py
+	@if [ -z "$(T)" ]; then echo "❌ Usage: make test-file T=path/to/test.py[::test_name]"; exit 1; fi
+	@uv run --all-packages --all-extras pytest $(T)
 
 test-terraform: ## Run syntax validation for all Terraform modules (+ workload image digest pinning guard, tests/guards/test_image_pinning.py)
 	@uv run --package esmeralda --extra dev pytest tests/guards/test_image_pinning.py -q
@@ -350,6 +354,9 @@ logs: ## Fetch recent Cloud Logging entries for an agent or MCP service: TARGET_
 
 guard: ## Scan all tracked files in the repository for secrets and forbidden internal strings
 	@uv run esmeralda guard --all
+
+guard-staged: ## Scan staged files for secrets and forbidden internal strings
+	@uv run esmeralda guard --staged
 
 build-package: ## Build a standalone wheel and sdist of the esmeralda package (as esmeralda-platform; not published on PyPI) into dist/ and verify contents
 	@$(ESM) build package

@@ -72,6 +72,17 @@ variable "hub_id" {
   default     = ""
 }
 
+variable "hub_launch_timeout" {
+  description = "Whole-launch budget for asynchronous agent creates written to settings.yaml server.hub.launch_timeout (Go duration, >= 30s; default \"15m\" to cover cold GKE agent-pool scale-up and image pulls)."
+  type        = string
+  default     = "15m"
+
+  validation {
+    condition     = can(regex("^[0-9]+(s|m|h)$", var.hub_launch_timeout))
+    error_message = "hub_launch_timeout must be a Go duration such as \"15m\" or \"600s\"."
+  }
+}
+
 variable "hub_service_account_email" {
   description = "Layer-3 GCP Service Account email (factory_hub_sa_email) bound to KSA scion-hub via GKE Workload Identity."
   type        = string

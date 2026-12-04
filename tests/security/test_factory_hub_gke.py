@@ -308,12 +308,20 @@ def test_trusted_proxies_excludes_gke_pods_cidr_and_documents_tls_policy():
         assert "iap_proxy_source_cidrs" in code
 
         k8s_code = _strip_comments((LIVE / env / GKE_K8S_UNIT).read_text())
-        assert "try(local.scion.hub.gke.enabled, false) && !try(local.scion.hub.vm.enabled, false)" in k8s_code
+        assert "try(local.scion.hub.gke.enabled, false)" in k8s_code
+        assert "!try(local.scion.hub.vm.enabled, false)" not in k8s_code, (
+            f"{env}: hub_endpoint must prefer GKE Hub during dual-run even when hub.vm.enabled = true"
+        )
         assert ".svc.cluster.local:8443" in k8s_code
+
+    dev_k8s = (LIVE / "dev" / GKE_K8S_UNIT).read_text().replace("/dev/", "/<env>/")
+    prd_k8s = (LIVE / "prd" / GKE_K8S_UNIT).read_text().replace("/prd/", "/<env>/")
+    assert dev_k8s == prd_k8s, "dev and prd scion-gke-k8s/terragrunt.hcl must stay in parity"
 
     main_tf = _strip_comments((MOD_HUB_GKE / "main.tf").read_text())
     assert '"127.0.0.1/32"' in main_tf and '"::1/128"' in main_tf
     assert "effective_trusted_proxies" in main_tf
+    assert "launch_timeout = var.hub_launch_timeout" in main_tf
 
     readme = (MOD_HUB_GKE / "README.md").read_text()
     for token in ("transport_not_confidential", "CheckHubTransport", "checkAgentHubEndpoint", ":8443"):
@@ -321,6 +329,7 @@ def test_trusted_proxies_excludes_gke_pods_cidr_and_documents_tls_policy():
 
     variables = _variables(MOD_HUB_GKE)
     assert "^https?://" in variables["agent_endpoint_override"]
+    assert '"15m"' in variables["hub_launch_timeout"]
 
 
 def test_in_cluster_tls_sidecar_csi_and_network_policy_isolation():

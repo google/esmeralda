@@ -349,6 +349,10 @@ class BootstrapFakeHub:
                 agent = {"id": self._id("agent"), "name": body["name"], "phase": "provisioning"}
                 self.agents.append(body)
                 return ok({"agent": agent, "warnings": []}, 201)
+            if sub == "agents" and len(parts) == 7 and method == "GET":
+                ref = parts[6]
+                name = self.agents[-1]["name"] if self.agents else ref
+                return ok({"agent": {"id": ref, "name": name, "phase": "running"}})
 
         # Project-scoped env, secrets, SAs, templates, skills
         if path == "/api/v1/env":
