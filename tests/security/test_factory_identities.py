@@ -564,6 +564,20 @@ def test_factory_agent_run_limits():
             assert EXPECTED_LIMITS["esmeralda-lead"][1] >= calls
 
 
+def test_factory_agent_templates_omit_resources():
+    """Templates must not declare `resources` (Scion strips environment keys via StripTemplateEnvironmentKeys).
+
+    Compute defaults are owned by the runtime broker (`default_resources` in
+    infrastructure/modules/5-workloads/factories/scion-gke-k8s/broker.tf), driven by
+    env.yaml quotas (`agent_limit_range`). Declaring `resources` in scion-agent.yaml
+    emits Hub warnings and is silently ignored by agents.
+    """
+    for name in EXPECTED_OWNERS:
+        path = AGENTS_DIR / name / "scion-agent.yaml"
+        doc = yaml.safe_load(path.read_text())
+        assert "resources" not in doc, f"{path}: remove `resources` (Scion strips template environment keys)"
+
+
 def test_lead_waits_for_events_slices_real_asks_and_checks_approvals():
     """The lead doesn't poll, slices by the issue's asks, checks approvals and reports in the chat."""
     playbook = (AGENTS_DIR / "esmeralda-lead/agents.md").read_text()
@@ -654,6 +668,36 @@ def test_reviewer_posts_one_comment_on_fork_pr_and_never_approves():
     for name in ("esmeralda-builder", "esmeralda-mcp-builder"):
         playbook = (AGENTS_DIR / name / "agents.md").read_text()
         assert "Co-authored-by:" in playbook and "agent@scion.dev" in playbook
+
+
+def test_factory_playbooks_use_flagless_uv_run_via_image_uv_frozen():
+    """Avoid gemini-cli untrusted-flag prompts: in-container playbooks rely on baked UV_FROZEN=1."""
+    skill = (AGENTS_DIR / "_shared/skills/esmeralda-rules/SKILL.md").read_text()
+    assert "UV_FROZEN=1" in skill
+    assert "make test-file" in skill
+    assert "make guard-staged" in skill
+    assert "Never copy CLI flags verbatim" in skill
+    dockerfile = (REPO_ROOT / "apps/harnesses/scion-gemini-cli/Dockerfile").read_text()
+    assert "UV_FROZEN=1" in dockerfile
+    makefile = (REPO_ROOT / "Makefile").read_text()
+    assert "export UV_FROZEN := 1" in makefile
+    assert "guard-staged:" in makefile
+    assert "test-file:" in makefile
+    assert "--all-packages --all-extras pytest" in makefile
+    # esmeralda-dev-tester proposes human-approved commands matching policy.yaml regexes; all other
+    # in-container playbooks must avoid repeating `uv run --frozen` in shell commands.
+    for name in (
+        "esmeralda-lead",
+        "esmeralda-builder",
+        "esmeralda-mcp-builder",
+        "esmeralda-reviewer",
+        "esmeralda-security-reviewer",
+        "esmeralda-architect",
+    ):
+        playbook = (AGENTS_DIR / name / "agents.md").read_text()
+        assert "uv run --frozen" not in playbook, f"{name}/agents.md should rely on image UV_FROZEN=1"
+        prompt = (AGENTS_DIR / name / "system-prompt.md").read_text()
+        assert "uv run --frozen" not in prompt, f"{name}/system-prompt.md should rely on image UV_FROZEN=1"
 
 
 def test_team_scion_projects_are_the_billing_boundary():

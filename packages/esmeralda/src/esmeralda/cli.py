@@ -1124,11 +1124,14 @@ def _factory(args: argparse.Namespace) -> int:
             vertex_project=getattr(args, "vertex_project", None),
             vertex_base_url=getattr(args, "vertex_base_url", None),
         )
-        if args.factory_cmd in ("logs", "look", "conversations", "inspect"):
+        if args.factory_cmd in ("logs", "look", "keys", "conversations", "inspect"):
             return _factory_debug(args, root, ctx)
         if args.factory_cmd == "start" and args.dry_run:
-            data = factory.start(root, ctx, None, team=args.team, agent=args.agent, issue=args.issue,
-                                 task=args.task, role=args.role, dry_run=True)
+            data = factory.start(
+                root, ctx, None, team=args.team, agent=args.agent, issue=args.issue,
+                task=args.task, role=args.role, dry_run=True,
+                allow_shell_metachars=args.allow_shell_metachars,
+            )
             print(json.dumps(data, indent=2) if args.json else factory.format_start(data))
             return 0
         if args.factory_cmd == "sync" and args.offline:
@@ -1166,8 +1169,11 @@ def _factory(args: argparse.Namespace) -> int:
                                     skill_version=args.skill_version)
                 print(json.dumps(data, indent=2) if args.json else factory.format_sync(data))
                 return 1 if data["failed"] else 0
-            data = factory.start(root, ctx, client, team=args.team, agent=args.agent, issue=args.issue,
-                                 task=args.task, role=args.role)
+            data = factory.start(
+                root, ctx, client, team=args.team, agent=args.agent, issue=args.issue,
+                task=args.task, role=args.role, timeout=args.timeout,
+                allow_shell_metachars=args.allow_shell_metachars,
+            )
             print(json.dumps(data, indent=2) if args.json else factory.format_start(data))
             return 0
     except (OpsError, HubError) as exc:
@@ -1179,8 +1185,9 @@ def _factory(args: argparse.Namespace) -> int:
 
 
 def _factory_debug(args: argparse.Namespace, root: Path, ctx: Any) -> int:
-    """``factory logs | look | conversations | inspect`` (errors are handled by ``_factory``)."""
+    """``factory logs | look | keys | conversations | inspect`` (errors are handled by ``_factory``)."""
     from esmeralda.ops import factory_debug
+    from esmeralda.ops.repo import OpsError
 
     def emit(data: dict, text: str) -> None:
         print(json.dumps(data, indent=2) if args.json else text)
@@ -1203,6 +1210,37 @@ def _factory_debug(args: argparse.Namespace, root: Path, ctx: Any) -> int:
             data = factory_debug.look(client, slugs, args.agent, lines=args.lines)
             emit(data, factory_debug.format_look(data))
             return 0 if data["output"] else 1
+        if args.factory_cmd == "keys":
+            preview = factory_debug.preview_key(client, slugs, args.agent, key=args.key, lines=args.lines)
+            if not args.confirm:
+                out = {k: v for k, v in preview.items() if k != "project_id"}
+                emit(out, factory_debug.format_keys(out))
+                return 0
+            stream = sys.stderr if args.json else sys.stdout
+            print(f"🖥️  Terminal of {preview['agent']['slug']} in project {preview['project']}", file=stream)
+            print(preview["output"].rstrip() or "(terminal is empty)", file=stream)
+            if not sys.stdin.isatty():
+                raise OpsError(
+                    "`esmeralda factory keys --confirm` requires an interactive terminal (no auto-approval)"
+                )
+            try:
+                answer = input(f"\nSend key '{args.key}' to running agent '{preview['agent']['slug']}'? [y/N]: ")
+            except EOFError:
+                answer = ""
+            if answer.strip().lower() not in ("y", "yes"):
+                cancelled = {k: v for k, v in preview.items() if k != "project_id"} | {"cancelled": True}
+                if args.json:
+                    print(json.dumps(cancelled, indent=2))
+                else:
+                    print(f"⏹️  Cancelled: nothing sent to '{preview['agent']['slug']}'.")
+                return 1
+            sent = factory_debug.send_key(client, preview)
+            out = {k: v for k, v in sent.items() if k != "project_id"}
+            if args.json:
+                print(json.dumps(out, indent=2))
+            else:
+                print(f"✅ Sent key '{args.key}' to '{preview['agent']['slug']}'.")
+            return 0
         data = factory_debug.conversations(client, slugs, args.agent, limit=args.limit)
         emit(data, factory_debug.format_conversations(data, full=args.full))
         return 0
@@ -1704,10 +1742,10 @@ def _parser() -> argparse.ArgumentParser:
     factory_p = sub.add_parser(
         "factory",
         help="agent factory Scion hub: zero-touch bootstrap, drift against the catalog (status), declarative sync, "
-        "start one run, and read-only debugging (logs, look, conversations, inspect)",
+        "start one run, debugging (logs, look, conversations, inspect), and confirmed prompt unblock (keys)",
     )
     # Literal copies of esmeralda.ops.factory defaults (not imported here: it pulls in httpx); a test pins them.
-    factory_defaults = {"base_url": "http://127.0.0.1:8787", "skill_version": "1.2.0"}
+    factory_defaults = {"base_url": "http://127.0.0.1:8787", "skill_version": "1.3.1"}
     factory_sub = factory_p.add_subparsers(dest="factory_cmd", required=True)
     f_bootstrap = factory_sub.add_parser(
         "bootstrap",
@@ -1758,6 +1796,17 @@ def _parser() -> argparse.ArgumentParser:
     f_start.add_argument("--task", help="task text (with --issue: extra instructions)")
     f_start.add_argument("--role", help="agent role (default: full for the lead, else the project default)")
     f_start.add_argument("--dry-run", action="store_true", help="print the run request, start nothing")
+    f_start.add_argument(
+        "--timeout",
+        type=_positive_seconds,
+        default=180.0,
+        help="HTTP read timeout in seconds for POST /agents (default: 180, covers cold GKE node scale-up)",
+    )
+    f_start.add_argument(
+        "--allow-shell-metachars",
+        action="store_true",
+        help="human-only override: permit backticks, $(, or ${ in --task text (rejected by default as defense in depth)",
+    )
     f_reconcile = factory_sub.add_parser(
         "reconcile",
         help="check a day's recorded run origin (usage records: root/parent run, project, payer, initiator, origin) "
@@ -1856,6 +1905,28 @@ def _parser() -> argparse.ArgumentParser:
         "look", help="an agent's current terminal (what `scion look` shows); needs a running agent (exit 1 if not)"
     )
     f_look.add_argument("--lines", type=int, default=0, help="also this many lines of scrollback")
+    f_keys = factory_sub.add_parser(
+        "keys",
+        help="show a running agent's terminal and (only with --confirm on a TTY) send one allowlisted keystroke "
+        "(e.g. Enter) to answer an interactive confirmation prompt (no auto-approval)",
+    )
+    f_keys.add_argument(
+        "--key",
+        choices=("Enter", "Escape", "Up", "Down", "1", "2", "3"),
+        default="Enter",
+        help="allowlisted tmux key to send after confirmation (default: Enter)",
+    )
+    f_keys.add_argument(
+        "--lines",
+        type=int,
+        default=40,
+        help="scrollback lines to display before confirming (default: 40)",
+    )
+    f_keys.add_argument(
+        "--confirm",
+        action="store_true",
+        help="prompt interactively on a TTY to send --key after printing the pending terminal screen",
+    )
     f_conv = factory_sub.add_parser(
         "conversations",
         help="the project's conversations and messages, your hub notifications, and each agent's initial task "
@@ -1874,7 +1945,7 @@ def _parser() -> argparse.ArgumentParser:
     f_inspect.add_argument("--no-workspace", action="store_true",
                            help="skip the workspace git state (faster: the copy streams the whole workspace)")
     f_inspect.add_argument("--last", type=int, default=15, help="last N tool calls to show (default: 15)")
-    for f_p in (f_logs, f_look, f_conv, f_inspect):
+    for f_p in (f_logs, f_look, f_keys, f_conv, f_inspect):
         f_p.add_argument("agent", nargs="?" if f_p is f_conv else None,
                          help="agent slug, e.g. esmeralda-lead" + (" (default: every agent)" if f_p is f_conv else ""))
         f_p.add_argument("--team", help="team name or Scion project slug (default: every team project in the catalog)")

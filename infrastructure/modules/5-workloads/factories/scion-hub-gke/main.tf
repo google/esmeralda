@@ -181,6 +181,7 @@ locals {
               hub_name       = var.hub_name
               public_url     = local.hub_url
               agent_endpoint = local.agent_endpoint
+              launch_timeout = var.hub_launch_timeout
             },
             # In pvc mode, omit server.hub.hub_id unless var.hub_id is set so Scion Hub reads
             # /home/scion/.scion/hub-id from the persistent PVC (preserving hub-scoped secrets

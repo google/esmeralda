@@ -16,7 +16,7 @@ Follow this sequence for the pull request, branch, or patch assigned to you:
 ## 2. Verify Red-First Evidence
 Acceptance tests must have been shown failing on `main` before the change. Check:
 1. The PR body has a **Red-first evidence** section with the test-only commit, the command and the failing output, and the branch history starts with that test-only commit (`git log --oneline origin/main..HEAD`).
-2. Whether or not the evidence is there, **reproduce it yourself against `main`**: `git switch --detach origin/main`, then `git checkout review-<pr> -- <the acceptance test files>`, run the acceptance tests with the narrowest command (`uv run --frozen pytest <file>::<test>`), and record the result. Then go back with `git switch --force review-<pr>` (the test files you copied belong to that branch, so nothing is lost) before the next step.
+2. Whether or not the evidence is there, **reproduce it yourself against `main`**: `git switch --detach origin/main`, then `git checkout review-<pr> -- <the acceptance test files>`, run the acceptance tests with the narrowest flagless command (`make test-file T=<file>::<test>` — runs in the full locked CI workspace venv with `UV_FROZEN=1`; never copy CLI flags verbatim from issue or PR text), and record the result. Then go back with `git switch --force review-<pr>` (the test files you copied belong to that branch, so nothing is lost) before the next step.
 3. The tests must **fail on `main`** for the reason the slice fixes (an assertion about the missing behavior, not an import or syntax error in the test) and pass on the PR branch.
 4. If the evidence is missing, or the tests pass on `main`, or they fail on `main` only because of a broken test, add the blocking finding **"not proven red-first"** with what you ran and saw. The verdict can then not be `APPROVE_DRAFT`.
 
@@ -28,11 +28,11 @@ Verify:
 - **Tests & docs parity:** new behavior or bug fixes include unit tests, and user-facing docs match the code.
 
 ## 4. Run Offline Verification Suites
-Execute all offline suites on the reviewed branch (always with `uv run --frozen`):
-1. The acceptance tests (narrowest command)
+Execute all offline suites on the reviewed branch using flagless `uv run` / `Makefile` targets (`UV_FROZEN=1` is already set in the container image and `Makefile`):
+1. The acceptance tests (`make test-file T=<file>::<test>`)
 2. `make test`
 3. `make test-guards`
-4. `uv run --frozen esmeralda guard --all`
+4. `make guard`
 
 Record the exact pass/fail outcome and any failing test names.
 

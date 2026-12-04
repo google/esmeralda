@@ -50,7 +50,13 @@ AGENTS_DIR = Path("apps/factory/agents")
 SKILL_NAME = "esmeralda-rules"
 SKILL_DIR = AGENTS_DIR / "_shared" / "skills" / SKILL_NAME
 SKILL_URI = f"skill://project/{SKILL_NAME}"
-SKILL_VERSION = "1.2.0"
+SKILL_VERSION = "1.3.1"
+START_TIMEOUT = 180.0
+START_POLL_INITIAL = 2.0
+START_POLL_MAX = 10.0
+LAUNCH_SETTLED_PHASES = frozenset(
+    {"running", "error", "failed", "stopped", "completed", "suspended", "deleted"}
+)
 TEMPLATE_EXCLUDED_DIRS = ("tests",)
 HARNESS = "gemini-cli"
 LEAD_AGENT = "esmeralda-lead"
@@ -63,6 +69,7 @@ DEFAULT_VERTEX_LOCATION = "global"
 DEFAULT_EXTRA_CA_CERTS = "/etc/esmeralda/internal-ca.pem"
 ENV_KEY_RE = re.compile(r"[^A-Z0-9]")
 NAME_RE = re.compile(r"[^a-z0-9-]+")
+TASK_SHELL_METACHAR_TOKENS: tuple[str, ...] = ("`", "$(", "${")
 
 # Drift kinds. "manual" findings need a person in the hub UI; the rest `sync` fixes.
 MANUAL_KINDS = {"project-missing", "skill-version-reused", "secret-present"}
@@ -696,8 +703,22 @@ def run_name(agent: dict[str, Any], name: str, issue: int | None, now: float | N
     return NAME_RE.sub("-", f"{short}-{suffix}".lower()).strip("-")
 
 
+def validate_task_text(task: str | None, *, allow_shell_metachars: bool = False) -> None:
+    """Defense in depth: reject shell expansion metacharacters in task text by default."""
+    if not task or allow_shell_metachars:
+        return
+    found = [tok for tok in TASK_SHELL_METACHAR_TOKENS if tok in task]
+    if found:
+        listed = ", ".join(repr(tok) for tok in found)
+        raise OpsError(
+            f"--task contains shell expansion metacharacter(s) ({listed}); rewrite in plain prose or quotes, "
+            "or pass --allow-shell-metachars explicitly (human operators only)"
+        )
+
+
 def start_request(root: Path, ctx: Context, *, team: str, agent: str, issue: int | None = None,
-                  task: str | None = None, role: str | None = None, now: float | None = None) -> tuple[str, dict]:
+                  task: str | None = None, role: str | None = None, now: float | None = None,
+                  allow_shell_metachars: bool = False) -> tuple[str, dict]:
     """``(project slug, CreateAgentRequest body without projectId)`` for one run."""
     agents = load_factory_agents(root, ctx.env)
     if agent not in agents:
@@ -709,6 +730,7 @@ def start_request(root: Path, ctx: Context, *, team: str, agent: str, issue: int
         raise OpsError(f"team {entry['team']!r} may not pay for {agent} (catalog allowed_payers)")
     if not (task or issue):
         raise OpsError("pass --task and/or --issue")
+    validate_task_text(task, allow_shell_metachars=allow_shell_metachars)
     ctx.require("factory_project")
     text = task or ""
     if issue:
@@ -724,6 +746,7 @@ def start_request(root: Path, ctx: Context, *, team: str, agent: str, issue: int
         "name": run_name(agents[agent], agent, issue, now),
         "template": agent,
         "task": text,
+        "acceptAsyncLaunch": True,
         "labels": labels,
         "config": {"env": run_env},
         "gcp_identity": {"metadata_mode": "assign",
@@ -735,9 +758,112 @@ def start_request(root: Path, ctx: Context, *, team: str, agent: str, issue: int
     return slug, body
 
 
-def start(root: Path, ctx: Context, client: HubClient | None, *, team: str, agent: str, issue: int | None = None,
-          task: str | None = None, role: str | None = None, dry_run: bool = False) -> dict[str, Any]:
-    slug, body = start_request(root, ctx, team=team, agent=agent, issue=issue, task=task, role=role)
+def create_agent_with_recovery(
+    client: HubClient,
+    project_id: str,
+    body: dict[str, Any],
+    *,
+    timeout: float = START_TIMEOUT,
+) -> tuple[dict[str, Any], list[str], list[str], bool]:
+    """POST ``/agents`` and recover the created agent on ``504 start_outcome_unknown`` or read timeout."""
+    try:
+        response = client.create_agent(project_id, {**body, "projectId": project_id}, timeout=timeout)
+        created = response.get("agent") if isinstance(response.get("agent"), dict) else response
+        warnings = list(response.get("warnings") or [])
+        missing_env = sorted(((response.get("envGather") or {}).get("required") or []))
+        return created, warnings, missing_env, False
+    except HubError as exc:
+        # Scion answers HTTP 504 with error.code == "start_outcome_unknown" and
+        # error.details.agentId when the agent record was kept after an unknown start outcome.
+        # Fall back to slug lookup on generic 504 or client ReadTimeout during cold node scale-up.
+        is_unknown_outcome = exc.status == 504 and exc.code == "start_outcome_unknown"
+        is_timeout = (exc.status == 0 and "Timeout" in str(exc)) or exc.status == 504
+        if not is_timeout:
+            raise
+        agent_id = str(exc.details.get("agentId") or "").strip() if is_unknown_outcome else ""
+        ref = agent_id or str(body["name"])
+        try:
+            created = client.get_agent(project_id, ref)
+        except HubError:
+            if agent_id:
+                created = {
+                    "id": agent_id,
+                    "name": str(body["name"]),
+                    "slug": str(body["name"]),
+                    "phase": str(exc.details.get("phase") or "provisioning"),
+                }
+            else:
+                raise exc from None
+        if is_unknown_outcome:
+            reason = "HTTP 504 (start_outcome_unknown)"
+        elif exc.status == 504:
+            reason = "HTTP 504"
+        else:
+            reason = f"read timeout after {timeout:g}s"
+        warnings = [
+            f"POST /agents returned {reason} during broker/node startup; "
+            f"recovered created agent '{ref}' from the hub."
+        ]
+        raw_warnings = exc.details.get("warnings") if is_unknown_outcome else None
+        if isinstance(raw_warnings, list):
+            warnings.extend(str(w) for w in raw_warnings if w)
+        return created, warnings, [], True
+
+
+def wait_for_launch(
+    client: HubClient,
+    project_id: str,
+    agent_ref: str,
+    initial: dict[str, Any],
+    *,
+    timeout: float = START_TIMEOUT,
+    poll_initial: float = START_POLL_INITIAL,
+    poll_max: float = START_POLL_MAX,
+    sleep: Callable[[float], None] = time.sleep,
+    monotonic: Callable[[], float] = time.monotonic,
+) -> tuple[dict[str, Any], bool]:
+    """Poll an asynchronously created agent until ``phase`` reaches running/error/stopped or timeout."""
+    latest = dict(initial)
+    phase = str(latest.get("phase") or "").strip().lower()
+    if phase in LAUNCH_SETTLED_PHASES:
+        return latest, True
+    deadline = monotonic() + max(0.0, timeout)
+    delay = max(0.0, poll_initial)
+    while True:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            return latest, False
+        if delay > 0:
+            sleep(min(delay, remaining))
+        latest = client.get_agent(project_id, agent_ref)
+        phase = str(latest.get("phase") or "").strip().lower()
+        if phase in LAUNCH_SETTLED_PHASES:
+            return latest, True
+        delay = min(max(delay * 1.5, 0.1), max(poll_max, 0.1)) if delay > 0 else 0.0
+
+
+def start(
+    root: Path,
+    ctx: Context,
+    client: HubClient | None,
+    *,
+    team: str,
+    agent: str,
+    issue: int | None = None,
+    task: str | None = None,
+    role: str | None = None,
+    dry_run: bool = False,
+    timeout: float = START_TIMEOUT,
+    allow_shell_metachars: bool = False,
+    poll_initial: float = START_POLL_INITIAL,
+    poll_max: float = START_POLL_MAX,
+    sleep: Callable[[float], None] = time.sleep,
+    monotonic: Callable[[], float] = time.monotonic,
+) -> dict[str, Any]:
+    slug, body = start_request(
+        root, ctx, team=team, agent=agent, issue=issue, task=task, role=role,
+        allow_shell_metachars=allow_shell_metachars,
+    )
     if dry_run or client is None:
         return {"env": ctx.env, "project": slug, "dry_run": True, "request": body}
     project = client.find_project(slug)
@@ -745,15 +871,38 @@ def start(root: Path, ctx: Context, client: HubClient | None, *, team: str, agen
         raise OpsError(f"project '{slug}' does not exist on the hub: create it, then `esmeralda factory sync`")
     if client.find_template(project["id"], agent) is None:
         raise OpsError(f"template {agent} is not on project '{slug}': run `esmeralda factory sync --env {ctx.env}`")
-    response = client.create_agent(project["id"], {**body, "projectId": project["id"]})
-    created = response.get("agent") if isinstance(response.get("agent"), dict) else response
-    agent_id = created.get("id") or ""
+    started = monotonic()
+    created, warnings, missing_env, recovered_after_timeout = create_agent_with_recovery(
+        client, project["id"], body, timeout=timeout,
+    )
+    agent_id = str(created.get("id") or "")
+    agent_ref = agent_id or str(created.get("slug") or created.get("name") or body["name"])
+    remaining = max(0.0, timeout - (monotonic() - started))
+    created, settled = wait_for_launch(
+        client,
+        project["id"],
+        agent_ref,
+        created,
+        timeout=remaining,
+        poll_initial=poll_initial,
+        poll_max=poll_max,
+        sleep=sleep,
+        monotonic=monotonic,
+    )
+    if not settled:
+        phase = str(created.get("phase") or "unknown")
+        warnings.append(
+            f"Agent '{agent_ref}' is still in phase '{phase}' after waiting {timeout:g}s for async launch."
+        )
+    agent_id = str(created.get("id") or agent_id)
     return {
         "env": ctx.env, "project": slug, "dry_run": False,
-        "agent": {"id": agent_id, "name": created.get("name") or body["name"], "phase": created.get("phase") or "",
+        "recovered_after_timeout": recovered_after_timeout,
+        "agent": {"id": agent_id, "name": created.get("name") or created.get("slug") or body["name"],
+                  "phase": created.get("phase") or "",
                   "url": f"{ctx.hub_url.rstrip('/')}/agents/{agent_id}" if agent_id and ctx.hub_url else ""},
-        "warnings": response.get("warnings") or [],
-        "missing_env": sorted(((response.get("envGather") or {}).get("required") or [])),
+        "warnings": warnings,
+        "missing_env": missing_env,
     }
 
 
