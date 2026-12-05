@@ -628,10 +628,11 @@ name = "esmeralda"
 version = "0.1.0"
 source = { editable = "packages/esmeralda" }
 dependencies = [
-    { name = "a2a-sdk" },
+    { name = "a2a-sdk", extra = ["http-server"] },
     { name = "certifi" },
     { name = "google-adk" },
     { name = "google-auth" },
+    { name = "google-cloud-aiplatform", extra = ["adk", "agent-engines"] },
     { name = "httpx" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-sdk" },
@@ -646,10 +647,11 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "a2a-sdk", specifier = ">=0.3.26,<1.0.0" },
+    { name = "a2a-sdk", extras = ["http-server"], specifier = ">=0.3.26,<1.0.0" },
     { name = "certifi", specifier = ">=2026.10.23" },
     { name = "google-adk", specifier = ">=2.4.0" },
     { name = "google-auth", specifier = ">=2.61" },
+    { name = "google-cloud-aiplatform", extras = ["adk", "agent-engines"], specifier = ">=1.74.0" },
     { name = "httpx" },
     { name = "opentelemetry-api", specifier = ">=1.45.2,<1.46.0" },
     { name = "opentelemetry-sdk", specifier = ">=1.45.2,<1.46.0" },
