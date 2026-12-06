@@ -8,11 +8,16 @@ disagree with the hub or when the check fails.
 Deployed by the layer-5 unit `factories/scion-reconcile` when `env.yaml` has:
 
 * `"scion"` in `integrations.enabled`,
-* `integrations.scion.runtime = "vm"`,
-* `integrations.scion.hub.vm.enabled = true`, and
+* a Terraform-managed hub: the Scion Hub on GKE (`integrations.scion.gke.enabled = true` and
+  `integrations.scion.hub.gke.enabled = true`, unit `factories/scion-hub-gke`) or the hub VM
+  (`integrations.scion.runtime = "vm"` and `integrations.scion.hub.vm.enabled = true`, unit
+  `factories/scion-hub`), and
 * `integrations.scion.reconcile.enabled = true`.
 
 Otherwise the unit is excluded (zero resources). `dev` ships with it on; `prd` ships with it off.
+When both hubs are enabled (the VM kept as a stopped fallback during a migration), the job targets
+the GKE Hub (`hub_url` and `proxy_service_name` of `factories/scion-hub-gke`), like the in-cluster
+broker and `esmeralda factory`.
 
 ## How the job reaches the IAP-protected hub (no human, no stored key, no Scion token)
 

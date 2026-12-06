@@ -27,6 +27,13 @@ locals {
     try(local.env_vars.locals.integrations.scion.runtime, "vm") == "vm" &&
     try(local.factory_hub.vm.enabled, false)
   )
+  # Scion Hub on GKE (gke.enabled + hub.gke.enabled): layer-5 unit factories/scion-hub-gke. Its Cloud
+  # Run IAP proxy also pulls from this env's repository, so it keeps the run service agent's reader.
+  factory_hub_gke = (
+    local.factory_enabled &&
+    try(local.env_vars.locals.integrations.scion.gke.enabled, false) &&
+    try(local.factory_hub.gke.enabled, false)
+  )
 }
 
 dependency "networking" {
@@ -92,7 +99,7 @@ inputs = {
     }
   }
   factory_hub_sa_id         = try(local.factory_hub.service_account_id, "")
-  factory_run_service_agent = local.factory_hub_vm ? try(dependency.projects.outputs.factory_run_service_agent, "") : ""
+  factory_run_service_agent = local.factory_hub_vm || local.factory_hub_gke ? try(dependency.projects.outputs.factory_run_service_agent, "") : ""
   # Hub telemetry (hub.vm.agent_telemetry, default on): agent accounts write logs, metrics and traces to
   # the factory project; the hub account reads logs and metrics back for the hub UI.
   factory_agent_telemetry = try(local.factory_hub.vm.agent_telemetry, true)

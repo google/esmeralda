@@ -21,7 +21,7 @@ variable "environment" {
 }
 
 variable "hub_url" {
-  description = "IAP-protected https URL of the hub (factories/scion-hub output hub_url). The job signs its IAP JWTs for <hub_url>/*."
+  description = "IAP-protected https URL of the hub (output hub_url of factories/scion-hub-gke, or factories/scion-hub for the hub VM). The job signs its IAP JWTs for <hub_url>/*."
   type        = string
 
   validation {
@@ -31,7 +31,7 @@ variable "hub_url" {
 }
 
 variable "hub_proxy_service_name" {
-  description = "Cloud Run IAP proxy service of the hub (factories/scion-hub output proxy_service_name): the job's service account gets roles/iap.httpsResourceAccessor on it, nothing else in the factory project."
+  description = "Cloud Run IAP proxy service of the hub (output proxy_service_name of factories/scion-hub-gke or factories/scion-hub): the job's service account gets roles/iap.httpsResourceAccessor on it, nothing else in the factory project."
   type        = string
 }
 

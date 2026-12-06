@@ -161,6 +161,13 @@ def unit_enabled(root: Path, env: str, unit: str) -> bool:
     if unit == "layer-5-workloads/factories/scion-outcomes":
         integ = repo.integrations_block(root, env)
         return "scion" in integ.get("enabled", []) and bool(integ.get("scion_outcomes"))
+    if unit == "layer-5-workloads/factories/scion-reconcile":
+        # Same condition as the unit's exclude block: scion on, reconcile on, and a Terraform-managed
+        # hub (GKE: gke.enabled + hub.gke.enabled; or VM: runtime "vm" + hub.vm.enabled).
+        integ = repo.integrations_block(root, env)
+        hub_gke = bool(integ.get("scion_gke")) and bool(integ.get("scion_hub_gke"))
+        hub_vm = integ.get("scion_runtime") == "vm" and bool(integ.get("scion_hub_vm"))
+        return "scion" in integ.get("enabled", []) and bool(integ.get("scion_reconcile")) and (hub_gke or hub_vm)
     gw = repo.gateways_block(root, env)
     enabled_gws = gw.get("enabled")
     if unit == "layer-5-workloads/gateways/direct":

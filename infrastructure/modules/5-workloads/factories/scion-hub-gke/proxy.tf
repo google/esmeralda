@@ -62,6 +62,13 @@ resource "kubernetes_service_v1" "hub_ilb" {
       protocol    = "TCP"
     }
   }
+
+  # GKE's NEG controller writes cloud.google.com/neg-status (the zonal NEGs behind the internal
+  # passthrough LB) after creation; without this every plan wants to remove it (0/1/0 churn). Only
+  # that controller-owned key is ignored: the annotations this module sets stay managed.
+  lifecycle {
+    ignore_changes = [metadata[0].annotations["cloud.google.com/neg-status"]]
+  }
 }
 
 # Zero-privilege proxy service account: holds no project role, only reverse-proxies HTTP.

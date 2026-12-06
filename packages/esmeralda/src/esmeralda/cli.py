@@ -1523,7 +1523,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     verify.add_argument(
         "--hub-url",
-        help="with --scenario factory: Scion Hub URL override (default: factories/scion-hub output hub_url)",
+        help="with --scenario factory: Scion Hub URL override (default: output hub_url of "
+        "factories/scion-hub-gke when the GKE Hub is enabled, else factories/scion-hub)",
     )
     verify.add_argument(
         "--state-repo",
@@ -1849,9 +1850,14 @@ def _parser() -> argparse.ArgumentParser:
         f_p.add_argument(
             "--sa",
             help="service account email for --auth sa (default: ESMERALDA_FACTORY_HUB_SA, else "
-            "factories/scion-hub output factory_admin_sa_email)",
+            "output factory_admin_sa_email of the active hub unit: factories/scion-hub-gke when the GKE Hub "
+            "is enabled, else factories/scion-hub)",
         )
-        f_p.add_argument("--hub-url", help="hub URL (default: factories/scion-hub output hub_url)")
+        f_p.add_argument(
+            "--hub-url",
+            help="hub URL (default: output hub_url of the active hub unit: factories/scion-hub-gke when the "
+            "GKE Hub is enabled, else factories/scion-hub)",
+        )
         f_p.add_argument(
             "--state-repo", help="checkout holding the Terraform state (default: this one, else the main checkout)"
         )
@@ -1967,9 +1973,14 @@ def _parser() -> argparse.ArgumentParser:
             f_p.add_argument(
                 "--sa",
                 help="service account email for --auth sa (default: ESMERALDA_FACTORY_HUB_SA, else "
-                "factories/scion-hub output factory_admin_sa_email)",
+                "output factory_admin_sa_email of the active hub unit: factories/scion-hub-gke when the GKE Hub "
+                "is enabled, else factories/scion-hub)",
             )
-            f_p.add_argument("--hub-url", help="hub URL (default: factories/scion-hub output hub_url)")
+            f_p.add_argument(
+                "--hub-url",
+                help="hub URL (default: output hub_url of the active hub unit: factories/scion-hub-gke when the "
+                "GKE Hub is enabled, else factories/scion-hub)",
+            )
         f_p.add_argument(
             "--state-repo", help="checkout holding the Terraform state (default: this one, else the main checkout)"
         )
