@@ -50,7 +50,7 @@ AGENTS_DIR = Path("apps/factory/agents")
 SKILL_NAME = "esmeralda-rules"
 SKILL_DIR = AGENTS_DIR / "_shared" / "skills" / SKILL_NAME
 SKILL_URI = f"skill://project/{SKILL_NAME}"
-SKILL_VERSION = "1.3.1"
+SKILL_VERSION = "1.4.0"
 START_TIMEOUT = 180.0
 START_POLL_INITIAL = 2.0
 START_POLL_MAX = 10.0
@@ -70,6 +70,11 @@ DEFAULT_EXTRA_CA_CERTS = "/etc/esmeralda/internal-ca.pem"
 ENV_KEY_RE = re.compile(r"[^A-Z0-9]")
 NAME_RE = re.compile(r"[^a-z0-9-]+")
 TASK_SHELL_METACHAR_TOKENS: tuple[str, ...] = ("`", "$(", "${")
+# Task hygiene warnings (not rejections): the task reaches the agent as fetched text, so gemini-cli
+# treats any absolute path or long flag in it as untrusted and asks for confirmation when the agent
+# later reuses it in a shell command, which stalls an unattended run.
+TASK_ABS_PATH_RE = re.compile(r"(?<![\w:/.~-])/[A-Za-z_][\w.-]*/")
+TASK_LONG_FLAG_RE = re.compile(r"(?<![\w-])--[A-Za-z][\w-]*")
 
 # Drift kinds. "manual" findings need a person in the hub UI; the rest `sync` fixes.
 MANUAL_KINDS = {"project-missing", "skill-version-reused", "secret-present"}
@@ -716,6 +721,33 @@ def validate_task_text(task: str | None, *, allow_shell_metachars: bool = False)
         )
 
 
+def task_text_warnings(task: str | None) -> list[str]:
+    """Hygiene warnings for ``--task`` text: absolute paths and long CLI flags (never a rejection).
+
+    The run receives its task as fetched text (``task.md``), so gemini-cli treats every absolute path
+    and ``--flag`` in it as untrusted: when the agent later reuses one in a shell command, gemini-cli
+    asks for confirmation even in yolo mode and the run waits for input.
+    """
+    if not task:
+        return []
+    warnings: list[str] = []
+    paths = sorted(set(TASK_ABS_PATH_RE.findall(task)))
+    if paths:
+        warnings.append(
+            f"--task contains absolute path(s) ({', '.join(paths)}): the agent receives the task as untrusted "
+            "text (task.md), so gemini-cli asks for confirmation when it reuses them in a shell command; "
+            "describe the location in words or let the agent choose its own paths"
+        )
+    flags = sorted(set(TASK_LONG_FLAG_RE.findall(task)))
+    if flags:
+        warnings.append(
+            f"--task contains long CLI flag(s) ({', '.join(flags)}): the agent receives the task as untrusted "
+            "text (task.md), so gemini-cli asks for confirmation when it reuses them in a shell command; "
+            "name flagless Makefile targets (make test-file T=<path>, make test, make guard) instead"
+        )
+    return warnings
+
+
 def start_request(root: Path, ctx: Context, *, team: str, agent: str, issue: int | None = None,
                   task: str | None = None, role: str | None = None, now: float | None = None,
                   allow_shell_metachars: bool = False) -> tuple[str, dict]:
@@ -864,8 +896,9 @@ def start(
         root, ctx, team=team, agent=agent, issue=issue, task=task, role=role,
         allow_shell_metachars=allow_shell_metachars,
     )
+    task_warnings = task_text_warnings(task)
     if dry_run or client is None:
-        return {"env": ctx.env, "project": slug, "dry_run": True, "request": body}
+        return {"env": ctx.env, "project": slug, "dry_run": True, "request": body, "warnings": task_warnings}
     project = client.find_project(slug)
     if project is None:
         raise OpsError(f"project '{slug}' does not exist on the hub: create it, then `esmeralda factory sync`")
@@ -875,6 +908,7 @@ def start(
     created, warnings, missing_env, recovered_after_timeout = create_agent_with_recovery(
         client, project["id"], body, timeout=timeout,
     )
+    warnings = [*task_warnings, *warnings]
     agent_id = str(created.get("id") or "")
     agent_ref = agent_id or str(created.get("slug") or created.get("name") or body["name"])
     remaining = max(0.0, timeout - (monotonic() - started))
@@ -961,9 +995,13 @@ def format_start(data: dict[str, Any]) -> str:
     if data["dry_run"]:
         req = data["request"]
         sa = req["gcp_identity"]["service_account_id"]
-        return (f"🧪 Would start {req['template']} as '{req['name']}' in project {data['project']} "
-                f"(service account {sa}{', role ' + req['agentRole'] if req.get('agentRole') else ''})\n"
-                f"   task: {req['task']}")
+        lines = [
+            f"🧪 Would start {req['template']} as '{req['name']}' in project {data['project']} "
+            f"(service account {sa}{', role ' + req['agentRole'] if req.get('agentRole') else ''})",
+            f"   task: {req['task']}",
+        ]
+        lines += [f"   ⚠️  {w}" for w in data.get("warnings") or []]
+        return "\n".join(lines)
     agent = data["agent"]
     phase = agent["phase"] or "pending"
     lines = [f"🚀 Started {agent['name']} in project {data['project']} (id {agent['id']}, {phase})"]

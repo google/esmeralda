@@ -95,7 +95,7 @@ flowchart LR
     Lead -->|"scion start -t <agent> --service-account $FACTORY_SA_<AGENT>"| Builder
     Lead --> Architect["esmeralda-architect<br/>(design note first)"]
     Builder -->|"read-only"| Up["upstream issue #N"]
-    Builder -->|"push scion/agent-N + gh pr create"| Fork["PR on the fork (base main)"]
+    Builder -->|"push scion/agent-N + gh pr create"| Fork["draft PR on the fork (base main)"]
     Fork --> Reviewer["esmeralda-reviewer<br/>(review comment only)"]
     Fork --> SecRev["esmeralda-security-reviewer<br/>(IAM, gateways, data)"]
     SecRev --> Human2
@@ -130,7 +130,8 @@ flowchart LR
   |---|---|---|---|
   | `esmeralda-lead` | 0 | 600 | 3h |
   | `esmeralda-builder`, `esmeralda-mcp-builder` | 0 | 400 | 60m |
-  | `esmeralda-reviewer`, `esmeralda-security-reviewer`, `esmeralda-architect` | 0 | 250 | 45m |
+  | `esmeralda-reviewer`, `esmeralda-security-reviewer` | 0 | 250 | 60m |
+  | `esmeralda-architect` | 0 | 250 | 45m |
   | `esmeralda-dev-tester` | 0 | 150 | 2h |
 
   `max_turns` counts ended model turns, and a factory agent works through one long task turn, so it is off. `max_model_calls` is inflated about 2.5× today: `sciontool` counts every `AfterModel` hook event and gemini-cli sends several per request (upstream issue pending), so 400 counted calls is about 160 real requests. `max_duration` is the real cost bound. The lead's duration is three builder runs, because it must outlive its children to receive their notifications. Builders don't install toolchains (`uv`, Terraform and `gh` are in the harness image), run the narrowest tests first, and push a WIP commit early so partial work survives a limit stop.

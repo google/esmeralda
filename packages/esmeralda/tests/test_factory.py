@@ -595,6 +595,79 @@ def test_start_rejects_shell_metachars_by_default(root, monkeypatch, bad_task):
     assert cli.main([*base, "--allow-shell-metachars"]) == 0
 
 
+@pytest.mark.parametrize(
+    ("task", "kind", "token"),
+    [
+        ("Write the review to /tmp/review.md", "absolute path", "/tmp/"),
+        ("Use the binary in /usr/local/bin for the proxy", "absolute path", "/usr/"),
+        ("Run pytest with --frozen and --all-extras", "long CLI flag", "--all-extras"),
+        ("Pass --no-sync to uv", "long CLI flag", "--no-sync"),
+    ],
+)
+def test_start_warns_on_absolute_paths_and_long_flags_in_task(root, monkeypatch, capsys, task, kind, token):
+    warnings = factory.task_text_warnings(task)
+    assert len(warnings) == 1 and kind in warnings[0] and token in warnings[0]
+    assert "untrusted" in warnings[0] and "task.md" in warnings[0]
+    # A warning, never a rejection: the request is built and the task is delivered unchanged.
+    _, body = factory.start_request(root, _ctx(), team="cx", agent="esmeralda-lead", issue=270, task=task)
+    assert task in body["task"]
+    dry = factory.start(root, _ctx(), None, team="cx", agent="esmeralda-lead", issue=270, task=task, dry_run=True)
+    assert dry["warnings"] == warnings
+    assert token in factory.format_start(dry)
+
+    monkeypatch.setattr(factory, "load_context", lambda *a, **k: _ctx())
+    base = [
+        "factory",
+        "start",
+        "--env",
+        "dev",
+        "--repo",
+        str(root),
+        "--team",
+        "cx",
+        "--agent",
+        "esmeralda-lead",
+        "--issue",
+        "270",
+        "--dry-run",
+        "--task",
+        task,
+    ]
+    assert cli.main(base) == 0
+    assert token in capsys.readouterr().out
+
+
+def test_start_task_warnings_ignore_plain_prose_urls_and_relative_paths(root):
+    for task in (
+        "Implement slice 1/2 of the issue, see https://github.com/example/repo/issues/1",
+        "Edit packages/esmeralda/src/esmeralda/query.py and its tests -- keep it small",
+        "Run make test-file T=packages/esmeralda/tests/test_query.py, then make test and make guard",
+        None,
+        "",
+    ):
+        assert factory.task_text_warnings(task) == []
+    both = factory.task_text_warnings("Copy /tmp/x.txt then run --verbose")
+    assert len(both) == 2
+
+
+def test_real_start_reports_task_warnings_first(root):
+    hub = FakeHub()
+    factory.sync(root, _ctx(), _client(hub), team="cx")
+    data = factory.start(
+        root,
+        _ctx(),
+        _client(hub),
+        team="cx",
+        agent="esmeralda-lead",
+        issue=7,
+        task="Write to /tmp/out/",
+        poll_initial=0.0,
+        sleep=lambda _: None,
+    )
+    assert data["warnings"] and "/tmp/" in data["warnings"][0]
+    assert hub.agents[0]["task"].endswith("Write to /tmp/out/")
+
+
 # ------------------------------------------------------------------------------------------
 # auth and transport
 # ------------------------------------------------------------------------------------------
