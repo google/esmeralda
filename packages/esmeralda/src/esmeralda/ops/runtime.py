@@ -566,6 +566,33 @@ def verify_catalog_drift(root: Path, env: str, *, strict: bool = False, live: bo
     return report
 
 
+def _apply_query_expectations(
+    qres: dict[str, Any],
+    *,
+    expected_terms: tuple[str, ...] = (),
+    a2a_subagent_tool_errors: int = 0,
+    a2a_agent: str = "",
+) -> None:
+    """Fail a ``verify`` query result on tool errors, sub-agent tool errors, or missing expected terms."""
+    errors = qres.setdefault("errors", [])
+    tool_errors = int(qres.get("tool_errors") or 0)
+    if tool_errors > 0:
+        qres["passed"] = False
+        msg = f"{tool_errors} tool call(s) returned an error"
+        if msg not in errors:
+            errors.append(msg)
+    if a2a_subagent_tool_errors > 0:
+        qres["passed"] = False
+        agent_label = a2a_agent or "sub-agent"
+        errors.append(f"sub-agent {agent_label} had {a2a_subagent_tool_errors} tool error(s)")
+    if expected_terms and qres.get("passed"):
+        answer = (qres.get("answer") or "").lower()
+        missing = [term for term in expected_terms if term.lower() not in answer]
+        if missing:
+            qres["passed"] = False
+            errors.append(f"answer missing expected term(s): {', '.join(missing)}")
+
+
 async def verify(
     root: Path,
     env: str,
@@ -676,6 +703,8 @@ async def verify(
     if not skip_query:
         for sc in scenarios:
             sc_message = message if message is not None else sc.message
+            expected = sc.expected_terms if message is None else ()
+            a2a_tool_errors = 0
             for agent_name in sc.agents:
                 is_a2a = agent_name == sc.a2a_agent
                 cid = f"verify-{uuid.uuid4()}" if is_a2a else None
@@ -683,13 +712,26 @@ async def verify(
                     qres = await query_agent(root, env, agent_name, sc_message, timeout=timeout, session=cid)
                 except OpsError as exc:
                     qres = {"env": env, "agent": agent_name, "passed": False, "errors": [str(exc)], "seconds": 0.0}
+                _apply_query_expectations(
+                    qres,
+                    expected_terms=expected,
+                    a2a_subagent_tool_errors=0 if is_a2a else a2a_tool_errors,
+                    a2a_agent=sc.a2a_agent,
+                )
+                if is_a2a:
+                    a2a_tool_errors = int(qres.get("tool_errors") or 0)
                 queries[agent_name] = qres
+                detail_src = (
+                    (qres.get("errors") or [qres.get("answer") or "failed"])[0]
+                    if not qres.get("passed")
+                    else (qres.get("answer") or "ok")
+                )
                 steps.append(
                     {
                         "step": agent_name,
                         "passed": bool(qres.get("passed")),
                         "seconds": qres.get("seconds", 0.0),
-                        "detail": repo.short(qres.get("answer") or (qres.get("errors") or ["failed"])[0], 120),
+                        "detail": repo.short(detail_src, 120),
                     }
                 )
                 if is_a2a:
