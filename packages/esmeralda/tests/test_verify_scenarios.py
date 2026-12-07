@@ -303,3 +303,73 @@ def test_run_gateway_probes_passes_query_body(tmp_path: Path, monkeypatch: pytes
     assert res.returncode == 0
     body = json.loads(seen_vars["QUERY_BODY"])
     assert body["input"]["message"] == runtime.VERIFY_SCENARIOS["store"].message
+
+
+def test_verify_fails_orchestrator_when_a2a_specialist_has_tool_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    calls: dict[str, int] = {}
+    _patch_non_query_steps(monkeypatch, calls)
+
+    async def fake_query(
+        _root: Path, env: str, agent: str, _message: str, *, timeout: float = 300.0, session: str | None = None
+    ) -> dict[str, Any]:
+        if agent == "order-ops-specialist":
+            return {
+                "env": env,
+                "agent": agent,
+                "passed": True,
+                "tool_errors": 1,
+                "answer": "Unable to verify ORD-2026-4102 because MCP tools denied access.",
+                "seconds": 0.1,
+            }
+        return {
+            "env": env,
+            "agent": agent,
+            "passed": True,
+            "tool_errors": 0,
+            "answer": "I am unable to verify order ORD-2026-4102; tools are unavailable.",
+            "seconds": 0.1,
+        }
+
+    monkeypatch.setattr(runtime, "query_agent", fake_query)
+
+    result = asyncio.run(runtime.verify(tmp_path, "dev", scenario="store"))
+    assert result["passed"] is False
+    assert result["queries"]["order-ops-specialist"]["passed"] is False
+    assert result["queries"]["support-assistant"]["passed"] is False
+    assert any("order-ops-specialist" in e for e in result["queries"]["support-assistant"]["errors"])
+
+
+def test_verify_fails_when_answer_misses_expected_terms(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    calls: dict[str, int] = {}
+    _patch_non_query_steps(monkeypatch, calls)
+
+    async def fake_query(
+        _root: Path, env: str, agent: str, _message: str, *, timeout: float = 300.0, session: str | None = None
+    ) -> dict[str, Any]:
+        if agent == "support-assistant":
+            return {
+                "env": env,
+                "agent": agent,
+                "passed": True,
+                "tool_errors": 0,
+                "answer": "I cannot complete your request right now.",
+                "seconds": 0.1,
+            }
+        return {
+            "env": env,
+            "agent": agent,
+            "passed": True,
+            "tool_errors": 0,
+            "answer": "Order ORD-2026-4102 is eligible.",
+            "seconds": 0.1,
+        }
+
+    monkeypatch.setattr(runtime, "query_agent", fake_query)
+
+    result = asyncio.run(runtime.verify(tmp_path, "dev", scenario="store"))
+    assert result["passed"] is False
+    assert result["queries"]["order-ops-specialist"]["passed"] is True
+    assert result["queries"]["support-assistant"]["passed"] is False
+    assert any("expected term" in e for e in result["queries"]["support-assistant"]["errors"])
