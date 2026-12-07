@@ -362,6 +362,15 @@ locals {
     assert infra.unit_enabled(checkout, "dev", "layer-5-workloads/apigee/capabilities/cross-cloud") is True
     assert infra.unit_enabled(checkout, "dev", "layer-5-workloads/apigee/capabilities/token-quota") is False
 
+    env_yaml.write_text(
+        env_yaml.read_text().replace(
+            'partner_access = "apigee"', 'partner_access = "none"\n      model_gateway = "apigee"'
+        )
+    )
+    assert infra.unit_enabled(checkout, "dev", "layer-5-workloads/apigee/platform") is True
+    assert infra.unit_enabled(checkout, "dev", "layer-5-workloads/apigee/capabilities/llm-gateway") is True
+    assert infra.unit_enabled(checkout, "dev", "layer-5-workloads/apigee/products") is False
+
 
 def test_factory_hub_unit_follows_the_integrations_toggle(checkout):
     """factories/scion-hub is enabled only with scion on, runtime vm and hub.vm.enabled (its exclude block)."""

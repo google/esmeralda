@@ -1,6 +1,6 @@
 ---
 title: "Private entry point and pluggable gateways for agents and MCP"
-description: "An internal HTTPS load balancer for private agent and MCP hosts with built-in direct routing, a pluggable gateway adapter contract (Envoy, Apigee) and per-host migration."
+description: "An internal HTTPS load balancer for private agent and MCP hosts with direct routing, optional Envoy adapters and capability-based Apigee routes."
 ---
 
 # 1.3 The Private Front Door & Pluggable Gateways
@@ -24,7 +24,8 @@ How does Esmeralda give every agent and tool a permanent, friendly `*.esmeralda.
 Every private hostname under `*.esmeralda.internal` resolves to a single internal Application Load Balancer—the **entry point**. The entry point terminates TLS (using a certificate signed by Esmeralda's internal Root CA) and routes each request by its `Host` header.
 
 * **Zero-Proxy Default (`direct`):** By default, every host in `env.yaml` is served by the built-in **`direct`** backend. The Google Cloud load balancer routes MCP requests straight to their Cloud Run serverless Network Endpoint Groups (NEGs) and agent requests straight to Vertex AI Agent Runtime via a Private Service Connect (PSC) NEG with automatic host and path rewriting. There is **no proxy container in between**, and callers present their own Google credential so the destination verifies the real caller's identity.
-* **Pluggable Adapters (`envoy`, `apigee`):** When an enterprise track needs an L7 proxy—for example, per-key rate limiting, header transformation, or token swapping—they can enable an adapter in `env.yaml` (`gateways.enabled = ["envoy"]`) and move hosts to it **one at a time** (`host_rules`) without changing a single line of agent code, DNS record, or TLS certificate.
+* **Envoy adapter:** Enable Envoy in `env.yaml` with `gateways.enabled = ["envoy"]` for capabilities such as per-key rate limiting or header transformation. Use `gateways.host_rules` to move hosts one at a time while retaining the same DNS records and TLS certificates.
+* **Apigee routes:** Select `"apigee"` in `governance.capabilities.partner_access` or `governance.capabilities.model_gateway` with `governance.apigee.enabled = true`. The entry point adds the corresponding routes automatically. See [One Gateway per Hop](./05-gateway-per-hop.md#5-which-envyaml-switch-selects-what).
 
 > [!NOTE]
 > **Entry Point (Inbound) vs. Central Agent Gateway (Outbound):**
@@ -46,7 +47,7 @@ Because the IP address, DNS zone, and TLS certificate live in lower foundational
 | **Service Catalog** | One entry per MCP service or agent: hostname, kind, deploying unit, token kind, probe, and authorized callers. | **Environment Config:** `catalog` in `infrastructure/live/<env>/env.yaml`. | A service or agent is added or removed. |
 | **Entry Point: Routing** | URL map `ilb-esmeralda-url-map-<env>`, target HTTPS proxy `ilb-esmeralda-https-proxy-<env>`, forwarding rule `ilb-esmeralda-rule-<env>` on port **443** of the reserved IP. | **Layer 5:** [`5-workloads/entrypoint`](../../../infrastructure/modules/5-workloads/entrypoint/main.tf), live unit `layer-5-workloads/entrypoint`. | The catalog changes, or a host moves between backends. |
 | **`direct` Backend** | Built-in, always deployed: per-host backend services (serverless NEGs for MCP services, one PSC NEG for Agent Runtime). | **Layer 5:** `modules/5-workloads/gateways/direct`, live unit `layer-5-workloads/gateways/direct`. | The catalog changes or an agent engine is recreated. |
-| **Adapters** (optional) | Bring-your-own proxies (Envoy, Apigee, ...). Each adapter exposes one regional backend service. | **Layer 5:** `modules/5-workloads/gateways/<name>`, live units `layer-5-workloads/gateways/<name>`. | Routes or the adapter product change. |
+| **Adapters** (optional) | Bring-your-own proxies such as Envoy. Each adapter exposes one regional backend service. | **Layer 5:** `modules/5-workloads/gateways/<name>`, live units `layer-5-workloads/gateways/<name>`. | Routes or the adapter product change. |
 
 ### Request Path Diagram
 

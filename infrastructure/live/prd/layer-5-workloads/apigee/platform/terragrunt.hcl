@@ -17,7 +17,7 @@ terraform {
 
 # Skipped by `run --all` when Apigee is disabled in env.yaml.
 exclude {
-  if      = !try(local.env.governance.apigee.enabled, false) && !contains(try(local.env.gateways.enabled, []), "apigee")
+  if      = !try(local.env.governance.apigee.enabled, false)
   actions = ["all"]
 }
 

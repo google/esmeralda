@@ -44,7 +44,7 @@ import sys
 import time
 from pathlib import Path
 
-from esmeralda.ops import repo, testvm
+from esmeralda.ops import infra, repo, testvm
 from esmeralda.ops.repo import OpsError
 
 VM_SCRIPT = Path("scripts/vm/partner_load.sh")
@@ -141,6 +141,8 @@ def run(root: Path, args: argparse.Namespace) -> int:
     script = root / VM_SCRIPT
     if not script.is_file():
         raise OpsError(f"{VM_SCRIPT} not found in this checkout")
+    if not infra.unit_enabled(root, args.env, testvm.APIGEE_PRODUCTS_UNIT):
+        raise OpsError(f"Partner access is disabled in {args.env}: nothing to load test.")
     if not testvm.apigee_env(root, args.env):
         raise OpsError(f"Apigee is not deployed in {args.env}: nothing to load test.")
     vm = testvm.resolve(root, args.env)

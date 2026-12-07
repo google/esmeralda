@@ -352,14 +352,14 @@ governance = {
     token_quota      = "apigee"        # Enables token-quota shared flow (LLMTokenQuota)
     usage_metering   = "apigee"        # Enables usage-metering shared flow & DataCollectors
     cross_cloud      = "apigee"        # Required with partner_access: deploys the cross-cloud shared flow the partner proxies call
-    model_gateway    = "apigee"        # Agent -> model through llm-gateway (needs usage_metering and partner_access = "apigee", INTERMEDIATE+)
+    model_gateway    = "apigee"        # Agent -> model through llm-gateway (needs usage_metering = "apigee", INTERMEDIATE+)
   }
 }
 ```
 
 The partner proxies call the `cross-cloud` shared flow (`FC-Cross-Cloud`), and Apigee does not deploy a proxy whose shared flow is missing from the environment, so Layer 4 rejects `partner_access = "apigee"` without `cross_cloud = "apigee"`. With no trusted issuers configured, the shared flow rejects every cross-cloud credential (fail closed); API-key partners are unaffected.
 
-`model_gateway` takes `"none"` (default: agents call Vertex AI directly and the workload records are the only token source) or `"apigee"`. Layer 4 rejects `"apigee"` unless `usage_metering = "apigee"` (the proxy writes to its data collectors), the environment is `INTERMEDIATE` or `COMPREHENSIVE` (`LLMTokenQuota`), and `partner_access = "apigee"` (the entry point only enables its Apigee backend for partner access; with `model_gateway = "apigee"` it also routes `apigee.<domain>`, already a hostname of the Apigee environment group, to that backend).
+`model_gateway` takes `"none"` (default: agents call Vertex AI directly and the workload records are the only token source) or `"apigee"`. Layer 4 rejects `"apigee"` unless the Apigee platform is enabled, `usage_metering = "apigee"` (the proxy writes to its data collectors), and the environment is `INTERMEDIATE` or `COMPREHENSIVE` (`LLMTokenQuota`). The entry point sends only `/llm` and its subpaths on `apigee.<domain>` to Apigee, independently of the partner host.
 
 Setting `model_gateway = "apigee"` in an environment takes three things, all checked offline by `make test-guards`:
 
@@ -389,7 +389,7 @@ uv run esmeralda apply layer-5-workloads/entrypoint --env dev
 ESMERALDA_TEST_QUOTA_EXHAUSTION=1 uv run esmeralda verify --env dev --partner
 ```
 
-`uv run esmeralda verify --env dev --partner` resolves the test VM, the internal CA and the partner key (`ESMERALDA_PARTNER_API_KEY`, else the `apigee/products` consumer key secret) and executes the live probes from the private test VM against `https://partner.esmeralda.internal` (the entry point VIP, layer-2 output `entrypoint_address`). When Apigee is not deployed in the environment there is nothing to probe; the proxy bundles are checked offline by `make test-apigee`:
+`uv run esmeralda verify --env dev --partner` resolves the test VM, the internal CA and the partner key (`ESMERALDA_PARTNER_API_KEY`, else the `apigee/products` consumer key secret) and executes the live probes from the private test VM against `https://partner.esmeralda.internal` (the entry point VIP, layer-2 output `entrypoint_address`). Live probes require deployed Apigee and `partner_access = "apigee"`. Run `make test-apigee` to check the proxy bundles offline:
 
 1. **Probe 1 (`HTTP 401`):** Unauthenticated partner request (no `x-api-key`) is rejected by `VAK-Partner-Key`.
 2. **Probe 2 (`HTTP 403`):** Partner request with a valid API key attempting to call internal specialist `/partner/v1/agents/order-ops-specialist:streamQuery` is blocked by `JS-Validate-Agent`.
