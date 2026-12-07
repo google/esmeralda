@@ -29,6 +29,14 @@ from esmeralda.ops import runtime, testvm
 from esmeralda.ops.repo import OpsError
 
 
+@pytest.fixture
+def verify_root(tmp_path: Path) -> Path:
+    env_dir = tmp_path / "infrastructure/live/dev"
+    env_dir.mkdir(parents=True)
+    (env_dir / "env.yaml").write_text("locals {}\n", encoding="utf-8")
+    return tmp_path
+
+
 def _patch_non_query_steps(monkeypatch: pytest.MonkeyPatch, calls: dict[str, int]) -> None:
     def fake_gw(_root: Path, env: str, *, probe: str | None = None, timeout: float = 300.0) -> dict[str, Any]:
         calls["gateway"] = calls.get("gateway", 0) + 1
@@ -68,7 +76,7 @@ def test_verify_scenarios_registry_and_resolution():
         runtime.resolve_verify_scenarios("bogus")
 
 
-def test_verify_default_scenario_is_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_verify_default_scenario_is_store(verify_root: Path, monkeypatch: pytest.MonkeyPatch):
     calls: dict[str, int] = {}
     _patch_non_query_steps(monkeypatch, calls)
     queried: list[tuple[str, str, str | None]] = []
@@ -82,7 +90,7 @@ def test_verify_default_scenario_is_store(tmp_path: Path, monkeypatch: pytest.Mo
 
     monkeypatch.setattr(runtime, "query_agent", fake_query)
 
-    result = asyncio.run(runtime.verify(tmp_path, "dev"))
+    result = asyncio.run(runtime.verify(verify_root, "dev"))
     assert result["passed"] is True
     assert result["scenario"] == "store"
     assert calls == {"gateway": 1, "registry": 1, "catalog": 1}
@@ -107,7 +115,7 @@ def test_verify_default_scenario_is_store(tmp_path: Path, monkeypatch: pytest.Mo
     assert queried[2][2] is None
 
 
-def test_verify_store_scenario(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_verify_store_scenario(verify_root: Path, monkeypatch: pytest.MonkeyPatch):
     calls: dict[str, int] = {}
     _patch_non_query_steps(monkeypatch, calls)
     queried: list[tuple[str, str, str | None]] = []
@@ -121,7 +129,7 @@ def test_verify_store_scenario(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setattr(runtime, "query_agent", fake_query)
 
-    result = asyncio.run(runtime.verify(tmp_path, "dev", scenario="store"))
+    result = asyncio.run(runtime.verify(verify_root, "dev", scenario="store"))
     assert result["passed"] is True
     assert result["scenario"] == "store"
     assert calls == {"gateway": 1, "registry": 1, "catalog": 1}
@@ -147,7 +155,7 @@ def test_verify_store_scenario(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_verify_store_scenario_fails_when_a2a_context_does_not_recall_order(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    verify_root: Path, monkeypatch: pytest.MonkeyPatch
 ):
     calls: dict[str, int] = {}
     _patch_non_query_steps(monkeypatch, calls)
@@ -163,7 +171,7 @@ def test_verify_store_scenario_fails_when_a2a_context_does_not_recall_order(
 
     monkeypatch.setattr(runtime, "query_agent", fake_query)
 
-    result = asyncio.run(runtime.verify(tmp_path, "dev", scenario="store"))
+    result = asyncio.run(runtime.verify(verify_root, "dev", scenario="store"))
     assert result["passed"] is False
     assert result["queries"]["order-ops-specialist"]["passed"] is True
     assert result["queries"]["order-ops-specialist:context"]["passed"] is False
@@ -171,7 +179,7 @@ def test_verify_store_scenario_fails_when_a2a_context_does_not_recall_order(
 
 
 def test_verify_all_runs_shared_checks_once_and_queries_all_scenarios(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    verify_root: Path, monkeypatch: pytest.MonkeyPatch
 ):
     calls: dict[str, int] = {}
     _patch_non_query_steps(monkeypatch, calls)
@@ -186,7 +194,7 @@ def test_verify_all_runs_shared_checks_once_and_queries_all_scenarios(
 
     monkeypatch.setattr(runtime, "query_agent", fake_query)
 
-    result = asyncio.run(runtime.verify(tmp_path, "dev", scenario="all"))
+    result = asyncio.run(runtime.verify(verify_root, "dev", scenario="all"))
     assert result["passed"] is True
     assert result["scenario"] == "all"
     assert calls == {"gateway": 1, "registry": 1, "catalog": 1}
@@ -203,7 +211,7 @@ def test_verify_all_runs_shared_checks_once_and_queries_all_scenarios(
     assert queried[0] == ("order-ops-specialist", runtime.VERIFY_SCENARIOS["store"].message)
 
 
-def test_verify_explicit_message_overrides_scenario_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_verify_explicit_message_overrides_scenario_default(verify_root: Path, monkeypatch: pytest.MonkeyPatch):
     calls: dict[str, int] = {}
     _patch_non_query_steps(monkeypatch, calls)
     seen_messages: list[str] = []
@@ -216,7 +224,7 @@ def test_verify_explicit_message_overrides_scenario_default(tmp_path: Path, monk
 
     monkeypatch.setattr(runtime, "query_agent", fake_query)
 
-    result = asyncio.run(runtime.verify(tmp_path, "dev", scenario="store", message="Custom override prompt"))
+    result = asyncio.run(runtime.verify(verify_root, "dev", scenario="store", message="Custom override prompt"))
     assert result["passed"] is True
     assert seen_messages[0] == "Custom override prompt"
     assert seen_messages[2] == "Custom override prompt"

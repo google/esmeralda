@@ -536,6 +536,8 @@ def test_cli_verify_probe_and_skip_query(ops_checkout, monkeypatch, capsys):
     assert cli.main(["verify", "--env", "dev", "--probe", "knowledge-base", "--skip-query", "--json"]) == 0
     data = json.loads(capsys.readouterr().out)
     assert data["passed"] is True and data["gateway"]["ok"] == 1 and data["gateway"]["failed"] == 0
+    assert data["gateway_hops"]["entry_point"] == {"status": "passed", "hosts": data["gateway"]["hosts"]}
+    assert data["gateway_hops"]["egress"] == {"backend": "agent_gateway", "status": "not_checked"}
 
     # Without --probe, the broken route fails verify:
     assert cli.main(["verify", "--env", "dev", "--skip-query"]) == 1
@@ -549,6 +551,89 @@ def test_cli_verify_probe_and_skip_query(ops_checkout, monkeypatch, capsys):
     assert cli.main(["verify", "--env", "dev", "--skip-query", "--json"]) == 1
     fatal_data = json.loads(capsys.readouterr().out)
     assert "No test VM outputs in infrastructure/live/dev/layer-5-workloads/test-vm" in fatal_data["steps"][0]["detail"]
+
+
+@pytest.mark.parametrize(
+    "apigee_enabled, model, partner, expected_model, expected_partner",
+    [
+        (True, "apigee", "apigee", "apigee", "apigee"),
+        (True, "none", "apigee", "none", "apigee"),
+        (False, "apigee", "apigee", "none", "none"),
+    ],
+)
+def test_cli_verify_gateway_hops(
+    ops_checkout, monkeypatch, capsys, apigee_enabled, model, partner, expected_model, expected_partner
+):
+    env_file = ops_checkout / "infrastructure/live/dev/env.yaml"
+    env_file.write_text(
+        ENV_YAML.rsplit("}", 1)[0]
+        + f"""
+  # 📐 Gateway settings
+  governance = {{
+    apigee = {{ enabled = {str(apigee_enabled).lower()} }}
+    capabilities = {{
+      model_gateway = "{model}"
+      partner_access = "{partner}"
+    }}
+  }}
+}}
+""",
+        encoding="utf-8",
+    )
+    gw_out = (
+        "  ✅ legacy-dms.example.internal mcp id envoy HTTP 200\n"
+        "  ❌ specialist.example.internal a2a access direct HTTP 502\n"
+        "  ✅ legacy-dms.example.internal mcp declared foreign-cost-centre: HTTP 403\n"
+    )
+    monkeypatch.setattr(
+        runtime, "run_gateway_probes", lambda root, env, **_: subprocess.CompletedProcess([], 1, gw_out, "")
+    )
+    monkeypatch.setattr(runtime, "verify_registry_egress", lambda root, env: {"passed": True, "ok": 1, "failed": 0})
+    args = ["verify", "--env", "dev", "--skip-query", "--skip-catalog"]
+    assert cli.main([*args, "--json"]) == 1
+    data = json.loads(capsys.readouterr().out)
+    hosts = [
+        {
+            "host": "legacy-dms.example.internal",
+            "probe": "mcp",
+            "ok": True,
+            "http": 200,
+            "backend": "envoy",
+            "token": "id",
+        },
+        {
+            "host": "specialist.example.internal",
+            "probe": "a2a",
+            "ok": False,
+            "http": 502,
+            "backend": "direct",
+            "token": "access",
+        },
+    ]
+    assert data["gateway"]["hosts"] == hosts
+    assert data["gateway_hops"] == {
+        "entry_point": {"status": "failed", "hosts": hosts},
+        "egress": {"backend": "agent_gateway", "status": "passed"},
+        "model": {
+            "backend": expected_model,
+            "status": "configured" if expected_model == "apigee" else "disabled",
+        },
+        "partner": {
+            "backend": expected_partner,
+            "status": "configured" if expected_partner == "apigee" else "disabled",
+        },
+    }
+
+    assert cli.main(args) == 1
+    output = capsys.readouterr().out
+    assert "Entry point (failed)" in output
+    assert "legacy-dms.example.internal: envoy (id token, HTTP 200, passed)" in output
+    assert "specialist.example.internal: direct (access token, HTTP 502, failed)" in output
+    assert "Egress: Central Agent Gateway (passed)" in output
+    model_label = "Apigee (configured)" if expected_model == "apigee" else "none (disabled)"
+    partner_label = "Apigee (configured)" if expected_partner == "apigee" else "none (disabled)"
+    assert f"Model gateway: {model_label}" in output
+    assert f"Partner gateway: {partner_label}" in output
 
 
 def test_cli_verify_partner(ops_checkout, monkeypatch, capsys):
