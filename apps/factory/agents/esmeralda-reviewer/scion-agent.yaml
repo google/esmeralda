@@ -11,7 +11,10 @@ model: gemini-3.7-flash
 # max_model_calls, and overrides any inherited default).
 # - A review reads one diff and runs the offline suite once (make test and
 #   make test-guards take about 10 minutes), so it gets well under a builder's
-#   budget: 45m and 250 counted calls.
+#   model-call budget: 250 counted calls.
+# - max_duration is 60m, not 45m: reproducing red first on main, the mandatory
+#   checklist (probes, other callers, ruff) and the full suites overran 45m in
+#   practice and the review was cut off before it was posted.
 # - max_turns counts AfterAgent events; a single long task turn never triggers
 #   it, so it is off.
 # - max_model_calls is inflated about 2.5x today: sciontool counts every
@@ -19,7 +22,7 @@ model: gemini-3.7-flash
 #   (upstream issue pending). 250 counted calls is roughly 100 real requests.
 max_turns: 0
 max_model_calls: 250
-max_duration: "45m"
+max_duration: "60m"
 
 # Public upstream repository the linked issues are read from (read-only).
 # Override per project with a Hub env var of the same name.

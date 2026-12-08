@@ -1745,7 +1745,7 @@ def _parser() -> argparse.ArgumentParser:
         "start one run, debugging (logs, look, conversations, inspect), and confirmed prompt unblock (keys)",
     )
     # Literal copies of esmeralda.ops.factory defaults (not imported here: it pulls in httpx); a test pins them.
-    factory_defaults = {"base_url": "http://127.0.0.1:8787", "skill_version": "1.3.1"}
+    factory_defaults = {"base_url": "http://127.0.0.1:8787", "skill_version": "1.4.0"}
     factory_sub = factory_p.add_subparsers(dest="factory_cmd", required=True)
     f_bootstrap = factory_sub.add_parser(
         "bootstrap",

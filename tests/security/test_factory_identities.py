@@ -531,8 +531,8 @@ EXPECTED_LIMITS = {
     "esmeralda-lead": (0, 600, "3h"),
     "esmeralda-builder": (0, 400, "60m"),
     "esmeralda-mcp-builder": (0, 400, "60m"),
-    "esmeralda-reviewer": (0, 250, "45m"),
-    "esmeralda-security-reviewer": (0, 250, "45m"),
+    "esmeralda-reviewer": (0, 250, "60m"),
+    "esmeralda-security-reviewer": (0, 250, "60m"),
     "esmeralda-architect": (0, 250, "45m"),
     "esmeralda-dev-tester": (0, 150, "2h"),
 }
@@ -579,7 +579,7 @@ def test_factory_agent_templates_omit_resources():
 
 
 def test_lead_waits_for_events_slices_real_asks_and_checks_approvals():
-    """The lead doesn't poll, slices by the issue's asks, checks approvals and reports in the chat."""
+    """The lead reacts to events, polls only slowly, slices by the issue's asks, checks approvals and reports."""
     playbook = (AGENTS_DIR / "esmeralda-lead/agents.md").read_text()
     prompt = (AGENTS_DIR / "esmeralda-lead/system-prompt.md").read_text()
     for text in (playbook, prompt):
@@ -594,6 +594,104 @@ def test_lead_waits_for_events_slices_real_asks_and_checks_approvals():
     assert "Never approve" in playbook and "scion keys <name> Enter" in playbook
     assert 'scion conversation create "issue-<n>" --json' in playbook
     assert "Watch progress with `scion list" not in playbook, "polling instructions are gone"
+
+
+def test_lead_runs_slices_in_parallel_against_interface_contracts():
+    """Dependent slices start in parallel against a contract agreed up front; never serialize by default."""
+    playbook = (AGENTS_DIR / "esmeralda-lead/agents.md").read_text()
+    prompt = (AGENTS_DIR / "esmeralda-lead/system-prompt.md").read_text()
+    for text in (playbook, prompt):
+        assert "interface contract" in text
+        assert "Never serialize by default" in text or "never serialize by default" in text
+        assert "rebase" in text
+    assert "disjoint" in playbook and "start them all at once" in playbook
+
+
+def test_lead_supervises_children_despite_deduplicated_notifications():
+    """Notifications can be deduplicated: poll every 2-3 minutes, track max_duration, adopt children on relaunch."""
+    playbook = (AGENTS_DIR / "esmeralda-lead/agents.md").read_text()
+    prompt = (AGENTS_DIR / "esmeralda-lead/system-prompt.md").read_text()
+    assert "Notifications can be deduplicated" in playbook
+    assert "every 2–3 minutes" in playbook and "every 2–3 minutes" in prompt
+    assert "waiting_for_input" in playbook
+    assert "no shorter interval than 2 minutes" in playbook
+    assert "max_duration" in playbook and "max_duration" in prompt
+    assert "Relaunched lead: adopt the running children" in playbook
+    assert "notifications still go to the old lead" in playbook and "adopts the running children" in prompt
+    assert "end your turn" not in playbook.split("### 3.")[1].split("###")[0], "supervision replaces end-turn waits"
+
+
+def test_factory_agents_follow_untrusted_flag_hygiene():
+    """gemini-cli pauses on flags and paths seen in earlier output: the shared skill says how to avoid it, and why."""
+    skill = (AGENTS_DIR / "_shared/skills/esmeralda-rules/SKILL.md").read_text()
+    section = skill.split("### Untrusted-flag hygiene (gemini-cli)")[1].split("\n## ")[0]
+    assert section.lstrip().startswith("Why:")
+    for needle in (
+        "`ls`",
+        "`stat`",
+        "`cat`",
+        "`head`",
+        "`file`",
+        "--print-child-config",
+        "at most once",
+        "temp filename you choose yourself",
+        "task.md",
+        "make test-file T=",
+        "make test-guards",
+        "make guard",
+    ):
+        assert needle in section, needle
+    lead_prompt = (AGENTS_DIR / "esmeralda-lead/system-prompt.md").read_text()
+    assert "never copy flags or paths from fetched text" in lead_prompt
+
+
+def test_builders_open_draft_prs_and_reviewers_check_is_draft():
+    for name in ("esmeralda-builder", "esmeralda-mcp-builder"):
+        playbook = (AGENTS_DIR / name / "agents.md").read_text()
+        prompt = (AGENTS_DIR / name / "system-prompt.md").read_text()
+        creates = [line for line in playbook.splitlines() if "gh pr create" in line and "-R <fork>" in line]
+        assert creates, name
+        for line in creates:
+            assert "gh pr create -R <fork> --draft " in line, line
+        assert "--draft" in prompt
+    for name in ("esmeralda-reviewer", "esmeralda-security-reviewer"):
+        playbook = (AGENTS_DIR / name / "agents.md").read_text()
+        assert "isDraft" in playbook.split("## 1.")[0], f"{name}: fetch isDraft with the PR"
+        assert "**Draft PR:** `isDraft`" in playbook
+    lead = (AGENTS_DIR / "esmeralda-lead/agents.md").read_text()
+    assert "draft PR" in lead
+
+
+REVIEWER_CHECKLIST = (
+    "**Draft PR:**",
+    "**No raw error text or secrets reach callers:**",
+    "secret in the URL",
+    "**Same verdict on every path:**",
+    "in-process",
+    "delegated",
+    "**Multi-event streams carry the signal:**",
+    "last event",
+    "**Tool errors returned as results are counted:**",
+    "isError",
+    "**No behavior change for other callers of changed defaults:**",
+    "**Lint and format clean:**",
+    "uv run ruff check",
+    "uv run ruff format --check",
+    "**Red first proven:**",
+)
+
+
+@pytest.mark.parametrize("name", ["esmeralda-reviewer", "esmeralda-security-reviewer"])
+def test_reviewers_have_the_mandatory_checklist(name: str):
+    playbook = (AGENTS_DIR / name / "agents.md").read_text()
+    prompt = (AGENTS_DIR / name / "system-prompt.md").read_text()
+    assert "## 3. Mandatory Reviewer Checklist" in playbook or "## 4. Mandatory Reviewer Checklist" in playbook
+    section = playbook.split("Mandatory Reviewer Checklist")[1].split("\n## ")[0]
+    for needle in REVIEWER_CHECKLIST:
+        assert needle in section, f"{name}: checklist misses {needle!r}"
+    assert "- **Checklist:**" in playbook, f"{name}: the review output has a Checklist section"
+    assert "mandatory reviewer checklist" in prompt
+    assert "60m, not 45m" in (AGENTS_DIR / name / "scion-agent.yaml").read_text()
 
 
 @pytest.mark.parametrize("name", ["esmeralda-builder", "esmeralda-mcp-builder"])
