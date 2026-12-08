@@ -28,14 +28,6 @@ from esmeralda.ops import build, envfile, infra, repo, state
 from esmeralda.ops.repo import OpsError
 
 
-@pytest.fixture(autouse=True)
-def _isolate_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Never read the developer's real ~/.config/esmeralda/env or shell ESMERALDA_STATE_BUCKET."""
-    monkeypatch.setenv(envfile.ENV_FILE_VAR, str(tmp_path / "isolated-env"))
-    monkeypatch.delenv(repo.STATE_BUCKET_VAR, raising=False)
-    monkeypatch.delenv(repo.REPO_ENV_VAR, raising=False)
-
-
 def _tfstate(outputs: dict | None = None, resources: int = 1) -> dict:
     return {
         "version": 4,
