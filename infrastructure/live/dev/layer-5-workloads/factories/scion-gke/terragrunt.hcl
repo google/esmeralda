@@ -120,7 +120,9 @@ inputs = {
   image_registry_repository = local.release_repo ? dependency.cicd.outputs.release_repository_id : dependency.cicd.outputs.dev_repository_id
 
   # Stage 1 Hub VM behind Cloud Run IAP: broker IAP access + programmatic OAuth client binding.
-  hub_proxy_service_name    = try(dependency.scion_hub.outputs.proxy_service_name, "")
+  # Gated on the same condition as the dependency: a disabled dependency still returns its
+  # mock_outputs, which must never reach the IAM binding once the hub VM is retired.
+  hub_proxy_service_name    = try(local.scion.hub.vm.enabled, false) ? try(dependency.scion_hub.outputs.proxy_service_name, "") : ""
   broker_transport_mode     = try(local.gke.broker_transport_mode, "")
   broker_transport_audience = local.broker_iap_client_id
 }

@@ -27,8 +27,9 @@ Desired state, per team Scion project of the environment (``catalog/.resolved/<e
 * each of those service accounts registered and verified on the project, the project in ``assign``
   mode with the team's lead account as default, and ``defaultHarnessConfig``.
 
-The hub URL, VM and factory project come from Terraform outputs (``factories/scion-hub``,
-``layer-1-projects``), never from the repository. ``sync`` is idempotent: it changes only what
+The hub URL, VM and factory project come from Terraform outputs (``factories/scion-hub-gke`` when
+the GKE Hub is enabled, else ``factories/scion-hub``; ``layer-1-projects``), never from the
+repository. ``sync`` is idempotent: it changes only what
 ``status`` reports as drift, and never starts agents; ``start`` starts exactly one run.
 """
 
@@ -186,8 +187,11 @@ class Context:
 
 
 def _select_hub_unit(integ: dict[str, Any]) -> str:
-    """Use ``factories/scion-hub-gke`` once ``hub.gke.enabled`` is true and ``hub.vm.enabled`` is false."""
-    if bool(integ.get("scion_hub_gke")) and not bool(integ.get("scion_hub_vm")):
+    """``factories/scion-hub-gke`` whenever the GKE Hub is enabled (``gke.enabled`` and
+    ``hub.gke.enabled``, its unit's exclude condition), also while ``hub.vm.enabled`` keeps the VM as a
+    stopped fallback: the broker's ``hub_endpoint`` (``factories/scion-gke-k8s``) and the reconcile job
+    (``factories/scion-reconcile``) follow the same rule. Otherwise the hub VM (``factories/scion-hub``)."""
+    if bool(integ.get("scion_gke")) and bool(integ.get("scion_hub_gke")):
         return HUB_GKE_UNIT
     return HUB_UNIT
 

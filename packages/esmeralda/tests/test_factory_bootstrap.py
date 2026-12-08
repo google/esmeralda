@@ -848,8 +848,8 @@ def test_integrations_block_parses_gke_and_reconcile(root: Path):
     assert integ["scion_hub_gke"] is False
 
 
-def test_load_context_selects_hub_gke_when_vm_disabled(tmp_path: Path):
-    """hub.gke.enabled=true with hub.vm.enabled=false selects factories/scion-hub-gke outputs."""
+def test_load_context_selects_hub_gke_whenever_enabled(tmp_path: Path):
+    """hub.gke.enabled (with gke.enabled) selects factories/scion-hub-gke outputs, also during dual-run."""
     env_dir = tmp_path / "infrastructure/live/dev"
     env_dir.mkdir(parents=True)
     for unit, outputs in (
@@ -899,7 +899,7 @@ def test_load_context_selects_hub_gke_when_vm_disabled(tmp_path: Path):
             "}\n"
         )
 
-    # Default (VM only) and Stage 2 coexistence (both enabled) stay on factories/scion-hub.
+    # Default (VM only) stays on factories/scion-hub.
     _write_env(vm_on=True, gke_hub_on=False)
     ctx_vm = factory.load_context(tmp_path, "dev")
     assert ctx_vm.hub_unit == factory.HUB_UNIT
@@ -908,11 +908,15 @@ def test_load_context_selects_hub_gke_when_vm_disabled(tmp_path: Path):
     assert ctx_vm.gke_enabled is True
     assert infra.unit_enabled(tmp_path, "dev", factory.HUB_GKE_UNIT) is False
 
+    # Dual-run (both enabled, VM kept as a stopped fallback) prefers the GKE Hub, like the broker's
+    # hub_endpoint in factories/scion-gke-k8s: no --hub-url / ESMERALDA_FACTORY_HUB_SA override needed.
     _write_env(vm_on=True, gke_hub_on=True)
     ctx_coexist = factory.load_context(tmp_path, "dev")
-    assert ctx_coexist.hub_unit == factory.HUB_UNIT
-    assert ctx_coexist.hub_url == "https://vm-hub.example.run.app"
+    assert ctx_coexist.hub_unit == factory.HUB_GKE_UNIT
+    assert ctx_coexist.hub_url == "https://gke-hub.example.run.app"
+    assert ctx_coexist.factory_admin_sa == f"scion-hub-gke-admin@{FACTORY_PROJECT}.iam.gserviceaccount.com"
     assert infra.unit_enabled(tmp_path, "dev", factory.HUB_GKE_UNIT) is True
+    assert infra.unit_enabled(tmp_path, "dev", factory.HUB_UNIT) is True
 
     # Cutover complete (hub.gke=true, hub.vm=false) selects factories/scion-hub-gke.
     _write_env(vm_on=False, gke_hub_on=True)
@@ -921,10 +925,13 @@ def test_load_context_selects_hub_gke_when_vm_disabled(tmp_path: Path):
     assert ctx_gke.hub_url == "https://gke-hub.example.run.app"
     assert ctx_gke.factory_admin_sa == f"scion-hub-gke-admin@{FACTORY_PROJECT}.iam.gserviceaccount.com"
     assert ctx_gke.gke_enabled is True
+    assert infra.unit_enabled(tmp_path, "dev", factory.HUB_UNIT) is False
 
-    # unit_enabled requires scion.gke.enabled too (matching terragrunt.hcl exclude block).
-    _write_env(vm_on=False, gke_hub_on=True, gke_cluster_on=False)
+    # hub.gke.enabled without the cluster (gke.enabled = false): the GKE Hub unit is excluded, so the
+    # CLI stays on the VM (matching terragrunt.hcl exclude block).
+    _write_env(vm_on=True, gke_hub_on=True, gke_cluster_on=False)
     assert infra.unit_enabled(tmp_path, "dev", factory.HUB_GKE_UNIT) is False
+    assert factory.load_context(tmp_path, "dev").hub_unit == factory.HUB_UNIT
 
 
 # ------------------------------------------------------------------------------------------

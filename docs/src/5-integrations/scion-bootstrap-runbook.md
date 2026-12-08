@@ -308,7 +308,7 @@ gcloud compute ssh scion-hub-<hub-name> --zone=<zone> --project=<factory-project
 
 ### 5.7 Daily run reconciliation (`factories/scion-reconcile`)
 
-When `integrations.scion.reconcile.enabled = true`, `layer-5-workloads/factories/scion-reconcile` creates the daily Cloud Run job `esmeralda-factory-reconcile-<env>`, its Cloud Scheduler trigger, its least-privilege service account (`sa-factory-reconcile-<env>@<governance-project-id>.iam.gserviceaccount.com`), and two log-match alert policies on layer-4's notification channels (discrepancies and failures).
+When `integrations.scion.reconcile.enabled = true`, `layer-5-workloads/factories/scion-reconcile` creates the daily Cloud Run job `esmeralda-factory-reconcile-<env>`, its Cloud Scheduler trigger, its least-privilege service account (`sa-factory-reconcile-<env>@<governance-project-id>.iam.gserviceaccount.com`), and two log-match alert policies on layer-4's notification channels (discrepancies and failures). The job targets the Scion Hub on GKE (`factories/scion-hub-gke`) whenever `gke.enabled` and `hub.gke.enabled` are on, also while `hub.vm.enabled` keeps the VM as a stopped fallback, and the hub VM (`factories/scion-hub`) otherwise.
 
 Because Scion has no declarative role-binding config, one hub step is manual per environment:
 

@@ -406,3 +406,15 @@ def test_live_scion_gke_units_and_env_yaml_wiring_have_dev_prd_parity():
     assert prd["cluster_location"] == "us-central1"
     assert prd["deletion_protection"] is True
 
+
+
+@pytest.mark.parametrize("env", ("dev", "prd"))
+def test_broker_hub_iap_access_is_gated_on_the_hub_vm(env: str):
+    """A disabled Terragrunt dependency still returns its mock_outputs: the broker's IAP binding on the
+    hub VM proxy must follow hub.vm.enabled, never the mock name, once the VM is retired."""
+    code = _strip_comments((LIVE / env / "layer-5-workloads/factories/scion-gke/terragrunt.hcl").read_text())
+    assert "enabled     = local.enabled && try(local.scion.hub.vm.enabled, false)" in code
+    assert (
+        'hub_proxy_service_name    = try(local.scion.hub.vm.enabled, false) ? '
+        'try(dependency.scion_hub.outputs.proxy_service_name, "") : ""'
+    ) in code

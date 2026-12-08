@@ -397,6 +397,42 @@ locals {
     assert repo.integrations_block(checkout, "dev") == {}
     assert infra.unit_enabled(checkout, "dev", unit) is False
 
+
+def test_factory_reconcile_unit_follows_either_hub(checkout):
+    """factories/scion-reconcile needs scion + reconcile and a Terraform-managed hub: the GKE Hub
+    (gke.enabled + hub.gke.enabled) or the hub VM (runtime vm + hub.vm.enabled), like its exclude block."""
+    env_yaml = checkout / "infrastructure/live/dev/env.yaml"
+    unit = "layer-5-workloads/factories/scion-reconcile"
+    block = """
+locals {
+  integrations = {
+    enabled = ["scion"]
+    scion = {
+      runtime = "vm"
+      hub = {
+        vm  = { enabled = %s }
+        gke = { enabled = %s }
+      }
+      reconcile = { enabled = %s }
+      gke = { enabled = %s }
+    }
+  }
+}
+"""
+    cases = [
+        (("true", "false", "true", "false"), True),  # VM hub only
+        (("false", "true", "true", "true"), True),  # GKE Hub only (VM retired)
+        (("true", "true", "true", "true"), True),  # dual-run
+        (("false", "true", "true", "false"), False),  # hub.gke without the cluster
+        (("false", "false", "true", "true"), False),  # no hub
+        (("false", "true", "false", "true"), False),  # reconcile off
+    ]
+    for args, expected in cases:
+        env_yaml.write_text(ENV_YAML + block % args)
+        assert infra.unit_enabled(checkout, "dev", unit) is expected, args
+    env_yaml.write_text(ENV_YAML)
+    assert infra.unit_enabled(checkout, "dev", unit) is False
+
 # ---- Apigee capability units vs the real repository ----------------------------------------
 
 _REAL_LIVE = REPO_ROOT / "infrastructure" / "live"
