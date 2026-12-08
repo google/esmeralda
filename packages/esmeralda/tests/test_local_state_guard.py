@@ -27,7 +27,7 @@ from pathlib import Path
 import pytest
 
 from esmeralda import cli
-from esmeralda.ops import build, deploy, envfile, infra, repo, state
+from esmeralda.ops import build, deploy, infra, repo, state
 
 BUCKET = "demo-cicd-tfstate"
 MIGRATE = f"esmeralda state migrate --bucket {BUCKET} --write-env"
@@ -48,9 +48,7 @@ locals {
 
 
 @pytest.fixture(autouse=True)
-def _isolate_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(envfile.ENV_FILE_VAR, str(tmp_path / "isolated-env"))
-    monkeypatch.delenv(repo.STATE_BUCKET_VAR, raising=False)
+def _no_cicd_dir(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(build.CICD_DIR_ENV, raising=False)
 
 

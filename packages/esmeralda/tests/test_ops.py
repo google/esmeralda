@@ -35,12 +35,6 @@ from esmeralda.ops.repo import OpsError
 ENGINE = "projects/demo-cx/locations/us-central1/reasoningEngines/123"
 
 
-@pytest.fixture(autouse=True)
-def _no_user_env_file(tmp_path, monkeypatch):
-    """Never read the developer's real ~/.config/esmeralda/env in tests."""
-    monkeypatch.setenv(envfile.ENV_FILE_VAR, str(tmp_path / "no-such-env-file"))
-
-
 # ------------------------------------------------------------------------------------------
 # user-local env file
 # ------------------------------------------------------------------------------------------

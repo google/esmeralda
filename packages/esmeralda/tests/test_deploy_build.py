@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 
 from esmeralda import cli
-from esmeralda.ops import build, deploy, envfile, infra, release, repo
+from esmeralda.ops import build, deploy, infra, release, repo
 from esmeralda.ops import release_manifest as rm
 from esmeralda.ops.repo import OpsError
 
@@ -86,8 +86,7 @@ CICD_OUTPUTS = {
 
 
 @pytest.fixture(autouse=True)
-def _no_user_env_file(tmp_path, monkeypatch):
-    monkeypatch.setenv(envfile.ENV_FILE_VAR, str(tmp_path / "no-such-env-file"))
+def _no_build_overrides(monkeypatch):
     monkeypatch.delenv(build.CICD_DIR_ENV, raising=False)
     monkeypatch.delenv("BUILD_TAG", raising=False)
 
