@@ -74,7 +74,14 @@ def test_verify_default_scenario_is_store(tmp_path: Path, monkeypatch: pytest.Mo
     queried: list[tuple[str, str, str | None]] = []
 
     async def fake_query(
-        _root: Path, env: str, agent: str, message: str, *, timeout: float = 300.0, session: str | None = None
+        _root: Path,
+        env: str,
+        agent: str,
+        message: str,
+        *,
+        timeout: float = 300.0,
+        session: str | None = None,
+        **_kw: Any,
     ) -> dict[str, Any]:
         queried.append((agent, message, session))
         answer = "Order ORD-2026-4102 is eligible for an auto-approved refund."
@@ -113,7 +120,14 @@ def test_verify_store_scenario(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     queried: list[tuple[str, str, str | None]] = []
 
     async def fake_query(
-        _root: Path, env: str, agent: str, message: str, *, timeout: float = 300.0, session: str | None = None
+        _root: Path,
+        env: str,
+        agent: str,
+        message: str,
+        *,
+        timeout: float = 300.0,
+        session: str | None = None,
+        **_kw: Any,
     ) -> dict[str, Any]:
         queried.append((agent, message, session))
         answer = "Order ORD-2026-4102 is eligible for an auto-approved refund."
@@ -153,7 +167,14 @@ def test_verify_store_scenario_fails_when_a2a_context_does_not_recall_order(
     _patch_non_query_steps(monkeypatch, calls)
 
     async def fake_query(
-        _root: Path, env: str, agent: str, message: str, *, timeout: float = 300.0, session: str | None = None
+        _root: Path,
+        env: str,
+        agent: str,
+        message: str,
+        *,
+        timeout: float = 300.0,
+        session: str | None = None,
+        **_kw: Any,
     ) -> dict[str, Any]:
         if "Without me repeating it" in message:
             answer = "I have no prior order in memory."
@@ -178,7 +199,14 @@ def test_verify_all_runs_shared_checks_once_and_queries_all_scenarios(
     queried: list[tuple[str, str]] = []
 
     async def fake_query(
-        _root: Path, env: str, agent: str, message: str, *, timeout: float = 300.0, session: str | None = None
+        _root: Path,
+        env: str,
+        agent: str,
+        message: str,
+        *,
+        timeout: float = 300.0,
+        session: str | None = None,
+        **_kw: Any,
     ) -> dict[str, Any]:
         queried.append((agent, message))
         answer = "Order ORD-2026-4102 eligible."
@@ -209,7 +237,14 @@ def test_verify_explicit_message_overrides_scenario_default(tmp_path: Path, monk
     seen_messages: list[str] = []
 
     async def fake_query(
-        _root: Path, env: str, agent: str, message: str, *, timeout: float = 300.0, session: str | None = None
+        _root: Path,
+        env: str,
+        agent: str,
+        message: str,
+        *,
+        timeout: float = 300.0,
+        session: str | None = None,
+        **_kw: Any,
     ) -> dict[str, Any]:
         seen_messages.append(message)
         return {"env": env, "agent": agent, "passed": True, "answer": "Custom response.", "seconds": 0.1}
