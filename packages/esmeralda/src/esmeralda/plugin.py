@@ -25,6 +25,8 @@ Per invocation it:
 * emits ``esmeralda.usage`` records (``contracts/usage-event.schema.json``): one ``llm.call`` per
   model response (token usage incl. cached and reasoning tokens), one ``tool.call`` per tool call
   (status, duration), and one ``agent.invocation`` per run (latency, token roll-up);
+* captures toolset load failures and tool errors per invocation and attaches them as structured
+  metadata (``esmeralda.failed_toolsets``, ``esmeralda.tool_errors``) to events;
 * while Layer 4 still keys on them, also emits the legacy ``genai_token_consumption`` and
   ``mcp_tool_execution`` events (``ESMERALDA_LEGACY_TELEMETRY_EVENTS=false`` turns them off).
 
@@ -38,8 +40,10 @@ Telemetry never breaks a request: failures are logged and the run continues.
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import os
+import re
 import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -49,14 +53,89 @@ from urllib.parse import urlsplit
 from google.adk.plugins.base_plugin import BasePlugin
 
 from esmeralda import attribution, context, lifecycle, usage, user_credential
+from esmeralda.report import is_tool_error
 from esmeralda.telemetry import TelemetryEmitter
 
 logger = logging.getLogger(__name__)
 
 # Bounds the per-invocation bookkeeping if a run never reaches after_run (interrupted or aborted).
 _MAX_TRACKED = 1024
+_MAX_METADATA_ENTRIES = 32
 
 LEGACY_EVENTS_ENV = "ESMERALDA_LEGACY_TELEMETRY_EVENTS"
+
+_TOOLSET_FAILURE_RE = re.compile(
+    r"^Agent (?P<agent>\S+) will run without the tools from toolset (?P<cls>\S+?)"
+    r"(?: \(prefix '(?P<prefix>[^']+)'\))?, which failed to load:\s*(?P<reason>.*)$",
+    re.DOTALL,
+)
+_LLM_AGENT_LOGGERS = (
+    "google_adk.google.adk.agents.llm_agent",
+    "google.adk.agents.llm_agent",
+)
+
+_current_toolset_failures: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar(
+    "_current_toolset_failures", default=None
+)
+_current_tool_errors: contextvars.ContextVar[dict[str, int] | None] = contextvars.ContextVar(
+    "_current_tool_errors", default=None
+)
+
+
+def _clean_toolset_reason(exc: Any) -> str:
+    if isinstance(exc, BaseException):
+        return type(exc).__name__
+    text = str(exc).strip()
+    if not text:
+        return "failed to load"
+    if m := re.match(r"^([A-Za-z_][A-Za-z0-9_]*(?:Error|Exception))(?::\s*.*)?$", text):
+        return m.group(1)
+    # Remove query parameters from any URLs (e.g. ?api_key=... or ?token=...)
+    text = re.sub(r"(https?://[^\s?#]+)\?[^\s)]*", r"\1", text)
+    # Remove any sensitive userinfo (user:pass@host), preserving scheme
+    text = re.sub(r"(https?://)[^/@\s]+@", r"\1", text)
+    text = user_credential.redact(text)
+    text = " ".join(text.split())
+    return text[:200] if len(text) > 200 else text
+
+
+def _parse_toolset_failure(record: logging.LogRecord) -> tuple[str, str, str] | None:
+    args = record.args
+    if isinstance(args, tuple) and len(args) >= 4 and "will run without the tools from toolset" in str(record.msg):
+        agent, cls_name, prefix_part, exc = args[0], args[1], str(args[2]), args[3]
+        prefix = prefix_part[len(" (prefix ") : -1].strip("'\"") if prefix_part.startswith(" (prefix ") else ""
+        if isinstance(exc, BaseException):
+            raw_reason = f"{type(exc).__name__}: {exc}"
+        else:
+            raw_reason = str(exc).strip()
+        return str(agent), prefix or str(cls_name), raw_reason
+
+    match = _TOOLSET_FAILURE_RE.match(record.getMessage())
+    if match is None:
+        return None
+    name = match.group("prefix") or match.group("cls")
+    reason = match.group("reason").strip()
+    return match.group("agent"), name, reason
+
+
+class _PluginToolsetFailureFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        parsed = _parse_toolset_failure(record)
+        if parsed is not None:
+            _agent, toolset_name, raw_reason = parsed
+            reason = _clean_toolset_reason(raw_reason)
+            current = _current_toolset_failures.get()
+            if current is not None and toolset_name not in current and len(current) < _MAX_METADATA_ENTRIES:
+                current[toolset_name] = reason
+        return True
+
+
+# Register the logging filter on ADK LLM agent loggers at import time so toolset
+# load failures occurring during agent initialization or invocation are captured
+# in the active ContextVar for telemetry propagation without modifying ADK internals.
+_PLUGIN_TOOLSET_FILTER = _PluginToolsetFailureFilter()
+for _logger_name in _LLM_AGENT_LOGGERS:
+    logging.getLogger(_logger_name).addFilter(_PLUGIN_TOOLSET_FILTER)
 
 
 @dataclass
@@ -91,6 +170,9 @@ class EsmeraldaTelemetryPlugin(BasePlugin):
             legacy_events = os.environ.get(LEGACY_EVENTS_ENV, "true").strip().lower() not in {"0", "false", "no", "off"}
         self._legacy_events = legacy_events
         self._baggage_tokens: OrderedDict[str, object] = OrderedDict()
+        self._context_tokens: OrderedDict[str, tuple[contextvars.Token | None, contextvars.Token | None]] = (
+            OrderedDict()
+        )
         self._tool_starts: OrderedDict[str, float] = OrderedDict()
         self._model_starts: OrderedDict[str, tuple[float, str | None]] = OrderedDict()
         self._runs: OrderedDict[str, _Run] = OrderedDict()
@@ -107,23 +189,64 @@ class EsmeraldaTelemetryPlugin(BasePlugin):
 
     async def before_run_callback(self, *, invocation_context: Any) -> None:
         lifecycle.finalize(self._finalize_steps)
+        inv_id = getattr(invocation_context, "invocation_id", None)
+        # Set each collector only if it is unset in this context, and remember the tokens so only
+        # the run that set them resets them. A nested run (AgentTool) shares its parent's
+        # collectors; an independent request starts from a context where they are unset.
+        tf_token = _current_toolset_failures.set({}) if _current_toolset_failures.get() is None else None
+        te_token = _current_tool_errors.set({}) if _current_tool_errors.get() is None else None
+        if (tf_token is not None or te_token is not None) and inv_id is not None:
+            _remember(self._context_tokens, inv_id, (tf_token, te_token))
+
         caller = context.from_invocation(invocation_context)
-        if caller:
-            _remember(self._baggage_tokens, invocation_context.invocation_id, context.attach_baggage(caller))
+        if caller and inv_id is not None:
+            _remember(self._baggage_tokens, inv_id, context.attach_baggage(caller))
         try:
             agent = getattr(invocation_context, "agent", None)
-            _remember(
-                self._runs,
-                invocation_context.invocation_id,
-                _Run(
-                    started=time.monotonic(),
-                    caller=_caller(caller),
-                    agent_name=str(getattr(agent, "name", None) or self.agent_name),
-                    conversation_id=_session_id(invocation_context, default=None),
-                ),
-            )
+            if inv_id is not None:
+                _remember(
+                    self._runs,
+                    inv_id,
+                    _Run(
+                        started=time.monotonic(),
+                        caller=_caller(caller),
+                        agent_name=str(getattr(agent, "name", None) or self.agent_name),
+                        conversation_id=_session_id(invocation_context, default=None),
+                    ),
+                )
         except Exception:
             logger.exception("Failed to start invocation telemetry")
+        return None
+
+    async def on_event_callback(self, *, invocation_context: Any, event: Any) -> Any:
+        try:
+            failures = _current_toolset_failures.get()
+            errors = _current_tool_errors.get()
+
+            is_final = False
+            if hasattr(event, "is_final_response") and callable(event.is_final_response):
+                try:
+                    is_final = bool(event.is_final_response())
+                except Exception:
+                    pass
+            is_non_partial = not getattr(event, "partial", False)
+
+            if is_final or is_non_partial:
+                if failures or errors:
+                    if getattr(event, "custom_metadata", None) is None:
+                        event.custom_metadata = {}
+                    if failures:
+                        if "esmeralda.failed_toolsets" not in event.custom_metadata:
+                            event.custom_metadata["esmeralda.failed_toolsets"] = dict(failures)
+                        elif isinstance(event.custom_metadata["esmeralda.failed_toolsets"], dict):
+                            event.custom_metadata["esmeralda.failed_toolsets"].update(failures)
+                    if errors:
+                        if "esmeralda.tool_errors" not in event.custom_metadata:
+                            event.custom_metadata["esmeralda.tool_errors"] = dict(errors)
+                        elif isinstance(event.custom_metadata["esmeralda.tool_errors"], dict):
+                            event.custom_metadata["esmeralda.tool_errors"].update(errors)
+        except Exception:
+            logger.exception("Failed to attach metadata to event")
         return None
 
     async def after_run_callback(self, *, invocation_context: Any) -> None:
@@ -146,7 +269,13 @@ class EsmeraldaTelemetryPlugin(BasePlugin):
         except Exception:
             logger.exception("Failed to emit invocation telemetry")
         finally:
-            context.detach_baggage(self._baggage_tokens.pop(invocation_context.invocation_id, None))
+            inv_id = getattr(invocation_context, "invocation_id", None)
+            tokens = self._context_tokens.pop(inv_id, None) if inv_id is not None else None
+            if tokens is not None:
+                tf_tok, te_tok = tokens
+                _reset(_current_toolset_failures, tf_tok)
+                _reset(_current_tool_errors, te_tok)
+            context.detach_baggage(self._baggage_tokens.pop(inv_id, None) if inv_id is not None else None)
 
     # ---- tools ----------------------------------------------------------------------------
 
@@ -157,12 +286,32 @@ class EsmeraldaTelemetryPlugin(BasePlugin):
     async def after_tool_callback(
         self, *, tool: Any, tool_args: dict[str, Any], tool_context: Any, result: Any
     ) -> None:
-        self._emit_tool(tool, tool_context, status="SUCCESS")
+        try:
+            tool_name = str(getattr(tool, "name", "unknown_tool"))
+            if is_tool_error(result):
+                current = _current_tool_errors.get()
+                if current is not None:
+                    if tool_name in current:
+                        current[tool_name] += 1
+                    elif len(current) < _MAX_METADATA_ENTRIES:
+                        current[tool_name] = 1
+                self._emit_tool(tool, tool_context, status="ERROR")
+            else:
+                self._emit_tool(tool, tool_context, status="SUCCESS")
+        except Exception:
+            logger.exception("Failed to record tool result telemetry")
         return None
 
     async def on_tool_error_callback(
         self, *, tool: Any, tool_args: dict[str, Any], tool_context: Any, error: Exception
     ) -> None:
+        tool_name = str(getattr(tool, "name", "unknown_tool"))
+        current = _current_tool_errors.get()
+        if current is not None:
+            if tool_name in current:
+                current[tool_name] += 1
+            elif len(current) < _MAX_METADATA_ENTRIES:
+                current[tool_name] = 1
         self._emit_tool(tool, tool_context, status="ERROR", error=error)
         return None
 
@@ -320,6 +469,17 @@ def _remember(store: OrderedDict, key: str, value: Any) -> None:
     store[key] = value
     while len(store) > _MAX_TRACKED:
         store.popitem(last=False)
+
+
+def _reset(var: contextvars.ContextVar, token: contextvars.Token | None) -> None:
+    """Resets a per-invocation collector. If ADK ever ran ``after_run`` in a different context
+    than ``before_run``, ``reset`` would raise; clear the value instead of breaking the request."""
+    if token is None:
+        return
+    try:
+        var.reset(token)
+    except (ValueError, RuntimeError):
+        var.set(None)
 
 
 def _secrets(ctx: Any) -> tuple[str, ...]:

@@ -42,19 +42,11 @@ from typing import Any
 
 from esmeralda import auth, context, user_credential
 from esmeralda.config import AgentConfig
+from esmeralda.plugin import _LLM_AGENT_LOGGERS, _parse_toolset_failure
 from esmeralda.report import Report
 
 _ENGINE = re.compile(r"^projects/[^/]+/locations/(?P<location>[^/]+)/reasoningEngines/[^/]+$")
 _CLOUD_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
-_TOOLSET_FAILURE_RE = re.compile(
-    r"^Agent (?P<agent>\S+) will run without the tools from toolset (?P<cls>\S+?)"
-    r"(?: \(prefix '(?P<prefix>[^']+)'\))?, which failed to load:\s*(?P<reason>.*)$",
-    re.DOTALL,
-)
-_LLM_AGENT_LOGGERS = (
-    "google_adk.google.adk.agents.llm_agent",
-    "google.adk.agents.llm_agent",
-)
 _MCP_TOOLSET_LOGGERS = (
     "google_adk.google.adk.tools.mcp_tool.mcp_toolset",
     "google.adk.tools.mcp_tool.mcp_toolset",
@@ -63,23 +55,6 @@ _SESSION_CONTEXT_LOGGERS = (
     "google_adk.google.adk.tools.mcp_tool.session_context",
     "google.adk.tools.mcp_tool.session_context",
 )
-
-
-def _parse_toolset_failure(record: logging.LogRecord) -> tuple[str, str, str] | None:
-    """Extracts ``(agent, toolset_name, reason)`` from ADK's toolset load error log, if matched."""
-    args = record.args
-    if isinstance(args, tuple) and len(args) >= 4 and "will run without the tools from toolset" in str(record.msg):
-        agent, cls_name, prefix_part, exc = args[0], args[1], str(args[2]), args[3]
-        prefix = prefix_part[len(" (prefix ") : -1].strip("'\"") if prefix_part.startswith(" (prefix ") else ""
-        reason = str(exc).strip() or (type(exc).__name__ if isinstance(exc, BaseException) else str(cls_name))
-        return str(agent), prefix or str(cls_name), reason
-
-    match = _TOOLSET_FAILURE_RE.match(record.getMessage())
-    if match is None:
-        return None
-    name = match.group("prefix") or match.group("cls")
-    reason = match.group("reason").strip() or match.group("cls")
-    return match.group("agent"), name, reason
 
 
 class _ToolsetFailureFilter(logging.Filter):
@@ -348,9 +323,7 @@ async def query_a2a_http(base_url: str, query: Query, report: Report, headers: d
         )
         report.section("📡 Events")
         task = None
-        async for item in client.send_message(
-            message, request_metadata=query.request_metadata()
-        ):
+        async for item in client.send_message(message, request_metadata=query.request_metadata()):
             if isinstance(item, tuple):
                 task = item[0]
             elif isinstance(item, Task):
