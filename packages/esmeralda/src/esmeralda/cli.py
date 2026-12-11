@@ -50,8 +50,8 @@ Repository & platform operations (backed by ``esmeralda.ops``):
 * ``esmeralda state migrate [--bucket <name>] [--env all|shared|dev|prd] [--dry-run] [--yes] [--write-env]
   [--backup-dir <dir>] [--json]``
 * ``esmeralda catalog resolve [--env <env>|all] [--format json|hcl|terraform] [--write | --check]``
-* ``esmeralda catalog show [--env <env>] [--target <name>] [--caller <name>] [--provenance] [--inventory]
-  [--format table|tree] [--legend | --no-legend] [--json]``
+* ``esmeralda catalog show [--env <env>] [--target <name>] [--caller <name>] [--issues <kind>]
+  [--wide-open-threshold N] [--provenance] [--inventory] [--format table|tree] [--legend | --no-legend] [--json]``
 * ``esmeralda catalog sources [--env <env>] [--json]``
 * ``esmeralda catalog fetch --source <name>|all [--env <env>] [--dry-run] [--json]``
 * ``esmeralda catalog diff [--env <env>] [--live] [--json]``
@@ -702,6 +702,20 @@ def _catalog(args: argparse.Namespace) -> int:
                 ingress = repo.gateways_block(root, envs[0])
             except (OpsError, OSError):
                 ingress = {}
+            if args.issues:
+                from esmeralda.catalog.format import format_findings
+
+                found = catalog.findings(
+                    resolved,
+                    ingress=ingress,
+                    wide_open_threshold=args.wide_open_threshold,
+                )
+                filtered = found if args.issues == "all" else [f for f in found if f["kind"] == args.issues]
+                if args.json:
+                    print(json.dumps({"env": resolved.env, "issue": args.issues, "findings": filtered}, indent=2))
+                else:
+                    print(format_findings(filtered, env=resolved.env, issue=args.issues))
+                return 0
             data = catalog.show(resolved, target=args.target, caller=args.caller, ingress=ingress,
                                 provenance=args.provenance)
             if args.json:
@@ -1701,6 +1715,17 @@ def _parser() -> argparse.ArgumentParser:
     )
     show_p.add_argument("--target", help="only this target")
     show_p.add_argument("--caller", help="only what this caller can call")
+    show_p.add_argument(
+        "--issues",
+        choices=["not-enforced", "unused", "wide-open", "unattributed", "route-mismatch", "example", "all"],
+        help="list catalog governance findings of this kind (or 'all')",
+    )
+    show_p.add_argument(
+        "--wide-open-threshold",
+        type=int,
+        default=50,
+        help="caller count above which a target is flagged as wide-open (default: 50)",
+    )
     show_p.add_argument("--provenance", action="store_true",
                         help="also show where each entry and external field came from (and the teams with their "
                         "projects)")
