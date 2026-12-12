@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+install -d -m 0755 /etc/esmeralda/entrypoint-probe /usr/local/lib/esmeralda
+cat > /usr/local/lib/esmeralda/entrypoint_probe.py <<'PROBE'
+${script}
+PROBE
+cat > /etc/esmeralda/entrypoint-probe/config.json <<'CONFIG'
+${config}
+CONFIG
+cat > /etc/esmeralda/entrypoint-probe/ca.pem <<'CA'
+${ca_pem}
+CA
+chmod 0644 /usr/local/lib/esmeralda/entrypoint_probe.py /etc/esmeralda/entrypoint-probe/config.json /etc/esmeralda/entrypoint-probe/ca.pem
+
+cat > /etc/systemd/system/esmeralda-entrypoint-probe.service <<'UNIT'
+[Unit]
+Description=Check the Esmeralda private entry point
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=yes
+TimeoutStartSec=45s
+ExecStart=/usr/bin/python3 /usr/local/lib/esmeralda/entrypoint_probe.py /etc/esmeralda/entrypoint-probe/config.json /etc/esmeralda/entrypoint-probe/ca.pem
+UNIT
+
+cat > /etc/systemd/system/esmeralda-entrypoint-probe.timer <<'UNIT'
+[Unit]
+Description=Check the Esmeralda private entry point every minute
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
+UNIT
+
+systemctl daemon-reload
+systemctl enable --now esmeralda-entrypoint-probe.timer

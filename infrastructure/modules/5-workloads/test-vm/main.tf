@@ -24,6 +24,16 @@ resource "google_compute_instance" "test_vm" {
 
   metadata = {
     enable-oslogin = "TRUE"
+    startup-script = templatefile("${path.module}/install-entrypoint-probe.sh.tftpl", {
+      script = file("${path.module}/entrypoint_probe.py")
+      config = jsonencode({
+        hostnames   = [var.entrypoint_domain, "entrypoint-probe.${var.entrypoint_domain}"]
+        expected_ip = var.entrypoint_address
+        project_id  = var.project_id
+        metric_type = google_monitoring_metric_descriptor.entrypoint_probe.type
+      })
+      ca_pem = chomp(var.internal_ca_cert_pem)
+    })
   }
 
   shielded_instance_config {
