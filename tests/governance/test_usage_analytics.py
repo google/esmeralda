@@ -257,6 +257,8 @@ def test_billing_never_sums_agent_invocation_rollups():
     sql = _sql_without_comments("vw_usage_billable.sql.tpl")
     assert "WHERE event IN ('llm.call', 'gateway.request')" in sql
     assert "agent.invocation" not in sql
+    # Model-hop gateway llm.call wins over agent-ingress gateway.request (never sums both hops).
+    assert "IF(gw_model.total_tokens > 0, gw_model, gw_ingress) AS gw" in sql
     # Gateway tokens first, then workload, then legacy.
     assert sql.index("WHEN gw.total_tokens > 0 THEN 'gateway'") < sql.index("WHEN wl.total_tokens > 0 THEN 'workload'")
     # Joined on trace_id + agent.
@@ -341,11 +343,21 @@ def test_partner_chargeback_columns_are_backwards_compatible():
     assert cols[: len(legacy)] == legacy
     assert cols[len(legacy) :] == ["billed_team", "verified", "attribution"]
     sql = _sql_without_comments("vw_partner_apigee_chargeback.sql.tpl")
-    # Contract rows: Apigee partner gateway records only (never workload records, never the model hop).
-    assert "AND source = 'gateway'" in sql
-    assert "AND gateway_product = 'apigee'" in sql
-    assert "AND event = 'gateway.request'" in sql
+    # Contract rows: Apigee partner gateway records only (never standalone workload or model-hop rows);
+    # partner-agents tokens are enriched once per trace_id via deduplicated trace_tokens join.
+    contract = sql[sql.index("partner_gateway_requests AS") : sql.index("apigee_app_teams AS")]
+    assert "AND source = 'gateway'" in contract
+    assert "AND gateway_product = 'apigee'" in contract
+    assert "AND event = 'gateway.request'" in contract
     assert "source = 'workload'" not in sql
+    assert "LEFT JOIN trace_tokens AS tt" in contract
+    assert "gateway_name = 'partner-agents'" in contract
+    assert "COALESCE(http_status_code, 0) < 400" in contract
+    assert "g.trace_join_rank = 1" in contract
+    # Trace token enrichment applies gateway > workload > legacy deduplication per (trace_id, agent_key).
+    trace_cte = sql[: sql.index("partner_gateway_requests AS")]
+    assert "GROUP BY trace_id, agent_key" in trace_cte
+    assert trace_cte.index("WHEN gw.total_tokens > 0 THEN gw") < trace_cte.index("WHEN wl.total_tokens > 0 THEN wl")
     # Legacy rows: attribution only from the authenticated Apigee app.
     assert "WHERE principal_type = 'apigee_app'" in sql
     assert "ON pt.principal = a.jsonPayload.consumer_app" in sql
