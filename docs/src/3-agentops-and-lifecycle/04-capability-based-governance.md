@@ -107,8 +107,8 @@ governance = {
   capabilities = {
     egress_allowlist = "agent_gateway" # Agent Registry + IAP egress
     content_safety   = "agent_gateway" # Model Armor on Agent Gateway (governance.model_armor)
-    partner_access   = "none"          # "none" | "apigee" | "agent_gateway"
-    token_quota      = "none"          # "none" | "apigee" | "agent_gateway"
+    partner_access   = "none"          # "none" | "apigee"
+    token_quota      = "none"          # "none" | "apigee"
     usage_metering   = "agent_gateway" # "agent_gateway" (OTel + BQ FinOps) | "apigee"
     cross_cloud      = "agent_gateway" # "agent_gateway" (outbound registry) | "apigee" (inbound/partner)
   }
@@ -129,10 +129,10 @@ Every capability in `governance.capabilities` accepts one of three provider valu
 
 | Capability | Purpose | `"agent_gateway"` | `"apigee"` | `"none"` |
 | :--- | :--- | :--- | :--- | :--- |
-| **`egress_allowlist`** | Controls which MCP servers, A2A agents, and external APIs an agent may call | Agent Registry catalog + per-target IAP `roles/iap.egressor` grants (deny by default) | Supported when `apigee.enabled = true` | **Not allowed** (agent egress must always be governed) |
-| **`content_safety`** | Screens prompts, tool calls, and responses for prompt injection, jailbreaks, Confused Deputy arguments, and sensitive data | Model Armor templates attached to Agent Gateway. When enabled, Model Armor screens unary MCP tool calls and agent cards; streamed traffic isn't inspected (see [coverage](./01-central-agent-gateway.md#35-model-armor-model-calls-and-optional-content_authz)). Also marks the NLC manifest as active; the manifest is not enforced (section 4) | Supported when `apigee.enabled = true` | Disables inline content screening |
-| **`partner_access`** | Exposes selected agents or MCP tools to external partner consumers with API products and credentials | Supported when configured on Agent Gateway ingress | Layer 5 Apigee capability units (`partner-agents`, `partner-mcp`), API products, and developer app credentials | No external partner front door (internal VPC callers only) |
-| **`token_quota`** | Enforces per-consumer LLM token rate limits and quotas | Supported when configured on Agent Gateway | Layer 5 Apigee `token-quota` unit (`LLMTokenQuota` shared flow; `INTERMEDIATE` or `COMPREHENSIVE` tier required) | No gateway-enforced token quota (BigQuery runaway-loop alerts remain active) |
+| **`egress_allowlist`** | Controls which MCP servers, A2A agents, and external APIs an agent may call | Agent Registry catalog + per-target IAP `roles/iap.egressor` grants (deny by default) | Planned ([issue #183](https://github.com/google/esmeralda/issues/183); rejected at plan time) | **Not allowed** (agent egress must always be governed) |
+| **`content_safety`** | Screens prompts, tool calls, and responses for prompt injection, jailbreaks, Confused Deputy arguments, and sensitive data | Model Armor templates attached to Agent Gateway. When enabled, Model Armor screens unary MCP tool calls and agent cards; streamed traffic isn't inspected (see [coverage](./01-central-agent-gateway.md#35-model-armor-model-calls-and-optional-content_authz)). Also marks the NLC manifest as active; the manifest is not enforced (section 4) | Planned ([issue #214](https://github.com/google/esmeralda/issues/214); rejected at plan time) | Disables inline content screening |
+| **`partner_access`** | Exposes selected agents or MCP tools to external partner consumers with API products and credentials | Planned ([issue #195](https://github.com/google/esmeralda/issues/195); rejected at plan time) | Layer 5 Apigee capability units (`partner-agents`, `partner-mcp`), API products, and developer app credentials | No external partner front door (internal VPC callers only) |
+| **`token_quota`** | Enforces per-consumer LLM token rate limits and quotas | Planned ([issue #198](https://github.com/google/esmeralda/issues/198); rejected at plan time) | Layer 5 Apigee `token-quota` unit (`LLMTokenQuota` shared flow; `INTERMEDIATE` or `COMPREHENSIVE` tier required) | No gateway-enforced token quota (BigQuery runaway-loop alerts remain active) |
 | **`usage_metering`** | Captures token consumption and request latency for FinOps chargeback | OpenTelemetry structured logs sunk to BigQuery (`vw_monthly_agent_chargeback`) | Layer 5 Apigee `usage-metering` unit (structured `PostClientFlow` `MessageLogging` + SSE token extraction into Cloud Logging / BigQuery) | Disables gateway-level usage metering |
 | **`cross_cloud`** | Governs traffic between Esmeralda and workloads on other clouds | Outbound calls to registered external endpoints via Agent Registry | Layer 5 Apigee `cross-cloud` unit (inbound partner/cross-cloud traffic via Apigee API products) | Disables cross-cloud governance routes |
 
@@ -243,6 +243,7 @@ The governance contract is enforced at plan time in [`infrastructure/modules/4-g
 3. **Mandatory Egress Governance:** `egress_allowlist` cannot be `"none"`.
 4. **Platform Prerequisite:** No capability may be set to `"apigee"` when `governance_config.apigee.enabled = false`.
 5. **Tier Prerequisite:** `token_quota = "apigee"` requires `governance_config.apigee.environment_type` to be `"INTERMEDIATE"` or `"COMPREHENSIVE"`.
+6. **Implemented Providers Only:** Unimplemented capability/provider pairs (`egress_allowlist = "apigee"`, `content_safety = "apigee"`, `partner_access = "agent_gateway"`, `token_quota = "agent_gateway"`, and `model_gateway = "agent_gateway"`) are rejected at plan time.
 
 Layer 4 exports four governance contract outputs for downstream Layer 5 units and audit pipelines:
 - `capabilities`: The validated map of capability names to active provider strings.
