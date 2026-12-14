@@ -10,13 +10,18 @@ locals {
   allowed_capability_providers = ["none", "agent_gateway", "apigee"]
   allowed_apigee_env_types     = ["BASE", "INTERMEDIATE", "COMPREHENSIVE"]
 
+  # Retain the stored value and outputs during the alias window so existing plans stay empty.
+  capabilities_for_state = merge(var.governance_config.capabilities, {
+    usage_metering = var.governance_config.capabilities.usage_metering == "workload" ? "agent_gateway" : var.governance_config.capabilities.usage_metering
+  })
+
   apigee_capabilities = [
     for k, v in var.governance_config.capabilities : k
     if v == "apigee"
   ]
 
   effective_capability_routing = {
-    for capability, provider in var.governance_config.capabilities :
+    for capability, provider in local.capabilities_for_state :
     capability => {
       provider                    = provider
       semantic_governance_enabled = capability == "content_safety" && provider == "agent_gateway"
@@ -29,7 +34,8 @@ variable "governance_config" {
   description = <<-EOT
     Per-environment governance plane configuration (env.yaml governance block):
       apigee:       platform toggle (enabled, byo, environment_type)
-      capabilities: provider selection per governance capability ("agent_gateway", "apigee", or "none")
+      capabilities: provider selection per governance capability ("agent_gateway", "apigee", or "none").
+        For usage_metering, "workload" is the default and "agent_gateway" is a deprecated alias.
   EOT
   type = object({
     apigee = optional(object({
@@ -42,7 +48,7 @@ variable "governance_config" {
       content_safety   = optional(string, "agent_gateway")
       partner_access   = optional(string, "none")
       token_quota      = optional(string, "none")
-      usage_metering   = optional(string, "agent_gateway")
+      usage_metering   = optional(string, "workload")
       cross_cloud      = optional(string, "agent_gateway")
       model_gateway    = optional(string, "none")
     }), {})
@@ -57,10 +63,10 @@ variable "governance_config" {
 
   validation {
     condition = alltrue([
-      for provider in values(var.governance_config.capabilities) :
-      contains(["none", "agent_gateway", "apigee"], provider)
+      for capability, provider in var.governance_config.capabilities :
+      contains(["none", "agent_gateway", "apigee"], provider) || (capability == "usage_metering" && provider == "workload")
     ])
-    error_message = "Every capability in governance_config.capabilities must use an allowed provider: \"none\", \"agent_gateway\", or \"apigee\"."
+    error_message = "Every capability in governance_config.capabilities must use an allowed provider: \"none\", \"agent_gateway\", or \"apigee\". Only usage_metering also accepts \"workload\"."
   }
 
   validation {
@@ -123,7 +129,7 @@ variable "governance_config" {
 resource "terraform_data" "capabilities_contract" {
   input = {
     apigee       = var.governance_config.apigee
-    capabilities = var.governance_config.capabilities
+    capabilities = local.capabilities_for_state
   }
 
   lifecycle {

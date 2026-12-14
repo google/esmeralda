@@ -24,7 +24,7 @@ In computer security, this is the classic **Confused Deputy Problem**: a privile
 At the same time, platform leaders face a second, architectural challenge: **How do we evolve our governance stack—adding semantic inspection today, or B2B partner API monetization tomorrow—without forcing every agent team and MCP tool team to rewrite their code or re-architect their networks?**
 
 This section explains how Esmeralda solves both problems through two complementary ideas:
-1. **Declarative Capability-Based Governance (`governance.capabilities` in `env.yaml`)**, which separates *what* governance capability an environment needs from *which* provider (`agent_gateway`, `apigee`, or `none`) implements it.
+1. **Declarative Capability-Based Governance (`governance.capabilities` in `env.yaml`)**, which separates *what* governance capability an environment needs from *which* provider implements it.
 2. **Per-target access on the Central Agent Gateway**, which checks the attested SPIFFE caller against each registered target before an MCP tool ever executes, plus optional Model Armor content screening. A **Semantic Governance (Natural Language Constraints, NLC)** policy manifest describes the next stage, checking the *business intent of tool arguments*, but it is **not enforced yet** (see [section 4](#4-stopping-the-confused-deputy-what-is-enforced-today-and-the-semantic-governance-nlc-manifest)).
 
 ---
@@ -35,7 +35,7 @@ This section explains how Esmeralda solves both problems through two complementa
 | :--- | :--- | :--- |
 | **Declare Governance by Capability (`governance.capabilities` in `env.yaml`)** | Hardcoding vendor products (`enable_apigee = true`, `enable_gateway = true`) directly inside workload modules | Hardcoding product flags into agent and MCP modules forces application teams to redeploy whenever SecOps or API Product teams change governance providers. Declaring abstract capabilities (`egress_allowlist`, `content_safety`, `partner_access`, `token_quota`, `usage_metering`, `cross_cloud`) lets each track evolve independently while `*.esmeralda.internal` DNS and agent containers stay untouched. |
 | **Two-Stage Evaluation: Per-Target Access, then Semantic Governance (NLC, roadmap)** | Relying solely on LLM system-prompt instructions (*"Please do not leak customer addresses or card numbers"*) or writing brittle regex filters in every MCP server | System prompts are probabilistic and vulnerable to jailbreaks, while scattering custom validation code across dozens of MCP microservices is impossible to audit centrally. Deterministic per-target SPIFFE access is enforced at the Central Agent Gateway today; runtime Natural Language Constraints (NLC) are compiled into a policy manifest as the planned second stage, which no component enforces yet. |
-| **Agent Gateway by Default; Modular Apigee X Only When B2B Partner Capabilities Are Needed** | Requiring an Apigee X organization and `INTERMEDIATE` environment for every internal development sandbox | Most internal multi-agent workflows only need zero-trust egress, optional content screening (Model Armor), and BigQuery FinOps chargeback—all of which **Agent Gateway** provides natively. When an enterprise is ready to expose agents or MCP tools to external B2B partners with developer portals, OAuth/API keys, or per-consumer `LLMTokenQuota`, **Apigee X** capability modules (`partner-agents`, `partner-mcp`, `token-quota`, `usage-metering`, `cross-cloud`) snap in cleanly. |
+| **Agent Gateway by Default; Modular Apigee X Only When B2B Partner Capabilities Are Needed** | Requiring an Apigee X organization and `INTERMEDIATE` environment for every internal development sandbox | **Agent Gateway** provides zero-trust egress and optional content screening (Model Armor). Agents and MCP servers emit usage records for BigQuery chargeback. **Apigee X** capability modules (`partner-agents`, `partner-mcp`, `token-quota`, `usage-metering`, `cross-cloud`) add partner API access, consumer quotas, and gateway usage records. |
 
 ---
 
@@ -95,37 +95,39 @@ Because internal routing (`*.esmeralda.internal`), service discovery, and worklo
 
 ## 2. The Declarative `governance` Block in `env.yaml`
 
-Each environment (`infrastructure/live/dev/env.yaml` and `infrastructure/live/prd/env.yaml`) declares its governance posture in a single `governance` block:
+Each environment declares its governance posture in a single `governance` block. The following excerpt shows the settings in [`dev`](../../../infrastructure/live/dev/env.yaml).
 
 ```hcl
 governance = {
   apigee = {
-    enabled          = false
+    enabled          = true
     byo              = false
-    environment_type = "BASE"
+    environment_type = "INTERMEDIATE"
+    enable_analytics = true
   }
   capabilities = {
     egress_allowlist = "agent_gateway" # Agent Registry + IAP egress
     content_safety   = "agent_gateway" # Model Armor on Agent Gateway (governance.model_armor)
-    partner_access   = "none"          # "none" | "apigee" | "agent_gateway"
-    token_quota      = "none"          # "none" | "apigee" | "agent_gateway"
-    usage_metering   = "agent_gateway" # "agent_gateway" (OTel + BQ FinOps) | "apigee"
-    cross_cloud      = "agent_gateway" # "agent_gateway" (outbound registry) | "apigee" (inbound/partner)
+    partner_access   = "apigee"
+    token_quota      = "apigee"
+    usage_metering   = "apigee"
+    cross_cloud      = "apigee"
+    model_gateway    = "apigee"
   }
 }
 ```
 
-### Default Posture (`dev` and `prd`)
-By default in both `dev` and `prd`:
-- `governance.apigee.enabled` is `false` (no Apigee organization, instance, or environment is required to deploy and run Esmeralda).
-- Outbound allowlisting (`egress_allowlist`), inline content screening (`content_safety`, Model Armor when enabled), telemetry and chargeback (`usage_metering`), and outbound cross-cloud endpoint governance (`cross_cloud`) are served natively by `agent_gateway`.
-- External partner access (`partner_access`) and per-consumer token quotas (`token_quota`) default to `"none"`.
+### Checked-in Posture (`dev` and `prd`)
+
+- `dev` enables Apigee X at the `INTERMEDIATE` tier with Analytics, partner access, token quotas, usage metering, inbound cross-cloud, and the Apigee model gateway.
+- [`prd`](../../../infrastructure/live/prd/env.yaml) disables Apigee X and sets `usage_metering = "workload"`. Its partner access, token quotas, and model gateway are set to `"none"`.
+- In both environments, Agent Gateway governs outbound access and provides optional Model Armor screening. Agents and MCP servers emit structured `esmeralda.usage` records that Layer 4 routes to BigQuery. With `usage_metering = "apigee"`, the Apigee partner and model gateways also emit usage records. The [Layer 4 telemetry and chargeback views](./03-centralized-monitoring-and-dashboards.md) join gateway and workload records by trace ID.
 
 ---
 
 ## 3. Capability & Provider Matrix
 
-Every capability in `governance.capabilities` accepts one of three provider values (`"agent_gateway"`, `"apigee"`, or `"none"`), subject to the validation contract enforced by Layer 4 (`infrastructure/modules/4-governance/capabilities.tf`):
+Layer 4 validates the provider values in `governance.capabilities`. `usage_metering = "workload"` is the module default and uses the `esmeralda.usage` records emitted by agents and MCP servers for Layer 4 telemetry and chargeback.
 
 | Capability | Purpose | `"agent_gateway"` | `"apigee"` | `"none"` |
 | :--- | :--- | :--- | :--- | :--- |
@@ -133,7 +135,7 @@ Every capability in `governance.capabilities` accepts one of three provider valu
 | **`content_safety`** | Screens prompts, tool calls, and responses for prompt injection, jailbreaks, Confused Deputy arguments, and sensitive data | Model Armor templates attached to Agent Gateway. When enabled, Model Armor screens unary MCP tool calls and agent cards; streamed traffic isn't inspected (see [coverage](./01-central-agent-gateway.md#35-model-armor-model-calls-and-optional-content_authz)). Also marks the NLC manifest as active; the manifest is not enforced (section 4) | Supported when `apigee.enabled = true` | Disables inline content screening |
 | **`partner_access`** | Exposes selected agents or MCP tools to external partner consumers with API products and credentials | Supported when configured on Agent Gateway ingress | Layer 5 Apigee capability units (`partner-agents`, `partner-mcp`), API products, and developer app credentials | No external partner front door (internal VPC callers only) |
 | **`token_quota`** | Enforces per-consumer LLM token rate limits and quotas | Supported when configured on Agent Gateway | Layer 5 Apigee `token-quota` unit (`LLMTokenQuota` shared flow; `INTERMEDIATE` or `COMPREHENSIVE` tier required) | No gateway-enforced token quota (BigQuery runaway-loop alerts remain active) |
-| **`usage_metering`** | Captures token consumption and request latency for FinOps chargeback | OpenTelemetry structured logs sunk to BigQuery (`vw_monthly_agent_chargeback`) | Layer 5 Apigee `usage-metering` unit (structured `PostClientFlow` `MessageLogging` + SSE token extraction into Cloud Logging / BigQuery) | Disables gateway-level usage metering |
+| **`usage_metering`** | Captures token consumption and request latency for FinOps chargeback | Deprecated alias for `"workload"` for one release | Layer 5 Apigee `usage-metering` unit (structured `PostClientFlow` `MessageLogging` + SSE token extraction into Cloud Logging / BigQuery) | Workload records continue flowing to Layer 4 |
 | **`cross_cloud`** | Governs traffic between Esmeralda and workloads on other clouds | Outbound calls to registered external endpoints via Agent Registry | Layer 5 Apigee `cross-cloud` unit (inbound partner/cross-cloud traffic via Apigee API products) | Disables cross-cloud governance routes |
 
 > [!NOTE]
@@ -239,7 +241,7 @@ When `governance.apigee.enabled = true`, `governance.apigee.environment_type` co
 The governance contract is enforced at plan time in [`infrastructure/modules/4-governance/capabilities.tf`](../../../infrastructure/modules/4-governance/capabilities.tf) and wired from `env.yaml` in `infrastructure/live/<env>/layer-4-governance/terragrunt.hcl`:
 
 1. **Allowed Environment Types:** `governance_config.apigee.environment_type` must be `"BASE"`, `"INTERMEDIATE"`, or `"COMPREHENSIVE"`.
-2. **Allowed Providers:** Every key in `governance_config.capabilities` must be `"none"`, `"agent_gateway"`, or `"apigee"`.
+2. **Allowed Providers:** The common values are `"none"`, `"agent_gateway"`, and `"apigee"`, subject to each capability's validation. `usage_metering` also accepts `"workload"`.
 3. **Mandatory Egress Governance:** `egress_allowlist` cannot be `"none"`.
 4. **Platform Prerequisite:** No capability may be set to `"apigee"` when `governance_config.apigee.enabled = false`.
 5. **Tier Prerequisite:** `token_quota = "apigee"` requires `governance_config.apigee.environment_type` to be `"INTERMEDIATE"` or `"COMPREHENSIVE"`.
@@ -249,6 +251,8 @@ Layer 4 exports four governance contract outputs for downstream Layer 5 units an
 - `apigee_enabled`: Boolean indicating whether the Apigee platform is enabled.
 - `effective_capability_routing`: Resolved capability routing metadata, including the `semantic_governance_enabled` and `uap_enforcement_enabled` flags (metadata only; `semantic_governance_enabled` does not turn on any enforcement).
 - `semantic_governance_manifest`: Compiled Semantic Governance (Natural Language Constraints) and access-binding manifest (`geap.semantic-governance/v1`) for a future or external enforcement point. Not consumed by the Central Agent Gateway.
+
+During the deprecation window, `usage_metering = "workload"` uses the existing `"agent_gateway"` value in the state and Layer 4 outputs. This lets existing environments adopt the new configuration value with an empty plan.
 
 ---
 
