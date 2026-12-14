@@ -316,6 +316,57 @@ def test_gateways_block(checkout):
     }
 
 
+NESTED_GATEWAYS_ENV_YAML = """
+locals {
+  environment = "dev"
+  # gateways = { default = "ignored" } <- a commented-out block must not match
+  gateways = {
+    default = "direct" # "direct" | an enabled adapter; braces in comments: { }
+    enabled = ["envoy"]
+    host_rules = {
+      "knowledge-base"            = "envoy" # -> knowledge-base.<domain> via Envoy }
+      "orders"                    = "envoy" # } a stray brace in a comment
+      "customers.example.internal" = "direct"
+    }
+    hybrid_agent_backend = true
+    agent_backend        = "hybrid"
+  }
+  governance = {
+    apigee = { enabled = false }
+  }
+}
+"""
+
+
+def test_gateways_block_nested_multiline_host_rules(checkout):
+    (checkout / "infrastructure/live/dev/env.yaml").write_text(NESTED_GATEWAYS_ENV_YAML)
+    assert repo.gateways_block(checkout, "dev") == {
+        "enabled": ["envoy"],
+        "default": "direct",
+        "host_rules": {"knowledge-base": "envoy", "orders": "envoy", "customers.example.internal": "direct"},
+    }
+
+
+def test_gateways_block_missing_or_unterminated(checkout):
+    env_yaml = checkout / "infrastructure/live/dev/env.yaml"
+    env_yaml.write_text('locals {\n  environment = "dev"\n}\n')
+    assert repo.gateways_block(checkout, "dev") == {}
+    env_yaml.write_text('locals {\n  gateways = {\n    default = "direct"\n')
+    assert repo.gateways_block(checkout, "dev") == {}
+
+
+def test_direct_gateway_unit_enabled_with_nested_host_rules(checkout):
+    env_yaml = checkout / "infrastructure/live/dev/env.yaml"
+    env_yaml.write_text(NESTED_GATEWAYS_ENV_YAML.replace('default = "direct"', 'default = "envoy"'))
+    assert infra.unit_enabled(checkout, "dev", "layer-5-workloads/gateways/direct") is True
+    env_yaml.write_text(
+        NESTED_GATEWAYS_ENV_YAML.replace('default = "direct"', 'default = "envoy"').replace(
+            '"customers.example.internal" = "direct"', '"customers.example.internal" = "envoy"'
+        )
+    )
+    assert infra.unit_enabled(checkout, "dev", "layer-5-workloads/gateways/direct") is False
+
+
 def test_governance_block_and_apigee_unit_enabled(checkout):
     env_yaml = checkout / "infrastructure/live/dev/env.yaml"
     apigee_units = [
