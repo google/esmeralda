@@ -1020,3 +1020,25 @@ def test_envoy_agent_host_warning_in_resolve_and_doctor(repo):
     doctor_warnings = ops_repo._check_envoy_agent_hosts(repo, "dev")
     assert len(doctor_warnings) == 1
     assert "order-ops-specialist" in doctor_warnings[0] and "Agent Runtime" in doctor_warnings[0]
+
+
+def test_envoy_agent_host_warning_with_multiline_nested_host_rules(repo):
+    env_yaml = repo / "infrastructure/live/dev/env.yaml"
+    env_yaml.parent.mkdir(parents=True, exist_ok=True)
+    env_yaml.write_text(
+        "locals {\n"
+        "  gateways = {\n"
+        '    default = "direct"\n'
+        '    enabled = ["envoy"]\n'
+        "    host_rules = {\n"
+        '      "orders"               = "envoy" # -> orders.<domain> via Envoy\n'
+        '      "order-ops-specialist" = "envoy" # } brace in a comment\n'
+        "    }\n"
+        "    hybrid_agent_backend = true\n"
+        '    agent_backend        = "hybrid"\n'
+        "  }\n"
+        "}\n"
+    )
+    warnings = catalog.resolve(repo, "dev").gateway_warnings
+    assert len(warnings) == 1
+    assert "(order-ops-specialist)" in warnings[0] and "Agent Runtime" in warnings[0]
