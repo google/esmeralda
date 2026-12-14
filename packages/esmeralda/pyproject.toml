@@ -54,6 +54,10 @@ Issues = "https://github.com/google/esmeralda/issues"
 dev = [
     "pytest>=8.0",
     "ruff>=0.8.0",
+    # Tests import vertexai (serve.a2a_server uses the A2A template).
+    "google-cloud-aiplatform[adk,agent_engines]>=1.74.0",
+    # which needs the HTTP-server parts of a2a-sdk (starlette, sse-starlette).
+    "a2a-sdk[http-server]>=0.3.26,<1.0.0",
 ]
 
 [project.scripts]
