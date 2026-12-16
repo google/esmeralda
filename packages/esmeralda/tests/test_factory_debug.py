@@ -29,7 +29,7 @@ import httpx
 import pytest
 
 from esmeralda import cli
-from esmeralda.ops import envfile, factory, factory_debug, scion_hub
+from esmeralda.ops import factory, factory_debug, scion_hub
 from esmeralda.ops.repo import OpsError
 from esmeralda.ops.scion_hub import HubClient
 
@@ -44,11 +44,6 @@ LEAD = {"id": "agent-lead-1", "slug": "lead-42", "template": "esmeralda-lead", "
 BUILDER = {"id": "agent-bld-1", "slug": "bld-42", "template": "esmeralda-builder", "phase": "running",
            "activity": "working", "created": "2026-01-10T10:02:00Z", "createdBy": "agent-lead-1",
            "ancestry": [ME, "agent-lead-1"], "appliedConfig": {"task": "Implement slice 1/1 of issue #42."}}
-
-
-@pytest.fixture(autouse=True)
-def _no_user_env_file(tmp_path, monkeypatch):
-    monkeypatch.setenv(envfile.ENV_FILE_VAR, str(tmp_path / "no-such-env-file"))
 
 
 @pytest.fixture

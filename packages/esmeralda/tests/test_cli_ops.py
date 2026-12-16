@@ -34,11 +34,6 @@ ENGINE = "projects/demo-cx/locations/us-central1/reasoningEngines/123"
 DIGEST = "us-central1-docker.pkg.dev/demo/repo/knowledge-base@sha256:" + "ab" * 32
 
 
-@pytest.fixture(autouse=True)
-def _no_user_env_file(tmp_path, monkeypatch):
-    """Never read the developer's real ~/.config/esmeralda/env in tests."""
-    monkeypatch.setenv(envfile.ENV_FILE_VAR, str(tmp_path / "no-such-env-file"))
-
 ENV_YAML = """
 locals {
   environment      = "dev"
