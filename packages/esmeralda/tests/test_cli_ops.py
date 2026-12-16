@@ -603,24 +603,17 @@ def test_cli_logs_supports_agent_and_mcp_service(ops_checkout, monkeypatch, caps
 
 
 # ------------------------------------------------------------------------------------------
-# 6. guard (constructed dynamically so no literal forbidden strings appear in this file)
+# 6. guard (generic samples built dynamically so the secret patterns never appear verbatim)
 # ------------------------------------------------------------------------------------------
 
 
 def _forbidden_samples() -> list[tuple[str, str]]:
     dash = "-" * 5
     return [
-        ("customer-nb", "Deployed for " + "nu" + "bank production"),
-        ("customer-cl", "Client " + "cla" + "ro configuration"),
-        ("customer-nt", "Client " + "natu" + "ra pipeline"),
         ("shortlink-go", "See " + "g" + "o/esmeralda-design for details"),
         ("shortlink-bug", "Fixed in " + "b" + "/123456789"),
         ("shortlink-cl", "Reviewed in " + "c" + "l/987654321"),
-        ("corp-host", "Connect to host." + "c" + "orp.goo" + "gle.com"),
-        ("gplex-host", "Paste at paste." + "goo" + "gleplex.com"),
-        ("g3-marker", "Path under //depot/" + "goo" + "gle3/foo"),
-        ("billing-id", "billing_account = " + "015" + "DBB-ABCDEF-123456"),
-        ("sandbox-proj", "project = " + "meneg" + "ola-sandbox"),
+        ("billing-id", "billing_account = " + "0A1" + "B2C-ABCDEF-123456"),
         ("private-key", f"{dash}BEGIN RSA PRIVATE KEY{dash}"),
         ("api-key", "AI" + "zaSy" + "A" * 33),
         ("gh-token", "gh" + "p_" + "a1B2" * 9),
@@ -640,7 +633,8 @@ def test_guard_detects_all_forbidden_strings_and_masks_snippets():
         assert not guard.scan_text("sample.py:1", safe), f"Unexpected finding for {safe}"
 
 
-def test_guard_path_rules_and_cli_modes(ops_checkout, monkeypatch, capsys):
+def test_guard_path_rules_and_cli_modes(ops_checkout, monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("ESMERALDA_GUARD_TERMS_FILE", str(tmp_path / "absent-terms.txt"))
     dot_gem = "." + "gem" + "ini/config.json"
     for blocked in ("dev.tfvars", "terraform.tfstate", ".env", "server.key", dot_gem, ".local_states/dev/x"):
         assert guard.check_path(blocked), blocked

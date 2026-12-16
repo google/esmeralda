@@ -515,7 +515,13 @@ def _format_guard(data: dict[str, Any]) -> str:
         return "⚠️  Sensitive-content scan skipped (SKIP_SENSITIVE_SCAN=1)."
     findings = data.get("findings") or []
     if not findings:
-        return f"✅ Guard passed ({data.get('mode')} mode, {data.get('scanned_files', 0)} file(s) checked)."
+        passed = f"✅ Guard passed ({data.get('mode')} mode, {data.get('scanned_files', 0)} file(s) checked)."
+        if "local_markers" in data and not data["local_markers"]:
+            passed += (
+                "\nℹ️  No local marker terms file configured "
+                "(ESMERALDA_GUARD_TERMS_FILE or ~/.config/esmeralda/guard-terms.txt)."
+            )
+        return passed
     lines = [
         f"⛔ Sensitive-content check failed ({len(findings)} finding(s) in {data.get('mode')} mode):"
     ]

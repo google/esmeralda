@@ -18,7 +18,13 @@ Scans staged changes (``--staged``), a git diff range (``--diff <range>``), all 
 (``--all``), or a commit message file (``--message-file``) for:
 
 * built-in content rules: PEM private keys, service-account key fields, API keys and OAuth/PAT
-  tokens, billing account IDs, internal shortlinks, and internal corporate host/marker patterns;
+  tokens, billing account IDs and shortlinks. They are generic on purpose;
+* optional deployment-specific markers from a **local terms file outside the repository**
+  (``$ESMERALDA_GUARD_TERMS_FILE``, else ``~/.config/esmeralda/guard-terms.txt``): one term or
+  regex per line, ``#`` comments, matched case-insensitively as whole words. Python string
+  literals concatenated with ``+``, implicit adjacency, ``str.join`` or f-strings are joined
+  before matching, so a term split into fragments is still caught. Deployment-specific markers
+  never belong in the repository, not even split or encoded;
 * built-in path rules: ``*.tfvars``, ``*.tfstate*``, ``*.tfplan``, ``.env*`` (except
   ``.env.example``), key files, local agent state directories, and ``.local_states``;
 * optional user-supplied regex patterns from ``$ESMERALDA_SENSITIVE_PATTERNS_FILE`` or
@@ -32,7 +38,9 @@ Scans staged changes (``--staged``), a git diff range (``--diff <range>``), all 
 
 from __future__ import annotations
 
+import ast
 import fnmatch
+import logging
 import os
 import re
 import subprocess
@@ -44,40 +52,19 @@ from esmeralda.catalog.snapshot import SNAPSHOT_RULES, is_snapshot_text
 from esmeralda.ops import repo
 from esmeralda.ops.repo import OpsError
 
+log = logging.getLogger(__name__)
+
 SNAPSHOT_GUARD_RULES: list[tuple[str, re.Pattern[str]]] = [
     (f"catalog snapshot: {rule}", pattern) for rule, pattern in SNAPSHOT_RULES
 ]
 
+TERMS_ENV_VAR = "ESMERALDA_GUARD_TERMS_FILE"
+DEFAULT_TERMS_FILE = Path("~/.config/esmeralda/guard-terms.txt")
+LOCAL_MARKER_RULE = "local marker"
+
 # Constructed from fragments so this source file never matches its own rules or grep hooks.
 _SHORTLINK_RE = re.compile(
     r"(?<![A-Za-z0-9_/.:-])(?:" + "g" + r"o/[a-z][a-z0-9_/-]{2,}|(?:" + "b|c" + r"l)/[0-9]{4,})\b"
-)
-_INTERNAL_MARKER_RE = re.compile(
-    r"\b(?:"
-    + "nu"
-    + r"bank|"
-    + "cla"
-    + r"ro|"
-    + "natu"
-    + r"ra|"
-    + "c"
-    + r"orp\.goo"
-    + r"gle|"
-    + "goo"
-    + r"gleplex|"
-    + "goo"
-    + r"gle3|"
-    + "015"
-    + r"DBB|"
-    + "meneg"
-    + r"ola-sandbox|"
-    + "altos"
-    + r"trat|"
-    + "argo"
-    + r"lis|"
-    + "jet"
-    + r"ski)\b",
-    re.IGNORECASE,
 )
 
 BUILTIN_CONTENT_RULES: list[tuple[str, re.Pattern[str]]] = [
@@ -100,7 +87,6 @@ BUILTIN_CONTENT_RULES: list[tuple[str, re.Pattern[str]]] = [
         ),
     ),
     ("internal shortlink", _SHORTLINK_RE),
-    ("forbidden internal/customer marker", _INTERNAL_MARKER_RE),
 ]
 
 _DOT_AGENT_DIR = "." + "gem" + "ini/*"
@@ -165,10 +151,7 @@ def load_patterns(path: Path | None) -> list[tuple[str, re.Pattern[str]]]:
     return rules
 
 
-def patterns_file(root: Path | None = None) -> Path | None:
-    env = os.environ.get("ESMERALDA_SENSITIVE_PATTERNS_FILE")
-    if env:
-        return Path(env).expanduser()
+def _git_common_dir(root: Path | None) -> Path | None:
     try:
         proc = subprocess.run(
             ["git", "rev-parse", "--git-common-dir"],
@@ -177,13 +160,208 @@ def patterns_file(root: Path | None = None) -> Path | None:
             text=True,
             check=True,
         )
-        common = proc.stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return None
-    common_path = Path(common)
-    if root is not None and not common_path.is_absolute():
-        common_path = (root / common_path).resolve()
+    common_path = Path(proc.stdout.strip())
+    if not common_path.is_absolute():
+        common_path = ((root or Path.cwd()) / common_path).resolve()
+    return common_path
+
+
+def patterns_file(root: Path | None = None) -> Path | None:
+    env = os.environ.get("ESMERALDA_SENSITIVE_PATTERNS_FILE")
+    if env:
+        return Path(env).expanduser()
+    common_path = _git_common_dir(root)
+    if common_path is None:
+        return None
     return common_path / "info" / "sensitive-patterns"
+
+
+# ── Local deployment-specific markers ─────────────────────────────────────────────────────────
+
+_no_terms_logged = False
+
+
+def terms_file() -> Path:
+    """``$ESMERALDA_GUARD_TERMS_FILE`` if set, else ``~/.config/esmeralda/guard-terms.txt``."""
+    env = os.environ.get(TERMS_ENV_VAR)
+    return Path(env).expanduser() if env else DEFAULT_TERMS_FILE.expanduser()
+
+
+def _repo_trees(root: Path | None) -> list[Path]:
+    """The checkout at ``root`` and, for a worktree, the main checkout that owns the git dir."""
+    trees: list[Path] = []
+    if root is not None:
+        trees.append(root.resolve())
+    common = _git_common_dir(root)
+    if common is not None and common.name == ".git":
+        trees.append(common.parent.resolve())
+    return trees
+
+
+def _inside(path: Path, tree: Path) -> bool:
+    try:
+        path.relative_to(tree)
+    except ValueError:
+        return False
+    return True
+
+
+def term_pattern(term: str) -> re.Pattern[str]:
+    """A whole-word, case-insensitive pattern for one term (a plain word or a regex)."""
+    return re.compile(r"(?<![A-Za-z0-9_])(?:" + term + r")(?![A-Za-z0-9_])", re.IGNORECASE)
+
+
+def load_terms(path: Path | None, root: Path | None = None) -> list[tuple[str, re.Pattern[str]]]:
+    """Local deployment-specific markers: one term or regex per line; blank lines and ``#`` comments ignored.
+
+    A missing file means no extra rules. A file inside the repository (or the main checkout of a
+    worktree) is refused: those markers must never be committed.
+    """
+    global _no_terms_logged
+    if path is None or not path.is_file():
+        if not _no_terms_logged:
+            log.info("esmeralda guard: no local marker terms file configured (%s)", path or TERMS_ENV_VAR)
+            _no_terms_logged = True
+        return []
+    resolved = path.resolve()
+    for tree in _repo_trees(root):
+        if _inside(resolved, tree):
+            raise OpsError(
+                f"{path}: the guard terms file must live outside the repository "
+                f"(default {DEFAULT_TERMS_FILE}, or set ${TERMS_ENV_VAR})"
+            )
+    rules: list[tuple[str, re.Pattern[str]]] = []
+    for n, raw in enumerate(path.read_text(errors="replace").splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        try:
+            rules.append((f"{LOCAL_MARKER_RULE} #{n}", term_pattern(line)))
+        except re.error as exc:
+            raise OpsError(f"{path}:{n}: invalid term regex ({exc})") from exc
+    return rules
+
+
+def terms_status(root: Path | None = None) -> dict[str, Any]:
+    """For ``doctor``: where the local terms file is and how many terms it holds (never the terms)."""
+    path = terms_file()
+    try:
+        count = len(load_terms(path, root))
+    except OpsError as exc:
+        return {"path": str(path), "configured": False, "terms": 0, "error": str(exc)}
+    return {"path": str(path), "configured": path.is_file(), "terms": count}
+
+
+# ── String-literal concatenation (fragments joined before matching) ───────────────────────────
+
+
+def _const_str(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
+def _concat_pieces(node: ast.AST) -> list[str | None] | None:
+    """Flattened pieces of a ``+`` chain / f-string (``None`` marks a non-literal operand)."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _concat_pieces(node.left)
+        right = _concat_pieces(node.right)
+        if left is None and right is None:
+            return None
+        return (left if left is not None else [None]) + (right if right is not None else [None])
+    if isinstance(node, ast.JoinedStr):
+        return [_const_str(v) for v in node.values]
+    value = _const_str(node)
+    return [value] if value is not None else None
+
+
+def _joined_strings(node: ast.AST) -> list[str]:
+    """Strings a node reconstructs from several literal fragments, or ``[]``."""
+    out: list[str] = []
+    # "sep".join([... literals ...])
+    if (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "join"
+        and _const_str(node.func.value) is not None
+        and len(node.args) == 1
+        and isinstance(node.args[0], (ast.List, ast.Tuple, ast.Set))
+    ):
+        items = [_const_str(e) for e in node.args[0].elts]
+        if len(items) > 1 and all(i is not None for i in items):
+            out.append(str(_const_str(node.func.value)).join(i for i in items if i is not None))
+        return out
+    # A single literal spanning several lines: implicit adjacent concatenation.
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        if (getattr(node, "end_lineno", None) or node.lineno) > node.lineno:
+            out.append(node.value)
+        return out
+    pieces = _concat_pieces(node)
+    if pieces is None or len(pieces) < 2:
+        return out
+    run: list[str] = []
+    for piece in [*pieces, None]:
+        if piece is None:
+            if len(run) > 1:
+                out.append("".join(run))
+            run = []
+        else:
+            run.append(piece)
+    # f-strings: literal parts joined around the formatted values, too.
+    if isinstance(node, ast.JoinedStr):
+        literal = [p for p in pieces if p is not None]
+        if len(literal) > 1:
+            out.append("".join(literal))
+    return out
+
+
+def _unescape(text: str) -> str:
+    """Regex-source form to plain text (``corp\\.example`` -> ``corp.example``)."""
+    return re.sub(r"\\(.)", r"\1", text)
+
+
+def scan_concatenations(
+    where: str,
+    source: str,
+    rules: list[tuple[str, re.Pattern[str]]],
+    lines: set[int] | None = None,
+) -> list[Finding]:
+    """Flags Python string literals that, once joined, match a local marker rule.
+
+    ``lines`` restricts the check to expressions that touch those (added) line numbers.
+    """
+    marker_rules = [r for r in rules if r[0].startswith(LOCAL_MARKER_RULE)]
+    if not marker_rules:
+        return []
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return []
+    findings: list[Finding] = []
+    seen: set[tuple[int, str]] = set()
+
+    def visit(node: ast.AST) -> None:
+        joined = _joined_strings(node)
+        if joined:
+            start = getattr(node, "lineno", 0)
+            end = getattr(node, "end_lineno", None) or start
+            if lines is None or any(n in lines for n in range(start, end + 1)):
+                for text in joined:
+                    for rule, rx in marker_rules:
+                        match = rx.search(text) or rx.search(_unescape(text))
+                        if match and (start, rule) not in seen:
+                            seen.add((start, rule))
+                            label = f"{rule} (joined from string fragments)"
+                            findings.append(Finding(f"{where}:{start}", label, mask(match.group(0))))
+            if not isinstance(node, ast.Call):
+                return
+        for child in ast.iter_child_nodes(node):
+            visit(child)
+
+    visit(tree)
+    return findings
 
 
 def check_path(path: str) -> list[Finding]:
@@ -264,6 +442,14 @@ def scan_diff(
     for path, lineno, text in added:
         line_rules = active_rules + SNAPSHOT_GUARD_RULES if path in snapshots else active_rules
         findings.extend(scan_text(f"{path}:{lineno}", text, line_rules))
+    if root is not None and any(r[0].startswith(LOCAL_MARKER_RULE) for r in active_rules):
+        for path in sorted({p for p, _, _ in added if p.endswith(".py")}):
+            full = root / path
+            if not full.is_file():
+                continue
+            added_lines = {n for p, n, _ in added if p == path}
+            source = full.read_text(errors="replace")
+            findings.extend(scan_concatenations(path, source, active_rules, added_lines))
     return findings
 
 
@@ -288,6 +474,8 @@ def scan_files(
         if b"\x00" in raw[:8192]:
             continue
         text = raw.decode("utf-8", errors="replace")
+        if rel_path.endswith(".py"):
+            findings.extend(scan_concatenations(rel_path, text, active_rules))
         file_rules = active_rules + SNAPSHOT_GUARD_RULES if is_snapshot(rel_path, text) else active_rules
         matched_rules = [r for r in file_rules if r[1].search(text)]
         if not matched_rules:
@@ -309,7 +497,9 @@ def run_guard(
         return {"ok": True, "skipped": True, "mode": mode, "scanned_files": 0, "findings": []}
 
     pfile = patterns_file(root)
-    rules = BUILTIN_CONTENT_RULES + load_patterns(pfile)
+    tfile = terms_file()
+    term_rules = load_terms(tfile, root)
+    rules = BUILTIN_CONTENT_RULES + load_patterns(pfile) + term_rules
 
     if message_file is not None:
         msg_path = Path(message_file)
@@ -326,6 +516,7 @@ def run_guard(
             "ok": not findings,
             "mode": "message",
             "scanned_files": 1,
+            "local_markers": str(tfile) if term_rules else None,
             "findings": [f.to_dict() for f in findings],
         }
 
@@ -363,5 +554,6 @@ def run_guard(
         "diff_range": diff_range,
         "scanned_files": len(paths),
         "local_patterns": str(pfile) if pfile and pfile.is_file() else None,
+        "local_markers": str(tfile) if term_rules else None,
         "findings": [f.to_dict() for f in findings],
     }

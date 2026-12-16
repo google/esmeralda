@@ -887,6 +887,23 @@ def doctor(root: Path, env: str = "dev") -> dict[str, Any]:
 
     checks.append(state.doctor_check(root, env))
 
+    from esmeralda.ops import guard
+
+    terms = guard.terms_status(root)
+    checks.append(
+        {
+            "name": "guard_local_markers",
+            "status": "warn" if terms.get("error") else "ok",
+            "required": False,
+            "detail": terms.get("error")
+            or (
+                f"{terms['terms']} local marker term(s) in {terms['path']}"
+                if terms["configured"]
+                else f"no local marker terms file ({terms['path']}); esmeralda guard runs the built-in rules only"
+            ),
+        }
+    )
+
     envoy_warnings = _check_envoy_agent_hosts(root, env)
     checks.append(
         {
