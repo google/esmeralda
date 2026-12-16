@@ -425,7 +425,7 @@ uv run esmeralda doctor --env dev
 | `ESMERALDA_UI_IAP_ACCESSORS` | When the console unit is enabled and `env.yaml` sets no `iap_accessors` (`group:` entries) | `frontends/esmeralda-ui`, once the console unit is in your checkout |
 | `ESMERALDA_BACKSTAGE_TOKEN` (secret), `ESMERALDA_PARTNER_API_KEY` (secret), `ESMERALDA_TEST_QUOTA_EXHAUSTION` | Optional: Backstage catalog source token (prefer `token_secret`), partner key override and quota probe for `verify --partner` | `esmeralda catalog`, `esmeralda verify --partner` |
 
-`ESMERALDA_ENV_FILE`, `ESMERALDA_REPO`, `ESMERALDA_SENSITIVE_PATTERNS_FILE` and `ESMERALDA_USER_TOKEN` are read from the shell environment only, not from the file. Agent containers and scheduled jobs get their own runtime `ESMERALDA_*` variables from Terraform, `agent.yaml` or the factory hub; never put those in the env file.
+`ESMERALDA_ENV_FILE`, `ESMERALDA_REPO`, `ESMERALDA_SENSITIVE_PATTERNS_FILE`, `ESMERALDA_GUARD_TERMS_FILE` and `ESMERALDA_USER_TOKEN` are read from the shell environment only, not from the file. Agent containers and scheduled jobs get their own runtime `ESMERALDA_*` variables from Terraform, `agent.yaml` or the factory hub; never put those in the env file.
 
 - **Path:** `$ESMERALDA_ENV_FILE` if set, else `~/.config/esmeralda/env`.
 - **Who reads it:** every `esmeralda` command that runs Terragrunt, gcloud or the repo scripts (`status`, `units`, `plan`, `apply`, `deploy`, `build`, `verify`, `doctor`, `mcp`, `factory`, `catalog`), and the Makefile (`-include`), so `make` targets get the same values.

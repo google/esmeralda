@@ -65,18 +65,10 @@ REAL_PROJECT_ID_RE = re.compile(
 # Standard 18-hex-char GCP billing account identifier (XXXXXX-XXXXXX-XXXXXX).
 BILLING_ACCOUNT_ID_RE = re.compile(r"\b[0-9A-F]{6}-[0-9A-F]{6}-[0-9A-F]{6}\b")
 
-# Assembled from parts so the guard file itself never trips plain-text diff scanners.
-_RESTRICTED_DOMAINS = (
-    "alto" + r"strat\.com",
-    "corp" + r"\.google\.com",
-    "google" + r"plex\.com",
-)
+# Personal mailbox domains: operator- or team-specific addresses never belong in tracked files.
+# Deployment-specific domains and markers live in the local guard terms file, never here.
 RESTRICTED_ADDRESS_RE = re.compile(
-    r"(?:[A-Za-z0-9._%+-]+@(?:gmail\.com|googlemail\.com|"
-    + "|".join(_RESTRICTED_DOMAINS)
-    + r")|\b(?:"
-    + "|".join(_RESTRICTED_DOMAINS)
-    + r")\b)",
+    r"[A-Za-z0-9._%+-]+@(?:gmail\.com|googlemail\.com)\b",
     re.IGNORECASE,
 )
 
@@ -147,15 +139,14 @@ def test_guard_regexes_catch_planted_violations():
     sample_billing = "01" + "ABCD-23EF45-6789AB"
     assert BILLING_ACCOUNT_ID_RE.search(f'billing_account = "{sample_billing}"')
 
-    for domain in ("alto" + "strat.com", "corp" + ".google.com", "google" + "plex.com"):
+    for domain in ("gmail.com", "googlemail.com", "GMail.COM"):
         assert RESTRICTED_ADDRESS_RE.search(f"admin@{domain}")
-        assert RESTRICTED_ADDRESS_RE.search(f"https:// host.{domain}/path")
+    assert not RESTRICTED_ADDRESS_RE.search("tester@example.com")
 
 
 # Google email addresses in code and infrastructure: operator- or team-specific values (alert recipients,
 # owners, test users) come from the operator's environment or use example.com, never a real address.
-# Assembled from parts so the guard file itself never trips plain-text diff scanners.
-GOOGLE_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@(?:" + "google" + r"|" + "google" + r"plex)\.com\b", re.IGNORECASE)
+GOOGLE_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@google\.com\b", re.IGNORECASE)
 GOOGLE_EMAIL_DIRS = ("infrastructure/", "apps/", "packages/", "catalog/", "scripts/")
 # Clearly public addresses allowed in those directories, with the reason. Empty today.
 GOOGLE_EMAIL_ALLOWLIST: dict[str, str] = {}
@@ -179,7 +170,7 @@ def test_no_google_email_addresses_in_code_or_infrastructure():
 
 
 def test_google_email_regex_catches_planted_addresses():
-    for domain in ("google" + ".com", "google" + "plex.com", "Google" + ".COM"):
+    for domain in ("google" + ".com", "Google" + ".COM"):
         assert GOOGLE_EMAIL_RE.search(f'alert_email_address = "team-alerts@{domain}"')
     assert not GOOGLE_EMAIL_RE.search("sa-agent@esm-dev-cx-agents.iam.gserviceaccount.com")
     assert not GOOGLE_EMAIL_RE.search("tester@example.com")

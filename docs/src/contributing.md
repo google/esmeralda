@@ -96,6 +96,11 @@ uv run --frozen esmeralda catalog resolve --env all --check
 make lock-check test-guards
 ```
 
+The built-in guard rules are generic. Deployment-specific markers belong in a
+local terms file (`~/.config/esmeralda/guard-terms.txt` or
+`ESMERALDA_GUARD_TERMS_FILE`), never in the repository, not even split or
+encoded; see [Local marker terms](3-agentops-and-lifecycle/04-operating-with-agents.md#local-marker-terms).
+
 ### Unit tests in CI
 
 The **Tests** workflow (`.github/workflows/tests.yml`) runs `make test` on every
