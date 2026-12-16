@@ -139,7 +139,7 @@ def test_guard_regexes_catch_planted_violations():
     sample_billing = "01" + "ABCD-23EF45-6789AB"
     assert BILLING_ACCOUNT_ID_RE.search(f'billing_account = "{sample_billing}"')
 
-    for domain in ("gmail.com", "googlemail.com", "GMail.COM"):
+    for domain in ("gmail.com", "googlemail.com", "GMail.COM"):  # guard: allow planted mailbox domains
         assert RESTRICTED_ADDRESS_RE.search(f"admin@{domain}")
     assert not RESTRICTED_ADDRESS_RE.search("tester@example.com")
 

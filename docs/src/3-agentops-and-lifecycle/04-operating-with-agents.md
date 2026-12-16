@@ -211,6 +211,52 @@ Because Esmeralda is a public reference blueprint—and because enterprise teams
 
 You can also add local, untracked regex patterns (one case-insensitive regex per line, `#` comments) to `$(git rev-parse --git-common-dir)/info/sensitive-patterns` or point `ESMERALDA_SENSITIVE_PATTERNS_FILE` at a local file outside the repository. To bypass the hook once for a reviewed false positive, set `SKIP_SENSITIVE_SCAN=1`.
 
+### Identifier allowlist
+
+A denylist only catches the names someone thought of in advance. The guard works the other way
+around for environment identifiers: it extracts every value shaped like one and fails on any value
+that is not on the reviewed allowlist in
+[`contracts/guard-allowlist.yaml`](https://github.com/google/esmeralda/blob/main/contracts/guard-allowlist.yaml).
+
+| Detected shape | Examples of what is flagged |
+|---|---|
+| email (and `corporate email` for the company domain) | a real person's or team's address |
+| hostname or URL host (`internal hostname` for `corp`, `intranet`, `internal`, `lan` zones) | a company host, a real Cloud Run URL |
+| project id (after `projects/`, `project =`, `--project`, registry paths) | a real project id with its random suffix |
+| project number (12 digits after `projects/`, `project_number`, `service-`) | a real project number |
+| billing account id, organization or folder id | any real one |
+| monorepo path (`//depot/<path>`, `//<package>:<target>`) | paths from a private monorepo |
+
+The allowlist holds only synthetic, placeholder and public values: RFC 2606 names (`example.com`,
+`*.example`, `*.test`), the blueprint's private zone `*.esmeralda.internal`, the synthetic naming
+schemes (`esm-<env>-*`, `demo-*`, mock service accounts, all-zero numbers), public Google API and
+console hosts (`*.googleapis.com`), public registries and package hosts, documentation sites, and
+the fictional sample data. Generated lock files and license texts are skipped.
+
+* **A finding?** Replace the value with a placeholder (`<project-id>`, `example.com`) or a synthetic
+  value that already matches the allowlist.
+* **A value that is genuinely public or synthetic?** Add it to the narrowest kind in
+  `contracts/guard-allowlist.yaml` (a glob, or `re:<regex>` for a full-match regex), with a comment
+  if it is not obvious. The change is reviewed like any other code. Never add a real environment
+  value.
+* **A one-off on a single line?** End the line with a comment `guard: allow <reason>` (after `#`,
+  `//`, `--`, `;` or `<!--`). The line's
+  identifiers no longer fail the guard, but every escape is printed on each run (and in CI), so a
+  reviewer sees it.
+* **Calibrating?** `uv run --frozen esmeralda guard --all --identifiers-report` lists every value
+  not on the allowlist with its count, without masking (run it locally, not in CI).
+
+Findings print masked values, because CI logs are public.
+
+### Secret scanning with gitleaks
+
+When `gitleaks` is on `PATH`, `esmeralda guard` also runs it with the repository's
+`.gitleaks.toml` (the default gitleaks rules, plus one narrow allowlist entry for the synthetic leak
+canaries in tests): `gitleaks dir` for `--all`, `gitleaks git --log-opts <range>` for `--diff`, and
+the staged changes for `--staged`. Inline `gitleaks:allow` comments are ignored. Without the binary
+the guard prints a notice and skips it. The **Guards** workflow installs a pinned, checksum-verified
+gitleaks release and passes `--require-gitleaks`, so CI always runs it.
+
 ### Local marker terms
 
 The built-in rules are generic (keys, tokens, shortlinks, id formats). Names and markers specific to

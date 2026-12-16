@@ -33,23 +33,31 @@ Scans staged changes (``--staged``), a git diff range (``--diff <range>``), all 
   ``esmeralda.catalog.snapshot`` header) are also checked for environment literals and secrets:
   raw 12-digit project numbers, organization or folder ids, emails and IAM members / LDAP-like
   users, and token-like strings (:data:`esmeralda.catalog.snapshot.SNAPSHOT_RULES`). Snapshots must
-  use placeholders (``{org}``, ``{project:<alias>}``, ``{project_number:<alias>}``, ...) instead.
+  use placeholders (``{org}``, ``{project:<alias>}``, ``{project_number:<alias>}``, ...) instead;
+* the **identifier allowlist** (:mod:`esmeralda.ops.guard_ids`): every identifier-shaped value
+  (emails, hostnames, project ids and numbers, billing/org/folder ids, monorepo paths) that is not
+  on ``contracts/guard-allowlist.yaml`` fails; reviewed inline escapes are reported;
+* ``gitleaks`` (entropy and provider secret rules, config ``.gitleaks.toml``) when it is on
+  ``PATH``; ``--require-gitleaks`` makes a missing binary an error (CI).
 """
 
 from __future__ import annotations
 
 import ast
 import fnmatch
+import json
 import logging
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from esmeralda.catalog.snapshot import SNAPSHOT_RULES, is_snapshot_text
-from esmeralda.ops import repo
+from esmeralda.ops import guard_ids, repo
 from esmeralda.ops.repo import OpsError
 
 log = logging.getLogger(__name__)
@@ -485,12 +493,90 @@ def scan_files(
     return findings
 
 
+GITLEAKS_CONFIG = ".gitleaks.toml"
+
+
+def _id_findings(hits: list[guard_ids.IdHit]) -> tuple[list[Finding], list[dict[str, Any]]]:
+    violations, escapes = guard_ids.split(hits)
+    findings = [Finding(h.where, f"identifier not on the allowlist: {h.kind}", mask(h.value)) for h in violations]
+    return findings, [h.to_dict() for h in escapes]
+
+
+def scan_identifiers_files(root: Path, paths: list[str], allow: guard_ids.Allowlist) -> list[guard_ids.IdHit]:
+    hits: list[guard_ids.IdHit] = []
+    for rel_path in paths:
+        full = root / rel_path
+        if allow.skips(rel_path) or not full.is_file():
+            continue
+        try:
+            raw = full.read_bytes()
+        except OSError:
+            continue
+        if b"\x00" in raw[:8192]:
+            continue
+        lines = list(enumerate(raw.decode("utf-8", errors="replace").splitlines(), 1))
+        hits.extend(guard_ids.scan_lines(rel_path, lines, allow))
+    return hits
+
+
+def scan_identifiers_diff(diff: str, allow: guard_ids.Allowlist) -> list[guard_ids.IdHit]:
+    by_path: dict[str, list[tuple[int, str]]] = {}
+    for path, lineno, text in parse_added_lines(diff):
+        by_path.setdefault(path, []).append((lineno, text))
+    hits: list[guard_ids.IdHit] = []
+    for path, lines in by_path.items():
+        hits.extend(guard_ids.scan_lines(path, lines, allow))
+    return hits
+
+
+def run_gitleaks(
+    root: Path, mode: str, diff_range: str | None = None, *, required: bool = False
+) -> tuple[str, list[Finding]]:
+    """Runs ``gitleaks`` (if on PATH) with the repository config; returns ``(status, findings)``."""
+    exe = shutil.which("gitleaks")
+    if exe is None:
+        if required:
+            raise OpsError("gitleaks is required (--require-gitleaks) but not on PATH")
+        return "not installed", []
+    if mode == "all":
+        target = [exe, "dir", str(root)]
+    elif mode == "diff" and diff_range:
+        target = [exe, "git", str(root), "--log-opts", diff_range]
+    else:
+        target = [exe, "git", str(root), "--pre-commit", "--staged"]
+    with tempfile.TemporaryDirectory() as tmp:
+        report = Path(tmp) / "gitleaks.json"
+        cmd = [
+            *target,
+            "--config", str(root / GITLEAKS_CONFIG),
+            "--redact", "--no-banner", "--ignore-gitleaks-allow", "--log-level", "error",
+            "--report-format", "json", "--report-path", str(report), "--exit-code", "0",
+        ]  # fmt: skip
+        res = repo.run(cmd, cwd=root, timeout=600.0, what="gitleaks")
+        if res.returncode != 0:
+            raise repo.failure("gitleaks", res)
+        data = json.loads(report.read_text() or "[]") if report.is_file() else []
+    findings: list[Finding] = []
+    for item in data:
+        path = str(item.get("File", ""))
+        try:
+            path = Path(path).resolve().relative_to(root.resolve()).as_posix()
+        except ValueError:
+            pass
+        commit = str(item.get("Commit") or "")[:10]
+        where = f"{path}:{item.get('StartLine', 0)}" + (f" ({commit})" if commit else "")
+        findings.append(Finding(where, f"gitleaks: {item.get('RuleID', 'secret')}"))
+    return "ran", findings
+
+
 def run_guard(
     root: Path,
     *,
     mode: str = "staged",
     diff_range: str | None = None,
     message_file: str | Path | None = None,
+    require_gitleaks: bool = False,
+    identifiers_report: bool = False,
 ) -> dict[str, Any]:
     """Runs the sensitive-content scan in ``staged``, ``diff``, ``all`` or ``message`` mode."""
     if os.environ.get("SKIP_SENSITIVE_SCAN") == "1":
@@ -500,23 +586,23 @@ def run_guard(
     tfile = terms_file()
     term_rules = load_terms(tfile, root)
     rules = BUILTIN_CONTENT_RULES + load_patterns(pfile) + term_rules
+    allow = guard_ids.Allowlist.load(root)
 
     if message_file is not None:
         msg_path = Path(message_file)
         if not msg_path.is_file():
             raise OpsError(f"Commit message file not found: {message_file}")
         lines = msg_path.read_text(errors="replace").splitlines()
-        findings = [
-            f
-            for n, line in enumerate(lines, 1)
-            if not line.startswith("#")
-            for f in scan_text(f"commit message:{n}", line, rules)
-        ]
+        kept = [(n, line) for n, line in enumerate(lines, 1) if not line.startswith("#")]
+        findings = [f for n, line in kept for f in scan_text(f"commit message:{n}", line, rules)]
+        id_findings, escapes = _id_findings(guard_ids.scan_lines("commit message", kept, allow))
+        findings += id_findings
         return {
             "ok": not findings,
             "mode": "message",
             "scanned_files": 1,
             "local_markers": str(tfile) if term_rules else None,
+            "escapes": escapes,
             "findings": [f.to_dict() for f in findings],
         }
 
@@ -529,6 +615,7 @@ def run_guard(
             raise repo.failure("git ls-files", res)
         paths = [p for p in res.stdout.splitlines() if p.strip()]
         findings = scan_files(root, paths, rules)
+        id_hits = scan_identifiers_files(root, paths, allow)
     elif mode == "diff":
         if not diff_range:
             raise OpsError("--diff requires a commit range (e.g. origin/main...HEAD)")
@@ -539,6 +626,7 @@ def run_guard(
         names_res = repo.run([*base_cmd, "--name-only"], cwd=root, timeout=30.0, what=f"git diff {diff_range}")
         paths = [p for p in names_res.stdout.splitlines() if p.strip()]
         findings = scan_diff(diff_res.stdout, paths, rules, root)
+        id_hits = scan_identifiers_diff(diff_res.stdout, allow)
     else:
         base_cmd = ["git", "diff", "--cached", "--no-color", "--no-ext-diff", "--diff-filter=ACMR"]
         diff_res = repo.run([*base_cmd, "-U0"], cwd=root, timeout=30.0, what="git diff --cached")
@@ -547,13 +635,29 @@ def run_guard(
         names_res = repo.run([*base_cmd, "--name-only"], cwd=root, timeout=30.0, what="git diff --cached")
         paths = [p for p in names_res.stdout.splitlines() if p.strip()]
         findings = scan_diff(diff_res.stdout, paths, rules, root)
+        id_hits = scan_identifiers_diff(diff_res.stdout, allow)
 
-    return {
+    id_findings, escapes = _id_findings(id_hits)
+    findings += id_findings
+    gitleaks_status, leak_findings = run_gitleaks(root, mode, diff_range, required=require_gitleaks)
+    findings += leak_findings
+
+    data: dict[str, Any] = {
         "ok": not findings,
         "mode": mode,
         "diff_range": diff_range,
         "scanned_files": len(paths),
         "local_patterns": str(pfile) if pfile and pfile.is_file() else None,
         "local_markers": str(tfile) if term_rules else None,
+        "gitleaks": gitleaks_status,
+        "escapes": escapes,
         "findings": [f.to_dict() for f in findings],
     }
+    if identifiers_report:
+        counts: dict[tuple[str, str], int] = {}
+        for hit in guard_ids.split(id_hits)[0]:
+            counts[(hit.kind, hit.value)] = counts.get((hit.kind, hit.value), 0) + 1
+        data["identifiers"] = [
+            {"kind": k, "value": v, "count": n} for (k, v), n in sorted(counts.items(), key=lambda kv: -kv[1])
+        ]
+    return data

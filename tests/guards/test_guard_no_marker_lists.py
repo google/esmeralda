@@ -33,6 +33,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 GUARD_SOURCES = (
     "packages/esmeralda/src/esmeralda/ops/guard.py",
+    "packages/esmeralda/src/esmeralda/ops/guard_ids.py",
     "packages/esmeralda/tests/test_cli_ops.py",
     "packages/esmeralda/tests/test_guard_local_markers.py",
     "tests/guards/test_repo_guards.py",
@@ -53,6 +54,11 @@ GENERIC_WORDS = {
     "example-corp",
     "widget",
     "test",
+    # Generic DNS top-level domains, URL schemes and network-zone labels used by the identifier
+    # detectors (esmeralda.ops.guard_ids): formats, not names.
+    "com", "net", "org", "io", "goog", "google", "internal", "corp", "intranet", "lan", "edu", "gov",
+    "example", "invalid", "localhost", "app", "run", "cloud", "local", "ai",
+    "https?", "wss?", "grpcs?", "ftp", "ssh", "git",
 }
 
 _BARE_WORD = re.compile(r"[A-Za-z][A-Za-z0-9_-]*(?:\\?\.[A-Za-z0-9_-]+)*")

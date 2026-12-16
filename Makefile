@@ -352,10 +352,10 @@ verify: ## Run gateway conformance probes and remote specialist + orchestrator q
 logs: ## Fetch recent Cloud Logging entries for an agent or MCP service: TARGET_NAME=<target> ENV=<env>
 	@uv run esmeralda logs $(TARGET_NAME) --env $(ENV)
 
-guard: ## Scan all tracked files in the repository for secrets and forbidden internal strings
+guard: ## Scan all tracked files for secrets, identifiers not on contracts/guard-allowlist.yaml and forbidden strings (+ gitleaks if installed)
 	@uv run esmeralda guard --all
 
-guard-staged: ## Scan staged files for secrets and forbidden internal strings
+guard-staged: ## Scan staged changes for secrets, identifiers not on the allowlist and forbidden strings (+ gitleaks if installed)
 	@uv run esmeralda guard --staged
 
 build-package: ## Build a standalone wheel and sdist of the esmeralda package (as esmeralda-platform; not published on PyPI) into dist/ and verify contents
