@@ -514,6 +514,16 @@ def _format_guard(data: dict[str, Any]) -> str:
     if data.get("skipped"):
         return "⚠️  Sensitive-content scan skipped (SKIP_SENSITIVE_SCAN=1)."
     findings = data.get("findings") or []
+    notes: list[str] = []
+    for esc in data.get("escapes") or []:
+        value = f" {esc['kind']}" if esc.get("value") else " (no identifier on the line)"
+        notes.append(f"  • {esc['where']}: inline escape{value}: {esc.get('escape') or '(no reason given)'}")
+    if notes:
+        notes.insert(0, f"ℹ️  {len(notes)} reviewed inline escape(s) (guard allow comments):")
+    if data.get("gitleaks") == "not installed":
+        notes.append("ℹ️  gitleaks not on PATH: secret-entropy scan skipped (CI runs it).")
+    for ident in data.get("identifiers") or []:
+        notes.append(f"  ? {ident['count']:5d} {ident['kind']}: {ident['value']}")
     if not findings:
         passed = f"✅ Guard passed ({data.get('mode')} mode, {data.get('scanned_files', 0)} file(s) checked)."
         if "local_markers" in data and not data["local_markers"]:
@@ -521,14 +531,19 @@ def _format_guard(data: dict[str, Any]) -> str:
                 "\nℹ️  No local marker terms file configured "
                 "(ESMERALDA_GUARD_TERMS_FILE or ~/.config/esmeralda/guard-terms.txt)."
             )
-        return passed
+        return "\n".join([passed, *notes])
     lines = [
         f"⛔ Sensitive-content check failed ({len(findings)} finding(s) in {data.get('mode')} mode):"
     ]
     for f in findings:
         snippet = f"  [{f['snippet']}]" if f.get("snippet") else ""
         lines.append(f"  • {f.get('where')}: {f.get('rule')}{snippet}")
-    return "\n".join(lines)
+    if any("allowlist" in str(f.get("rule")) for f in findings):
+        lines.append(
+            "  → synthetic or public value? add it to contracts/guard-allowlist.yaml (reviewed); "
+            "otherwise replace it with a placeholder."
+        )
+    return "\n".join(lines + notes)
 
 
 def _format_catalog_show(
@@ -943,6 +958,8 @@ def _ops_dispatch(args: argparse.Namespace) -> int:
                 mode=mode,
                 diff_range=args.diff,
                 message_file=args.message_file,
+                require_gitleaks=args.require_gitleaks,
+                identifiers_report=args.identifiers_report,
             )
             print(json.dumps(data, indent=2) if args.json else _format_guard(data))
             return 0 if data.get("ok") else 1
@@ -1598,6 +1615,14 @@ def _parser() -> argparse.ArgumentParser:
     guard_mode.add_argument("--diff", metavar="RANGE", help="scan a git diff range (e.g. origin/main...HEAD)")
     guard_mode.add_argument("--all", action="store_true", help="scan all tracked files in the repository")
     guard_mode.add_argument("--message-file", help="scan a commit message file")
+    guard_p.add_argument(
+        "--require-gitleaks", action="store_true", help="fail when gitleaks is not on PATH (CI); default: skip it"
+    )
+    guard_p.add_argument(
+        "--identifiers-report",
+        action="store_true",
+        help="also list every identifier not on contracts/guard-allowlist.yaml with its count (calibration)",
+    )
     _add_common_ops_flags(guard_p, with_env=False)
 
     state_p = sub.add_parser(
@@ -1752,7 +1777,7 @@ def _parser() -> argparse.ArgumentParser:
         "start one run, debugging (logs, look, conversations, inspect), and confirmed prompt unblock (keys)",
     )
     # Literal copies of esmeralda.ops.factory defaults (not imported here: it pulls in httpx); a test pins them.
-    factory_defaults = {"base_url": "http://127.0.0.1:8787", "skill_version": "1.4.0"}
+    factory_defaults = {"base_url": "http://127.0.0.1:8787", "skill_version": "1.5.0"}
     factory_sub = factory_p.add_subparsers(dest="factory_cmd", required=True)
     f_bootstrap = factory_sub.add_parser(
         "bootstrap",

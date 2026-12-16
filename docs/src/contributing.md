@@ -85,6 +85,10 @@ check. It runs:
   pre-commit and commit-msg hooks check locally; since every pushed commit is
   public, a secret added in one commit and removed in a later one still fails
   the PR.
+* A pinned, checksum-verified `gitleaks` release, run by `esmeralda guard`
+  (`--require-gitleaks`) with `.gitleaks.toml`. Every guard run also checks
+  identifiers against `contracts/guard-allowlist.yaml`; see
+  [Identifier allowlist](3-agentops-and-lifecycle/04-operating-with-agents.md#identifier-allowlist).
 * `esmeralda catalog resolve --env all --check` (`catalog/.resolved/` is up to date).
 * `make lock-check` and `make test-guards` (offline, with OpenTofu).
 

@@ -1,0 +1,15 @@
+# gitleaks configuration for `esmeralda guard` and the Guards workflow.
+# The built-in gitleaks rules (provider tokens, private keys, generic high-entropy secrets) apply
+# as is; the only allowlist entry is the synthetic leak canary used by the credential-leak tests.
+# `esmeralda guard` runs gitleaks with --ignore-gitleaks-allow, so inline gitleaks:allow comments
+# do not silence a finding: add a narrow, reviewed entry here instead.
+
+title = "esmeralda"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic leak canaries in the credential-leak tests (not credentials)"
+regexTarget = "match"
+regexes = ['''synthetic-(leak|a2a)-canary-[0-9a-f]+''']
