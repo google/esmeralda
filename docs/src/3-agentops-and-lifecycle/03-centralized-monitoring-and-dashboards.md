@@ -406,7 +406,11 @@ All tiles are PromQL over the usage metrics:
 > [!NOTE]
 > The former platform SLOs pointed at `support-assistant` as a Cloud Run service, but it runs on Agent Engine, so they never had data. The agent SLOs now use the Agent Engine platform metrics, which every Reasoning Engine emits whatever its framework.
 >
-> The entry point SLO measures what every caller of `*.<domain>` sees, whatever the backend (direct, an adapter or Apigee), so its goal is stricter than a single MCP server's or agent's. Like every goal here, it is a starting point, not a measured baseline yet. It has no data when nothing calls the entry point: a health signal for quiet periods (certificate, DNS, load balancer) is a separate follow-up.
+> The entry point SLO measures what every caller of `*.<domain>` sees, whatever the backend (direct, an adapter or Apigee), so its goal is stricter than a single MCP server's or agent's. Like every goal here, it is a starting point, not a measured baseline yet.
+
+The private test VM runs a probe every minute so operators can detect entry point failures during quiet periods. The probe resolves both the root name and a subdomain covered by the wildcard DNS record. For each name it checks that the TLS listener presents a certificate trusted by the internal CA and that it connected to the reserved IP. It stops after the TLS handshake, leaving request-based SLOs to measure actual requests. Use `make test-gateway` to check individual routes and workloads.
+
+The VM reports `custom.googleapis.com/esmeralda/entrypoint_probe_success` to Cloud Monitoring. The governance notification channels receive alerts for five minutes of failed probes, or ten minutes without a sample once the probe has started reporting. On an existing test VM, run `sudo google_metadata_script_runner startup` after applying the updated unit to install the timer immediately. Check its logs with `journalctl -u esmeralda-entrypoint-probe.service`.
 
 ### Cloud Data Loss Prevention (DLP) PII Template
 
