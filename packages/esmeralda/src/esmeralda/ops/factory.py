@@ -60,6 +60,10 @@ LAUNCH_SETTLED_PHASES = frozenset(
 )
 TEMPLATE_EXCLUDED_DIRS = ("tests",)
 HARNESS = "gemini-cli"
+# Model a run uses when it is started on a non-default harness (``factory start --harness``) without
+# --model: the template's model is the gemini-cli one. The antigravity harness runs in gateway mode
+# with the models its image pins (scion-antigravity: AGY_LLM_GATEWAY_MODELS / admin_settings.json).
+HARNESS_DEFAULT_MODELS = {"antigravity": "gemini-4-neon"}
 LEAD_AGENT = "esmeralda-lead"
 HUB_UNIT = "layer-5-workloads/factories/scion-hub"
 HUB_GKE_UNIT = "layer-5-workloads/factories/scion-hub-gke"
@@ -117,6 +121,11 @@ def load_factory_projects(root: Path, env: str) -> dict[str, dict[str, Any]]:
 
 def template_dir(root: Path, agent: dict[str, Any]) -> Path:
     return root / agent["scion_template"]
+
+
+def agent_harnesses(agent: dict[str, Any]) -> list[str]:
+    """Harness-configs a factory agent may run on (catalog ``runtime.scion.harnesses``), default first."""
+    return list(agent.get("scion_harnesses") or [HARNESS])
 
 
 def agent_env_var(name: str) -> str:
@@ -286,6 +295,8 @@ class Desired:
     skill_version: str
     skill_description: str
     harness: str = HARNESS
+    # Template name -> harness the template is created with (the agent's default harness).
+    template_harnesses: dict[str, str] = field(default_factory=dict)
 
     def settings(self) -> dict[str, str]:
         """Project settings besides the default identity: the lead may dispatch children (max role
@@ -329,7 +340,8 @@ def desired_state(root: Path, ctx: Context, *, team: str | None = None,
     skill_dir = root / SKILL_DIR
     if not (skill_dir / "SKILL.md").is_file():
         raise OpsError(f"missing skill {SKILL_DIR}/SKILL.md")
-    return Desired(ctx.env, specs, scion_hub.collect_files(skill_dir), skill_version, skill_description(root))
+    return Desired(ctx.env, specs, scion_hub.collect_files(skill_dir), skill_version, skill_description(root),
+                   template_harnesses={name: agent_harnesses(a)[0] for name, a in sorted(agents.items())})
 
 
 # ------------------------------------------------------------------------------------------
@@ -504,7 +516,7 @@ def _publish_skill(client: HubClient, desired: Desired, pid: str) -> str:
 
 def _sync_template(client: HubClient, desired: Desired, pid: str, name: str, files: list[FileEntry],
                    tpl: dict[str, Any] | None) -> str:
-    tpl = tpl or client.create_template(pid, name, desired.harness)
+    tpl = tpl or client.create_template(pid, name, desired.template_harnesses.get(name, desired.harness))
     client.upload_template(tpl["id"], files)
     return f"uploaded template {name} ({len(files)} files)"
 
@@ -754,11 +766,21 @@ def task_text_warnings(task: str | None) -> list[str]:
 
 def start_request(root: Path, ctx: Context, *, team: str, agent: str, issue: int | None = None,
                   task: str | None = None, role: str | None = None, now: float | None = None,
-                  allow_shell_metachars: bool = False) -> tuple[str, dict]:
-    """``(project slug, CreateAgentRequest body without projectId)`` for one run."""
+                  allow_shell_metachars: bool = False, harness: str | None = None,
+                  model: str | None = None) -> tuple[str, dict]:
+    """``(project slug, CreateAgentRequest body without projectId)`` for one run.
+
+    ``harness`` picks one of the agent's catalog harnesses (``runtime.scion.harnesses``) for this run;
+    a non-default harness also sets the run's model (``model``, else ``HARNESS_DEFAULT_MODELS``).
+    """
     agents = load_factory_agents(root, ctx.env)
     if agent not in agents:
         raise OpsError(f"unknown factory agent {agent!r} (catalog: {', '.join(sorted(agents))})")
+    allowed = agent_harnesses(agents[agent])
+    chosen_harness = harness or allowed[0]
+    if chosen_harness not in allowed:
+        raise OpsError(f"factory agent {agent} may not run on harness {chosen_harness!r} "
+                       f"(catalog runtime.scion.harnesses: {', '.join(allowed)})")
     (slug, entry), *rest = sorted(team_projects(load_factory_projects(root, ctx.env), team).items())
     if rest:
         raise OpsError(f"team {team!r} has several Scion projects; pass the project slug as --team")
@@ -788,6 +810,13 @@ def start_request(root: Path, ctx: Context, *, team: str, agent: str, issue: int
         "gcp_identity": {"metadata_mode": "assign",
                          "service_account_id": sa_email(entry["agents"][agent], ctx.factory_project)},
     }
+    run_model = model or (HARNESS_DEFAULT_MODELS.get(chosen_harness) if chosen_harness != allowed[0] else None)
+    if chosen_harness != allowed[0]:
+        labels["esmeralda-harness"] = chosen_harness
+        body["harnessConfig"] = chosen_harness
+        body["config"]["harness_config"] = chosen_harness
+    if run_model:
+        body["config"]["model"] = run_model
     chosen_role = role or ("full" if agent == LEAD_AGENT else "")
     if chosen_role:
         body["agentRole"] = chosen_role
@@ -891,6 +920,8 @@ def start(
     dry_run: bool = False,
     timeout: float = START_TIMEOUT,
     allow_shell_metachars: bool = False,
+    harness: str | None = None,
+    model: str | None = None,
     poll_initial: float = START_POLL_INITIAL,
     poll_max: float = START_POLL_MAX,
     sleep: Callable[[float], None] = time.sleep,
@@ -898,7 +929,7 @@ def start(
 ) -> dict[str, Any]:
     slug, body = start_request(
         root, ctx, team=team, agent=agent, issue=issue, task=task, role=role,
-        allow_shell_metachars=allow_shell_metachars,
+        allow_shell_metachars=allow_shell_metachars, harness=harness, model=model,
     )
     task_warnings = task_text_warnings(task)
     if dry_run or client is None:
@@ -999,9 +1030,14 @@ def format_start(data: dict[str, Any]) -> str:
     if data["dry_run"]:
         req = data["request"]
         sa = req["gcp_identity"]["service_account_id"]
+        extra = ""
+        if req.get("harnessConfig"):
+            extra += f", harness {req['harnessConfig']}"
+        if (req.get("config") or {}).get("model"):
+            extra += f", model {req['config']['model']}"
         lines = [
             f"🧪 Would start {req['template']} as '{req['name']}' in project {data['project']} "
-            f"(service account {sa}{', role ' + req['agentRole'] if req.get('agentRole') else ''})",
+            f"(service account {sa}{', role ' + req['agentRole'] if req.get('agentRole') else ''}{extra})",
             f"   task: {req['task']}",
         ]
         lines += [f"   ⚠️  {w}" for w in data.get("warnings") or []]

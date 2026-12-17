@@ -1,0 +1,15 @@
+{
+  "gateway": {
+    "enabled": true,
+    "url": "http://127.0.0.1:8787",
+    "wireProtocol": "genai",
+    "apiKey": "esmeralda-local-proxy",
+    "routeWebFetch": true
+  },
+  "models": {
+    "list": [
+      {"modelId": "gemini-4-neon"},
+      {"modelId": "gemini-4-hydrogen"}
+    ]
+  }
+}

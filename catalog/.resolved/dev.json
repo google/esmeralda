@@ -392,6 +392,10 @@
         "requests_per_minute": 60,
         "tokens_per_minute": 120000
       },
+      "scion_harnesses": [
+        "gemini-cli",
+        "antigravity"
+      ],
       "scion_template": "apps/factory/agents/esmeralda-builder",
       "short": "bld"
     },

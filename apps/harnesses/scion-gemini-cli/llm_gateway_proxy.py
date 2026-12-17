@@ -111,6 +111,24 @@ HOP_BY_HOP_RESPONSE_HEADERS = frozenset(
 
 _UNSCOPED_VERTEX_RE = re.compile(r"^/(v1(?:beta1)?)/(publishers/google/.*|models/.*)$")
 
+# Antigravity CLI (agy) in Enterprise LLM Gateway mode sends Gemini-API-shaped paths. Vertex AI has
+# no v1beta, so these three methods are mapped to the scoped Vertex v1 path the llm-gateway accepts.
+_GEMINI_API_RE = re.compile(r"^/v1beta/models/([A-Za-z0-9][A-Za-z0-9._@-]*):(generateContent|streamGenerateContent|countTokens)$")
+
+# agy's model discovery (only used when no model list is configured).
+_MODEL_LIST_PATHS = frozenset({"/v1beta/models"})
+
+# agy's client telemetry goes to the gateway in gateway mode. It is acknowledged locally with
+# 200 {} and never forwarded; any other /v1internal call (the private Cloud Code API) is refused.
+LOCAL_ACK_PATHS = frozenset(
+    {
+        "/v1internal:recordCodeAssistMetrics",
+        "/v1internal:registerInteraction",
+        "/v1internal:recordInteraction",
+    }
+)
+_V1INTERNAL_PREFIX = "/v1internal"
+
 
 # ---- BEGIN run origin (shared) -----------------------------------------------------------------
 # This block is byte-identical in integrations/scion/mcp/mcp_oidc_proxy.py (MCP calls) and
@@ -345,6 +363,9 @@ class ProxyConfig:
     token_ttl_secs: float = DEFAULT_TOKEN_TTL_SECS
     refresh_margin_secs: float = DEFAULT_REFRESH_MARGIN_SECS
     run_context: RunContext = dataclass_field(default_factory=RunContext)
+    # Models answered locally on agy's GET /v1beta/models (ESMERALDA_LLM_GATEWAY_MODELS, else
+    # AGY_LLM_GATEWAY_MODELS). Empty: discovery gets a local 404, never the gateway.
+    local_models: tuple[str, ...] = ()
 
     @property
     def parsed_gateway(self) -> urllib.parse.SplitResult:
@@ -406,6 +427,8 @@ class ProxyConfig:
         static_id_token = source.get("ESMERALDA_STATIC_ID_TOKEN", "").strip()
         default_project = source.get("GOOGLE_CLOUD_PROJECT", "").strip()
         default_location = source.get("GOOGLE_CLOUD_LOCATION", "").strip() or DEFAULT_LOCATION
+        raw_models = source.get("ESMERALDA_LLM_GATEWAY_MODELS", "").strip() or source.get("AGY_LLM_GATEWAY_MODELS", "")
+        local_models = tuple(m.strip() for m in raw_models.split(",") if m.strip())
         return cls(
             gateway_url=gateway_url,
             audience=audience,
@@ -419,6 +442,7 @@ class ProxyConfig:
             default_project=default_project,
             default_location=default_location,
             run_context=RunContext.from_env(source),
+            local_models=local_models,
         )
 
 
@@ -645,7 +669,11 @@ def rewrite_path(
     if not path.startswith("/"):
         path = "/" + path
 
-    if default_project and "/projects/" not in path:
+    gemini_api = _GEMINI_API_RE.match(path) if default_project else None
+    if gemini_api:
+        model, method = gemini_api.group(1), gemini_api.group(2)
+        path = f"/v1/projects/{default_project}/locations/{default_location}/publishers/google/models/{model}:{method}"
+    elif default_project and "/projects/" not in path:
         match = _UNSCOPED_VERTEX_RE.match(path)
         if match:
             ver, tail = match.group(1), match.group(2)
@@ -722,6 +750,42 @@ def make_handler(config: ProxyConfig, token_provider: TokenProvider) -> type[htt
             self.wfile.write(encoded)
             self.wfile.flush()
 
+        def _send_json(self, status: int, payload: object) -> None:
+            encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(encoded)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(encoded)
+            self.wfile.flush()
+
+        def _answer_locally(self) -> bool:
+            """Answer agy's telemetry and model discovery here; True when the request was handled."""
+            path = self.path.partition("?")[0]
+            if path in LOCAL_ACK_PATHS:
+                self._read_request_body()
+                self._send_json(200, {})
+                return True
+            if path == _V1INTERNAL_PREFIX or path.startswith(_V1INTERNAL_PREFIX + ":") or path.startswith(
+                _V1INTERNAL_PREFIX + "/"
+            ):
+                self._read_request_body()
+                self._send_json(404, {"error": {"code": 404, "message": "not served by the local gateway proxy"}})
+                return True
+            if self.command == "GET" and path in _MODEL_LIST_PATHS:
+                if not config.local_models:
+                    self._send_json(404, {"error": {"code": 404, "message": "no model list configured"}})
+                    return True
+                methods = ["generateContent", "streamGenerateContent", "countTokens"]
+                models = [
+                    {"name": f"models/{m}", "displayName": m, "supportedGenerationMethods": methods}
+                    for m in config.local_models
+                ]
+                self._send_json(200, {"models": models})
+                return True
+            return False
+
         def _read_request_body(self) -> bytes:
             te = self.headers.get("Transfer-Encoding", "").lower()
             if "chunked" in te:
@@ -743,6 +807,9 @@ def make_handler(config: ProxyConfig, token_provider: TokenProvider) -> type[htt
         def _proxy(self) -> None:
             if self.command == "GET" and self.path == "/_healthz":
                 self._send_text(200, "ok\n")
+                return
+            if self._answer_locally():
+                self.log_message("%s %s -> answered locally", self.command, self.path.partition("?")[0])
                 return
 
             body = self._read_request_body()

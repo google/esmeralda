@@ -173,6 +173,12 @@ variable "agent_shell_image" {
   default     = ""
 }
 
+variable "agent_antigravity_image" {
+  description = "Optional Artifact Registry image reference for Scion's built-in antigravity harness-config (Esmeralda's scion-antigravity image: Antigravity CLI in Enterprise LLM Gateway mode behind the localhost llm-gateway proxy). Tag or @sha256: digest; tag references are resolved to an immutable digest at plan time and pinned via profiles.*.harness_overrides.antigravity.image. Empty: no override (agents can't use the antigravity harness governed)."
+  type        = string
+  default     = ""
+}
+
 variable "shared_dir_storage_class" {
   description = "Optional ReadWriteMany Kubernetes StorageClass for Scion project shared-dir PVCs (e.g. standard-rwx / Filestore or NFS). Empty by default so GKE never auto-provisions Filestore unless explicitly opted in."
   type        = string

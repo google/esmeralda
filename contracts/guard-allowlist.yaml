@@ -92,6 +92,7 @@ allow:
     - bughunters.google.com
     - developers.google.com
     - opensource.google
+    - antigravity.google  # public Antigravity CLI product and terms pages (scion-antigravity harness docs)
     - "*.gserviceaccount.com"
     - gserviceaccount.com
     - "*.apps.googleusercontent.com"

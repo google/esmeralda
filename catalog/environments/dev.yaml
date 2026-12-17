@@ -75,6 +75,16 @@ overrides:
   policy:
     factory:
       enabled: true
+  # Antigravity CLI variant of the builder (dev only): `esmeralda factory start --agent
+  # esmeralda-builder --harness antigravity` runs the same template, as the same service account,
+  # on Scion's antigravity harness-config with the scion-antigravity image (env.yaml
+  # integrations.scion.gke.antigravity_image): Enterprise LLM Gateway mode behind the localhost
+  # llm-gateway proxy. gemini-cli stays the default (first entry).
+  factory_agents:
+    esmeralda-builder:
+      runtime:
+        scion:
+          harnesses: [gemini-cli, antigravity]
 # Examples:
 # overrides:
 #   targets:

@@ -690,3 +690,170 @@ def test_agent_identity_mode_returns_502_when_metadata_returns_gsa_token():
             conn.close()
             assert resp.status == 502
             assert "Expected SPIFFE Agent Identity ID token" in body
+
+
+# ---------------------------------------------------------------------------
+# Antigravity CLI (agy) in Enterprise LLM Gateway mode (scion-antigravity harness)
+# ---------------------------------------------------------------------------
+# agy's gateway mode (AGY_LLM_GATEWAY_URL=http://127.0.0.1:8787) speaks the Gemini API shape
+# (/v1beta/models/{model}:{method}). Vertex AI has no v1beta, so the proxy maps it to the scoped
+# Vertex v1 path that the llm-gateway accepts. agy's client telemetry goes to the gateway in that
+# mode too: the proxy answers it locally so it never reaches the gateway.
+
+AGY_HEADERS = {
+    "Authorization": "Bearer placeholder-not-a-secret",
+    "User-Agent": "antigravity/cli/1.5.32 (linux; amd64; auth_method=gateway)",
+    "X-Goog-Ext-525006001-Bin": "CgdhZ3ktY2xp",
+    "X-Goog-Api-Client": "antigravity-cli/1.5.32",
+    "Content-Type": "application/json",
+}
+
+
+@pytest.mark.parametrize("method", ["generateContent", "streamGenerateContent", "countTokens"])
+def test_rewrite_path_maps_gemini_api_v1beta_to_scoped_vertex_v1(method: str):
+    got = proxy.rewrite_path(
+        f"/v1beta/models/gemini-4-neon:{method}?alt=sse",
+        base_path="/llm",
+        default_project="demo-proj",
+        default_location="global",
+    )
+    assert got == f"/llm/v1/projects/demo-proj/locations/global/publishers/google/models/gemini-4-neon:{method}?alt=sse"
+
+
+def test_rewrite_path_keeps_v1beta_path_without_default_project():
+    got = proxy.rewrite_path("/v1beta/models/gemini-4-neon:generateContent", base_path="/llm", default_project="")
+    assert got == "/llm/v1beta/models/gemini-4-neon:generateContent"
+
+
+def test_rewrite_path_does_not_touch_other_v1beta_paths():
+    got = proxy.rewrite_path(
+        "/v1beta/models/gemini-4-neon:embedContent", base_path="/llm", default_project="demo-proj"
+    )
+    assert got == "/llm/v1beta/models/gemini-4-neon:embedContent"
+
+
+def test_config_reads_the_local_model_list():
+    assert proxy.ProxyConfig.from_env({}).local_models == ()
+    cfg = proxy.ProxyConfig.from_env({"AGY_LLM_GATEWAY_MODELS": " gemini-4-neon, gemini-4-hydrogen ,,"})
+    assert cfg.local_models == ("gemini-4-neon", "gemini-4-hydrogen")
+    cfg = proxy.ProxyConfig.from_env(
+        {"AGY_LLM_GATEWAY_MODELS": "gemini-4-neon", "ESMERALDA_LLM_GATEWAY_MODELS": "gemini-4-hydrogen"}
+    )
+    assert cfg.local_models == ("gemini-4-hydrogen",)
+
+
+def _unreachable_proxy_config(**overrides) -> proxy.ProxyConfig:
+    """A proxy whose upstream and token source both fail: anything answered must be answered locally."""
+    return proxy.ProxyConfig(gateway_url="http://127.0.0.1:1/llm", listen_port=0, **overrides)
+
+
+def _failing_provider(cfg: proxy.ProxyConfig) -> proxy.TokenProvider:
+    def fetcher(audience: str, impersonate_sa: str) -> str:
+        raise AssertionError("a locally answered request must not fetch an ID token")
+
+    return proxy.TokenProvider(cfg, fetcher=fetcher)
+
+
+@pytest.mark.parametrize(
+    "path", ["/v1internal:recordCodeAssistMetrics", "/v1internal:registerInteraction", "/v1internal:recordInteraction"]
+)
+def test_proxy_answers_agy_telemetry_locally(path: str):
+    with _MockUpstreamServer(_ok_json) as upstream:
+        cfg = proxy.ProxyConfig(gateway_url=f"http://127.0.0.1:{upstream.port}/llm", listen_port=0)
+        with _RunningProxy(cfg, token_provider=_failing_provider(cfg)) as running:
+            conn = http.client.HTTPConnection("127.0.0.1", running.port, timeout=5)
+            conn.request("POST", path, body=b'{"metrics":[]}', headers=AGY_HEADERS)
+            resp = conn.getresponse()
+            body = resp.read()
+            conn.close()
+        assert resp.status == 200
+        assert json.loads(body) == {}
+        assert "application/json" in resp.getheader("Content-Type", "")
+        assert upstream.received == []
+
+
+def test_proxy_never_forwards_other_v1internal_calls():
+    with _MockUpstreamServer(_ok_json) as upstream:
+        cfg = proxy.ProxyConfig(gateway_url=f"http://127.0.0.1:{upstream.port}/llm", listen_port=0)
+        with _RunningProxy(cfg, token_provider=_failing_provider(cfg)) as running:
+            conn = http.client.HTTPConnection("127.0.0.1", running.port, timeout=5)
+            conn.request("POST", "/v1internal:loadCodeAssist", body=b"{}", headers=AGY_HEADERS)
+            resp = conn.getresponse()
+            resp.read()
+            conn.close()
+        assert resp.status == 404
+        assert upstream.received == []
+
+
+def test_proxy_lists_the_configured_models_locally():
+    cfg = _unreachable_proxy_config(local_models=("gemini-4-neon", "gemini-4-hydrogen"))
+    with _RunningProxy(cfg, token_provider=_failing_provider(cfg)) as running:
+        conn = http.client.HTTPConnection("127.0.0.1", running.port, timeout=5)
+        conn.request("GET", "/v1beta/models?pageSize=1000", headers=AGY_HEADERS)
+        resp = conn.getresponse()
+        body = json.loads(resp.read())
+        conn.close()
+    assert resp.status == 200
+    assert [m["name"] for m in body["models"]] == ["models/gemini-4-neon", "models/gemini-4-hydrogen"]
+    for model in body["models"]:
+        assert {"generateContent", "streamGenerateContent", "countTokens"} <= set(model["supportedGenerationMethods"])
+
+
+def test_proxy_model_discovery_without_a_model_list_is_a_local_404():
+    cfg = _unreachable_proxy_config()
+    with _RunningProxy(cfg, token_provider=_failing_provider(cfg)) as running:
+        conn = http.client.HTTPConnection("127.0.0.1", running.port, timeout=5)
+        conn.request("GET", "/v1beta/models", headers=AGY_HEADERS)
+        resp = conn.getresponse()
+        resp.read()
+        conn.close()
+    assert resp.status == 404
+
+
+def test_proxy_forwards_agy_gateway_calls_with_the_agent_identity_and_attribution_headers():
+    def upstream_sse(handler: http.server.BaseHTTPRequestHandler):
+        frame = b'data: {"candidates":[{"content":{"parts":[{"text":"pong"}]}}]}\n\n'
+        handler.send_response(200, "OK")
+        handler.send_header("Content-Type", "text/event-stream")
+        handler.send_header("Content-Length", str(len(frame)))
+        handler.end_headers()
+        handler.wfile.write(frame)
+
+    body = json.dumps(
+        {
+            "contents": [{"role": "user", "parts": [{"text": "ping"}]}],
+            "generationConfig": {"thinkingConfig": {"includeThoughts": True, "thinkingLevel": "HIGH"}},
+            "labels": {"trajectory_source": "CORTEX_TRAJECTORY_SOURCE_CLI"},
+        }
+    ).encode("utf-8")
+    with _MockUpstreamServer(upstream_sse) as upstream:
+        cfg = proxy.ProxyConfig(
+            gateway_url=f"http://127.0.0.1:{upstream.port}/llm",
+            listen_port=0,
+            static_id_token="agent-identity-token",
+            default_project="demo-proj",
+            default_location="global",
+        )
+        with _RunningProxy(cfg) as running:
+            conn = http.client.HTTPConnection("127.0.0.1", running.port, timeout=5)
+            conn.request(
+                "POST", "/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse", body=body, headers=AGY_HEADERS
+            )
+            resp = conn.getresponse()
+            got = resp.read()
+            conn.close()
+        assert resp.status == 200
+        assert b"pong" in got
+        assert len(upstream.received) == 1
+        req = upstream.received[0]
+        assert req["path"] == (
+            "/llm/v1/projects/demo-proj/locations/global/publishers/google/models/"
+            "gemini-4-neon:streamGenerateContent?alt=sse"
+        )
+        # The placeholder gateway key never leaves the container: the agent's ID token replaces it.
+        assert req["headers"]["authorization"] == "Bearer agent-identity-token"
+        # Antigravity usage attribution headers pass through unchanged.
+        assert req["headers"]["user-agent"] == AGY_HEADERS["User-Agent"]
+        assert req["headers"]["x-goog-ext-525006001-bin"] == AGY_HEADERS["X-Goog-Ext-525006001-Bin"]
+        assert req["headers"]["x-goog-api-client"] == AGY_HEADERS["X-Goog-Api-Client"]
+        assert req["body"] == body

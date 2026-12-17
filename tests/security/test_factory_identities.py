@@ -206,6 +206,26 @@ def test_resolver_rejects_bad_factory_agents():
     assert "'fa-ec1234-leadlong-longerenvname'" in text and "is not a valid GCP account id" in text
 
 
+def test_factory_agent_harnesses_default_to_gemini_cli_and_are_validated():
+    """runtime.scion.harnesses: gemini-cli unless declared; known harness names only, no duplicates."""
+    dev = catalog.resolve(REPO_ROOT, "dev")
+    compiled = resolver.compile_factory_agents(dev)
+    # dev runs the builder on antigravity too (per run, --harness); gemini-cli stays its default
+    assert compiled["esmeralda-builder"]["scion_harnesses"] == ["gemini-cli", "antigravity"]
+    assert all("scion_harnesses" not in a for n, a in compiled.items() if n != "esmeralda-builder")
+    prd = resolver.compile_factory_agents(_enabled("prd"))
+    assert all("scion_harnesses" not in a for a in prd.values()), "prd keeps every agent on gemini-cli"
+
+    doc = copy.deepcopy(dev.document)
+    doc["factory_agents"]["esmeralda-reviewer"]["runtime"]["scion"]["harnesses"] = ["claude"]
+    doc["factory_agents"]["esmeralda-lead"]["runtime"]["scion"]["harnesses"] = ["antigravity", "antigravity"]
+    doc["factory_agents"]["esmeralda-architect"]["runtime"]["scion"]["harnesses"] = "antigravity"
+    text = "\n".join(resolver._check_factory_agents(doc, dev.origins, "dev"))
+    assert "unknown harness(es) claude" in text
+    assert "lists a harness twice" in text
+    assert "runtime.scion.harnesses must be a list" in text
+
+
 def test_external_sources_may_not_declare_factory_agents():
     from esmeralda.catalog import merge
 
