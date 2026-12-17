@@ -40,6 +40,17 @@ locals {
       : "${local.shell_image_name}:${local.env_vars.locals.container_tag}"
     )
   )
+  # Optional Antigravity CLI harness (gateway mode): integrations.scion.gke.antigravity_image, "" = off.
+  antigravity_image_name = try(local.gke.antigravity_image, "")
+  antigravity_image_ref = (
+    local.antigravity_image_name == ""
+    ? ""
+    : (
+      lookup(local.image_digests, local.antigravity_image_name, "") != ""
+      ? "${local.antigravity_image_name}@${local.image_digests[local.antigravity_image_name]}"
+      : "${local.antigravity_image_name}:${local.env_vars.locals.container_tag}"
+    )
+  )
 
   # Optional custom OAuth 2.0 Client ID for programmatic Cloud Run IAP access by the in-cluster
   # broker (user-local env file, never hardcoded in the repository).
@@ -146,6 +157,7 @@ inputs = {
   agent_image_registry         = local.release_repo ? dependency.cicd.outputs.release_repository_url : dependency.cicd.outputs.dev_repository_url
   agent_harness_image          = "${local.release_repo ? dependency.cicd.outputs.release_repository_url : dependency.cicd.outputs.dev_repository_url}/${local.harness_image_ref}"
   agent_shell_image            = local.shell_image_ref == "" ? "" : "${local.release_repo ? dependency.cicd.outputs.release_repository_url : dependency.cicd.outputs.dev_repository_url}/${local.shell_image_ref}"
+  agent_antigravity_image      = local.antigravity_image_ref == "" ? "" : "${local.release_repo ? dependency.cicd.outputs.release_repository_url : dependency.cicd.outputs.dev_repository_url}/${local.antigravity_image_ref}"
   shared_dir_storage_class     = try(local.gke.shared_dir_storage_class, "")
   shared_dir_size              = try(local.gke.shared_dir_size, "")
   # Prefer the in-cluster GKE Hub whenever enabled, including during dual-run while

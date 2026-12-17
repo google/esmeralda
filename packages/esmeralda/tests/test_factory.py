@@ -420,6 +420,63 @@ def test_start_request_declares_the_run_origin_as_request_env(root):
     assert builder["config"] == {"env": {"ESMERALDA_ORIGIN": "cli"}}
 
 
+def _with_builder_harnesses(root: Path, harnesses: list[str]) -> None:
+    agents = json.loads(json.dumps(AGENTS))
+    agents["esmeralda-builder"]["scion_harnesses"] = harnesses
+    (root / "catalog/.resolved/dev.json").write_text(json.dumps({"factory_agents": agents, "factory_projects": PROJECTS}))
+
+
+def test_start_request_runs_the_default_harness_unless_asked(root):
+    _with_builder_harnesses(root, ["gemini-cli", "antigravity"])
+    _, default = factory.start_request(root, _ctx(), team="garimpo", agent="esmeralda-builder", task="fix")
+    assert "harnessConfig" not in default and default["config"] == {"env": {"ESMERALDA_ORIGIN": "cli"}}
+    assert "esmeralda-harness" not in default["labels"]
+    _, explicit = factory.start_request(root, _ctx(), team="garimpo", agent="esmeralda-builder", task="fix",
+                                        harness="gemini-cli")
+    assert explicit == {**default, "name": explicit["name"]}
+
+
+def test_start_request_on_the_antigravity_harness(root):
+    _with_builder_harnesses(root, ["gemini-cli", "antigravity"])
+    _, body = factory.start_request(root, _ctx(), team="garimpo", agent="esmeralda-builder", task="fix",
+                                    harness="antigravity")
+    assert body["harnessConfig"] == "antigravity"
+    assert body["config"]["harness_config"] == "antigravity"
+    assert body["config"]["model"] == factory.HARNESS_DEFAULT_MODELS["antigravity"] == "gemini-4-neon"
+    assert body["labels"]["esmeralda-harness"] == "antigravity"
+    # same template and the same service account as the gemini-cli runs
+    assert body["template"] == "esmeralda-builder"
+    assert body["gcp_identity"]["service_account_id"] == f"fa-gp-bld-dev@{FACTORY_PROJECT}.iam.gserviceaccount.com"
+    _, hydrogen = factory.start_request(root, _ctx(), team="garimpo", agent="esmeralda-builder", task="fix",
+                                        harness="antigravity", model="gemini-4-hydrogen")
+    assert hydrogen["config"]["model"] == "gemini-4-hydrogen"
+    dry = factory.start(root, _ctx(), None, team="garimpo", agent="esmeralda-builder", task="fix",
+                        harness="antigravity", dry_run=True)
+    assert "harness antigravity" in factory.format_start(dry) and "model gemini-4-neon" in factory.format_start(dry)
+
+
+def test_start_request_refuses_a_harness_the_catalog_does_not_allow(root):
+    with pytest.raises(OpsError, match="may not run on harness 'antigravity'"):
+        factory.start_request(root, _ctx(), team="garimpo", agent="esmeralda-builder", task="fix",
+                              harness="antigravity")
+    _with_builder_harnesses(root, ["gemini-cli", "antigravity"])
+    with pytest.raises(OpsError, match="may not run on harness 'antigravity'"):
+        factory.start_request(root, _ctx(), team="garimpo", agent="esmeralda-lead", issue=1, harness="antigravity")
+
+
+def test_sync_creates_templates_with_the_agents_default_harness(root):
+    agents = json.loads(json.dumps(AGENTS))
+    agents["esmeralda-builder"]["scion_harnesses"] = ["antigravity", "gemini-cli"]
+    (root / "catalog/.resolved/dev.json").write_text(json.dumps({"factory_agents": agents, "factory_projects": PROJECTS}))
+    hub = FakeHub()
+    factory.sync(root, _ctx(), _client(hub), team="garimpo")
+    created = [json.loads(r.content) for r in hub.requests if r.method == "POST" and r.url.path.endswith("/templates")]
+    assert {c["name"]: c["harness"] for c in created} == {"esmeralda-builder": "antigravity",
+                                                         "esmeralda-lead": "gemini-cli"}
+    # the project default stays gemini-cli
+    assert hub.settings["pid-garimpo-builders"]["defaultHarnessConfig"] == "gemini-cli"
+
+
 def test_start_dry_run_and_real_start_on_the_fake_hub(root):
     hub = FakeHub()
     dry = factory.start(root, _ctx(), _client(hub), team="cx", agent="esmeralda-lead", issue=7, dry_run=True)

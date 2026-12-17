@@ -273,7 +273,8 @@
               "additionalProperties": false,
               "required": ["template"],
               "properties": {
-                "template": {"type": "string", "pattern": "^apps/factory/agents/[a-z][a-z0-9-]*$", "description": "Repository path of the agent's Scion template (scion-agent.yaml, system-prompt.md, agents.md), published to the Hub by esmeralda factory sync."}
+                "template": {"type": "string", "pattern": "^apps/factory/agents/[a-z][a-z0-9-]*$", "description": "Repository path of the agent's Scion template (scion-agent.yaml, system-prompt.md, agents.md), published to the Hub by esmeralda factory sync."},
+                "harnesses": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "enum": ["gemini-cli", "antigravity"]}, "description": "Scion harness-configs the agent may run on; the first is the default (default: [gemini-cli]). antigravity runs the Antigravity CLI in Enterprise LLM Gateway mode and needs integrations.scion.gke.antigravity_image in env.yaml; pick it per run with esmeralda factory start --harness."}
               }
             }
           }

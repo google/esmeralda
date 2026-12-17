@@ -90,6 +90,11 @@ AGENTS = (
 # Scion release's image chain + the Esmeralda llm-gateway layer), the hub's Cloud Run IAP proxy, the
 # daily run-reconciliation Cloud Run job image, and the in-cluster GKE runtime broker. Not part of
 # `images` (nor of the running-image check / release promotion): built only for the factory.
+# scion-antigravity (the optional Antigravity CLI harness, gateway mode) builds from apps/harnesses so
+# it reuses scion-gemini-cli's proxy and entrypoint wrapper; `build scion` leaves it out (build it
+# by name where integrations.scion.gke.antigravity_image is set).
+ANTIGRAVITY = Image("scion-antigravity", "apps/harnesses", config=".cloudbuild/scion-antigravity.yaml",
+                    aliases=("antigravity",))
 FACTORY = (
     Image("scion-gemini-cli", "apps/harnesses/scion-gemini-cli", config=".cloudbuild/scion-gemini-cli.yaml"),
     Image("scion-hub-iap-proxy", "", config=".cloudbuild/scion-hub-iap-proxy.yaml"),
@@ -112,7 +117,7 @@ def select(target: str) -> list[list[Image]]:
         return [list(SERVICES), list(AGENTS)]
     if target in GROUPS:
         return [list(GROUPS[target])]
-    for img in SERVICES + AGENTS + FACTORY:
+    for img in SERVICES + AGENTS + FACTORY + (ANTIGRAVITY,):
         if target == img.name or target in img.aliases:
             return [[img]]
     raise OpsError(

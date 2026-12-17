@@ -1154,6 +1154,7 @@ def _factory(args: argparse.Namespace) -> int:
                 root, ctx, None, team=args.team, agent=args.agent, issue=args.issue,
                 task=args.task, role=args.role, dry_run=True,
                 allow_shell_metachars=args.allow_shell_metachars,
+                harness=args.harness, model=args.model,
             )
             print(json.dumps(data, indent=2) if args.json else factory.format_start(data))
             return 0
@@ -1196,6 +1197,7 @@ def _factory(args: argparse.Namespace) -> int:
                 root, ctx, client, team=args.team, agent=args.agent, issue=args.issue,
                 task=args.task, role=args.role, timeout=args.timeout,
                 allow_shell_metachars=args.allow_shell_metachars,
+                harness=args.harness, model=args.model,
             )
             print(json.dumps(data, indent=2) if args.json else factory.format_start(data))
             return 0
@@ -1838,6 +1840,15 @@ def _parser() -> argparse.ArgumentParser:
         "--allow-shell-metachars",
         action="store_true",
         help="human-only override: permit backticks, $(, or ${ in --task text (rejected by default as defense in depth)",
+    )
+    f_start.add_argument(
+        "--harness",
+        help="Scion harness-config for this run, one of the agent's catalog runtime.scion.harnesses "
+        "(default: the first, gemini-cli unless the catalog says otherwise), e.g. antigravity",
+    )
+    f_start.add_argument(
+        "--model",
+        help="model for this run (default: the template's; on a non-default harness, that harness's default model)",
     )
     f_reconcile = factory_sub.add_parser(
         "reconcile",

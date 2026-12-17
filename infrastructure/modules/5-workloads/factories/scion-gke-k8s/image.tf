@@ -26,6 +26,9 @@ locals {
 
   agent_shell_image_parts       = var.agent_shell_image != "" ? try(regex(local.ar_image_regex, var.agent_shell_image), null) : null
   agent_shell_image_resolve_tag = local.agent_shell_image_parts != null && local.agent_shell_image_parts[5] == null
+
+  agent_antigravity_image_parts       = var.agent_antigravity_image != "" ? try(regex(local.ar_image_regex, var.agent_antigravity_image), null) : null
+  agent_antigravity_image_resolve_tag = local.agent_antigravity_image_parts != null && local.agent_antigravity_image_parts[5] == null
 }
 
 data "google_artifact_registry_docker_image" "broker" {
@@ -52,6 +55,14 @@ data "google_artifact_registry_docker_image" "agent_shell" {
   image_name    = "${local.agent_shell_image_parts[3]}:${coalesce(local.agent_shell_image_parts[4], "latest")}"
 }
 
+data "google_artifact_registry_docker_image" "agent_antigravity" {
+  count         = local.agent_antigravity_image_resolve_tag ? 1 : 0
+  location      = local.agent_antigravity_image_parts[0]
+  project       = local.agent_antigravity_image_parts[1]
+  repository_id = local.agent_antigravity_image_parts[2]
+  image_name    = "${local.agent_antigravity_image_parts[3]}:${coalesce(local.agent_antigravity_image_parts[4], "latest")}"
+}
+
 locals {
   broker_image_by_digest = (
     local.broker_image_resolve_tag
@@ -69,5 +80,11 @@ locals {
     local.agent_shell_image_resolve_tag
     ? data.google_artifact_registry_docker_image.agent_shell[0].self_link
     : var.agent_shell_image
+  )
+
+  agent_antigravity_image_by_digest = (
+    local.agent_antigravity_image_resolve_tag
+    ? data.google_artifact_registry_docker_image.agent_antigravity[0].self_link
+    : var.agent_antigravity_image
   )
 }

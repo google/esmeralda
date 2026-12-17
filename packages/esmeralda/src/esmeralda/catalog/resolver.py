@@ -749,6 +749,19 @@ FACTORY_SA_PREFIX = "fa"
 # Unit output map of the factory service account emails, mapped by the iap-egress unit to the
 # references factory_identity_ref() returns.
 FACTORY_IDENTITY_OUTPUT = "factory_identity_emails"  # "<team>/<agent>" -> email
+# Scion harness-configs a factory agent may run on (runtime.scion.harnesses; the first is the
+# default). gemini-cli is the default everywhere; antigravity needs the scion-antigravity image
+# (env.yaml integrations.scion.gke.antigravity_image) so it runs governed, in gateway mode.
+FACTORY_HARNESSES = ("gemini-cli", "antigravity")
+DEFAULT_FACTORY_HARNESS = "gemini-cli"
+
+
+def factory_agent_harnesses(agent: dict[str, Any]) -> list[str]:
+    """``runtime.scion.harnesses`` of a factory agent: the harness-configs it may run on, default first."""
+    declared = ((agent.get("runtime") or {}).get("scion") or {}).get("harnesses")
+    if not declared:
+        return [DEFAULT_FACTORY_HARNESS]
+    return [str(h) for h in declared] if isinstance(declared, list) else [str(declared)]
 
 
 def factory_enabled(policy: dict[str, Any]) -> bool:
@@ -820,6 +833,16 @@ def _check_factory_agents(doc: dict[str, Any], origins: dict[tuple[str, str], st
         template = ((agent.get("runtime") or {}).get("scion") or {}).get("template")
         if template and template.rsplit("/", 1)[-1] != name:
             problems.append(f"{label}: runtime.scion.template '{template}' must end with the agent name")
+        declared = ((agent.get("runtime") or {}).get("scion") or {}).get("harnesses")
+        if declared is not None and not isinstance(declared, list):
+            problems.append(f"{label}: runtime.scion.harnesses must be a list (the first entry is the default)")
+        harnesses = factory_agent_harnesses(agent)
+        unknown = [h for h in harnesses if h not in FACTORY_HARNESSES]
+        if unknown:
+            problems.append(f"{label}: unknown harness(es) {', '.join(unknown)} in runtime.scion.harnesses "
+                            f"(known: {', '.join(FACTORY_HARNESSES)})")
+        if len(set(harnesses)) != len(harnesses):
+            problems.append(f"{label}: runtime.scion.harnesses lists a harness twice")
 
     projects: dict[str, str] = {}
     team_codes: dict[str, str] = {}
@@ -854,7 +877,8 @@ def compile_factory_agents(resolved: Resolved) -> dict[str, dict[str, Any]]:
     ``cost_centers`` (reports join the agent name to them: ``factory_agent_owners``), ``short`` (agent
     code), ``quota`` (declared; the llm-gateway enforces one quota per verified caller for now),
     ``allowed_payers`` (explicit: every internal, non-example team when unset), ``description`` and
-    ``scion_template``. Empty when the factory is off.
+    ``scion_template``, plus ``scion_harnesses`` (the harness-configs it may run on, default first)
+    when the agent declares more than the default gemini-cli. Empty when the factory is off.
     """
     out: dict[str, dict[str, Any]] = {}
     for name in _active_factory_agents(resolved):
@@ -869,6 +893,9 @@ def compile_factory_agents(resolved: Resolved) -> dict[str, dict[str, Any]]:
             "description": " ".join(str(agent.get("description") or "").split()),
             "scion_template": ((agent.get("runtime") or {}).get("scion") or {}).get("template", ""),
         }
+        harnesses = factory_agent_harnesses(agent)
+        if harnesses != [DEFAULT_FACTORY_HARNESS]:
+            entry["scion_harnesses"] = harnesses
         out[name] = entry
     return out
 

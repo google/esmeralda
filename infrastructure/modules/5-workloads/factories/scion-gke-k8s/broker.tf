@@ -67,6 +67,13 @@ locals {
         image = local.agent_shell_image_by_digest
       }
     } : {},
+    # Optional: Scion's built-in `antigravity` harness-config runs Esmeralda's scion-antigravity image
+    # (Antigravity CLI in Enterprise LLM Gateway mode behind the localhost llm-gateway proxy).
+    local.agent_antigravity_image_by_digest != "" ? {
+      "antigravity" = {
+        image = local.agent_antigravity_image_by_digest
+      }
+    } : {},
   )
 
   broker_profile_gke = merge(
