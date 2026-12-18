@@ -106,6 +106,18 @@ def test_partner_agents_blocks_agents_outside_the_allowlist() -> None:
     assert '!(proxy.pathsuffix MatchesPath "/support-assistant:*")' in condition
 
 
+def test_partner_agents_ensures_traceparent_before_usage_context() -> None:
+    """partner-agents must synthesize W3C traceparent before JS-Usage-Context so partner calls join on trace_id."""
+    names = [name for name, _ in _preflow("partner-agents")]
+    assert "JS-Ensure-Traceparent" in names
+    assert names.index("JS-Ensure-Traceparent") < names.index("JS-Usage-Context")
+    manifest = ET.parse(PROXIES_DIR / "partner-agents" / "apiproxy" / "partner-agents.xml").getroot()
+    policies = {(p.text or "").strip() for p in manifest.findall("./Policies/Policy")}
+    resources = {(r.text or "").strip() for r in manifest.findall("./Resources/Resource")}
+    assert "JS-Ensure-Traceparent" in policies
+    assert "jsc://ensure-traceparent.js" in resources
+
+
 def test_partner_mcp_enforces_the_tool_scope_before_forbidding() -> None:
     """Partner probe 3: JS-Enforce-Tool-Scope sets mcp.tool.forbidden, then RF-Tool-Forbidden rejects the call."""
     steps = _preflow("partner-mcp")
@@ -266,6 +278,17 @@ def test_ltq_policies_count_total_tokens_and_set_model_source() -> None:
         usage_source = (root.findtext("LLMTokenUsageSource") or "").strip()
         assert usage_source == "{llm.totalTokenCount}", (
             f"{count_path.relative_to(REPO_ROOT)} must count total tokens ({{llm.totalTokenCount}})"
+        )
+
+
+    for enforce_path, count_path in zip(ltq_enforce_files, ltq_count_files):
+        enforce_model = (ET.parse(enforce_path).getroot().findtext("LLMModelSource") or "").strip()
+        count_model = (ET.parse(count_path).getroot().findtext("LLMModelSource") or "").strip()
+        assert enforce_model == count_model, (
+            f"{enforce_path.relative_to(REPO_ROOT)} and {count_path.relative_to(REPO_ROOT)} must use the same <LLMModelSource>"
+        )
+        assert "llm.model" not in enforce_model, (
+            f"{enforce_path.relative_to(REPO_ROOT)} must not key on response-only llm.model in PreFlow"
         )
 
 

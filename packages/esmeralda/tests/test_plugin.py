@@ -467,3 +467,29 @@ def test_create_app_puts_esmeralda_plugin_first():
     app = esmeralda.create_app(Agent(name="root", model="gemini-x"), plugins=[extra])
     assert app.name == "agent"
     assert [p.name for p in app.plugins] == ["esmeralda_telemetry", "extra"]
+
+
+def test_plugin_attaches_a2a_traceparent_and_detaches():
+    from opentelemetry import trace
+
+    trace_id = "4bf92f3577b34da6a3ce929d0e0e4736"
+    capture: list[dict] = []
+
+    class CaptureTransport:
+        def emit(self, record):
+            capture.append(record)
+
+    recorder = usage.UsageRecorder(CaptureTransport(), workload=usage.Workload("specialist"))
+    plugin = EsmeraldaTelemetryPlugin(finalize_steps=(), recorder=recorder, legacy_events=False)
+    inv = adk_invocation()
+    inv.run_config = SimpleNamespace(
+        custom_metadata={
+            "a2a_metadata": {
+                "caller_context": {"project_id": "cx", "agent_name": "support_assistant"},
+                "traceparent": f"00-{trace_id}-00f067aa0ba902b7-01",
+            }
+        }
+    )
+    run_invocation(plugin, inv)
+    assert capture and all(r.get("trace_id") == trace_id for r in capture)
+    assert not trace.get_current_span().get_span_context().is_valid

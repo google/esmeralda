@@ -170,6 +170,7 @@ class EsmeraldaTelemetryPlugin(BasePlugin):
             legacy_events = os.environ.get(LEGACY_EVENTS_ENV, "true").strip().lower() not in {"0", "false", "no", "off"}
         self._legacy_events = legacy_events
         self._baggage_tokens: OrderedDict[str, object] = OrderedDict()
+        self._trace_tokens: OrderedDict[str, object] = OrderedDict()
         self._context_tokens: OrderedDict[str, tuple[contextvars.Token | None, contextvars.Token | None]] = (
             OrderedDict()
         )
@@ -197,6 +198,12 @@ class EsmeraldaTelemetryPlugin(BasePlugin):
         te_token = _current_tool_errors.set({}) if _current_tool_errors.get() is None else None
         if (tf_token is not None or te_token is not None) and inv_id is not None:
             _remember(self._context_tokens, inv_id, (tf_token, te_token))
+
+        trace_carrier = context.trace_context_from_invocation(invocation_context)
+        if trace_carrier and inv_id is not None:
+            trace_token = context.attach_trace_context(trace_carrier)
+            if trace_token is not None:
+                _remember(self._trace_tokens, inv_id, trace_token)
 
         caller = context.from_invocation(invocation_context)
         if caller and inv_id is not None:
@@ -276,6 +283,7 @@ class EsmeraldaTelemetryPlugin(BasePlugin):
                 _reset(_current_toolset_failures, tf_tok)
                 _reset(_current_tool_errors, te_tok)
             context.detach_baggage(self._baggage_tokens.pop(inv_id, None) if inv_id is not None else None)
+            context.detach_baggage(self._trace_tokens.pop(inv_id, None) if inv_id is not None else None)
 
     # ---- tools ----------------------------------------------------------------------------
 

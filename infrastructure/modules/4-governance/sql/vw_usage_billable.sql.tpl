@@ -61,13 +61,22 @@ traced AS (
     COUNTIF(event = 'llm.call') AS llm_calls,
     ARRAY_AGG(DISTINCT record_origin) AS record_origins,
     -- Token totals per tier: [input, output, cached, reasoning, total].
+    -- Split gateway hops so model-hop llm.call records win over agent-ingress gateway.request
+    -- records when both carry tokens for the same (trace_id, agent_key), preventing double counting.
     STRUCT(
-      SUM(IF(token_tier = 'gateway', input_tokens, 0)) AS input_tokens,
-      SUM(IF(token_tier = 'gateway', output_tokens, 0)) AS output_tokens,
-      SUM(IF(token_tier = 'gateway', cached_tokens, 0)) AS cached_tokens,
-      SUM(IF(token_tier = 'gateway', reasoning_tokens, 0)) AS reasoning_tokens,
-      SUM(IF(token_tier = 'gateway', total_tokens, 0)) AS total_tokens
-    ) AS gw,
+      SUM(IF(token_tier = 'gateway' AND event = 'llm.call', input_tokens, 0)) AS input_tokens,
+      SUM(IF(token_tier = 'gateway' AND event = 'llm.call', output_tokens, 0)) AS output_tokens,
+      SUM(IF(token_tier = 'gateway' AND event = 'llm.call', cached_tokens, 0)) AS cached_tokens,
+      SUM(IF(token_tier = 'gateway' AND event = 'llm.call', reasoning_tokens, 0)) AS reasoning_tokens,
+      SUM(IF(token_tier = 'gateway' AND event = 'llm.call', total_tokens, 0)) AS total_tokens
+    ) AS gw_model,
+    STRUCT(
+      SUM(IF(token_tier = 'gateway' AND event = 'gateway.request', input_tokens, 0)) AS input_tokens,
+      SUM(IF(token_tier = 'gateway' AND event = 'gateway.request', output_tokens, 0)) AS output_tokens,
+      SUM(IF(token_tier = 'gateway' AND event = 'gateway.request', cached_tokens, 0)) AS cached_tokens,
+      SUM(IF(token_tier = 'gateway' AND event = 'gateway.request', reasoning_tokens, 0)) AS reasoning_tokens,
+      SUM(IF(token_tier = 'gateway' AND event = 'gateway.request', total_tokens, 0)) AS total_tokens
+    ) AS gw_ingress,
     STRUCT(
       SUM(IF(token_tier = 'workload', input_tokens, 0)) AS input_tokens,
       SUM(IF(token_tier = 'workload', output_tokens, 0)) AS output_tokens,
@@ -87,6 +96,13 @@ traced AS (
   GROUP BY unit_key
 ),
 
+traced_with_gw AS (
+  SELECT
+    * EXCEPT (gw_model, gw_ingress),
+    IF(gw_model.total_tokens > 0, gw_model, gw_ingress) AS gw
+  FROM traced
+),
+
 traced_units AS (
   SELECT
     * EXCEPT (gw, wl, leg),
@@ -101,7 +117,7 @@ traced_units AS (
       WHEN wl.total_tokens > 0 THEN wl
       ELSE leg
     END AS tokens
-  FROM traced
+  FROM traced_with_gw
 ),
 
 untraced_units AS (

@@ -37,7 +37,7 @@ import logging
 import os
 from typing import Any
 
-from esmeralda import auth, context, user_credential
+from esmeralda import auth, context, models, user_credential
 
 logger = logging.getLogger(__name__)
 
@@ -48,8 +48,12 @@ def request_metadata(invocation_context: Any, a2a_message: Any = None, *, url: s
     """A2A request metadata for a call to ``url`` made during ``invocation_context``.
 
     The user's token is added only when ``url``'s host accepts it; without ``url`` it never is.
+    Active W3C trace headers (``traceparent``, ``tracestate``) are included so delegated agents
+    stay on the caller's ``trace_id`` even when the Agent Runtime A2A frontend rewrites HTTP
+    trace headers.
     """
     metadata: dict[str, Any] = context.outgoing_metadata()
+    metadata.update(models.trace_headers())
     if url is not None and user_credential.accepts(url):
         token = context.user_token(invocation_context)
         if token:
@@ -102,6 +106,8 @@ def _auth_hook(url: str, api_key: str | None, token: str | None = None):
         request.headers[API_KEY_HEADER] = api_key or os.environ.get("AGENT_NAME") or "esmeralda-agent"
         if authenticated:
             request.headers["Authorization"] = f"Bearer {await auth.bearer_token_async(url, token)}"
+        for key, value in models.trace_headers().items():
+            request.headers.setdefault(key, value)
 
     return add_headers
 
