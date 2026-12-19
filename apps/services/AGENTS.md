@@ -21,7 +21,6 @@ adapter image (see its `README.md`), not an MCP server.
 - `roles/run.invoker` only for `invoker_service_accounts` (the gateway SA is the normal path).
 - Image resolved to a digest in `image.tf` (`local.image_by_digest`).
 - **Registry entry:** `google_agent_registry_service.governance_mcp` in the governance project with interface `https://<name>.esmeralda.internal/mcp` (`JSONRPC`) and `mcp_server_spec.content = file(var.tools_spec_path)` (`apps/services/<name>/tools.json`). Its `registry_service_id` output must be added to the `iap-egress` unit, or agents can't reach it through the Agent Gateway.
-- `register_mcp.py` only writes a local, gitignored `apps/services/mcp_registry.json`; it calls no Google API.
 
 ## Adding a server
 

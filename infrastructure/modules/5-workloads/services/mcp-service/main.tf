@@ -9,10 +9,6 @@ terraform {
       source  = "hashicorp/google-beta"
       version = ">= 5.0.0"
     }
-    null = {
-      source  = "hashicorp/null"
-      version = ">= 3.0.0"
-    }
   }
 }
 
@@ -35,8 +31,7 @@ data "google_artifact_registry_docker_image" "image" {
 locals {
   image_by_digest = local.image_resolvable ? "${join("/", slice(local.image_parts, 0, 3))}/${split(":", local.image_name_tag)[0]}@${split("@", data.google_artifact_registry_docker_image.image[0].name)[1]}" : local.image_input
 
-  effective_register_server_name = var.register_server_name != "" ? var.register_server_name : var.service_name
-  effective_display_name         = var.display_name != "" ? var.display_name : var.service_name
+  effective_display_name = var.display_name != "" ? var.display_name : var.service_name
 
   default_custom_audiences = [
     "http://${var.internal_hostname}",
@@ -230,26 +225,6 @@ resource "google_cloud_run_v2_service_iam_binding" "invokers" {
   name     = google_cloud_run_v2_service.service.name
   role     = "roles/run.invoker"
   members  = local.invoker_members
-}
-
-# Auto-registration of tools into local MCP registry post-deployment
-resource "null_resource" "mcp_registration" {
-  triggers = {
-    service_uri = google_cloud_run_v2_service.service.uri
-    image_uri   = local.image_by_digest
-  }
-
-  provisioner "local-exec" {
-    command = <<EOT
-      echo "📡 Registering ${local.effective_display_name} MCP Server with Google Cloud Agent Registry..."
-      GIT_ROOT=$(git -C "${path.module}" rev-parse --show-toplevel 2>/dev/null) || { echo "ERROR: cannot locate the repository root from ${path.module}; run Terragrunt from a git checkout of this repository." >&2; exit 1; }
-      python3 "$GIT_ROOT/apps/services/register_mcp.py" \
-        --project_id="${var.project_id}" \
-        --region="${var.region}" \
-        --server_name="${local.effective_register_server_name}" \
-        --server_url="${google_cloud_run_v2_service.service.uri}"
-    EOT
-  }
 }
 
 # MCP server entry in the central governance Agent Registry. The Agent Gateway only lets agents
