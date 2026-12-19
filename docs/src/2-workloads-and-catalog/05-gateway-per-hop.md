@@ -170,15 +170,23 @@ Apigee verifies the calling agent, enforces a per-caller `LLMTokenQuota`, counts
 | H1–H2 | `gateways.default`, `gateways.enabled`, `gateways.host_rules`, `gateways.agent_backend`, `gateways.hybrid_agent_backend` |
 | H3–H5, H9 | Always on: `governance.capabilities.egress_allowlist = "agent_gateway"`; targets and callers come from `catalog/` |
 | H6 | `governance.capabilities.model_gateway` (`"none"` or `"apigee"`, 🚧; an API Gateway option depends on the model-router decision) |
-| H7 | `governance.apigee.enabled` + `governance.capabilities.partner_access`, `token_quota`, `usage_metering` |
+| H7 | `governance.capabilities.partner_access`, `token_quota`, `usage_metering` |
 | H8 | `governance.capabilities.cross_cloud = "apigee"` |
+
+The entry point adds the shared Apigee backend when either capability selects
+`"apigee"`. `partner_access` adds `partner.<domain>` and `model_gateway` adds
+`apigee.<domain>`. Both selections require `governance.apigee.enabled = true`.
+On `apigee.<domain>`, only `/llm` and its subpaths go to Apigee. Other paths
+use the entry point's default backend.
+Remove any legacy `"apigee"` entry from `gateways.enabled` and any manual host
+rules for the active Apigee routes. The plan rejects those settings.
 
 To check the hops in a live environment, run:
 
 ```bash
 uv run esmeralda status --env dev
 uv run esmeralda verify --env dev            # internal hops
-uv run esmeralda verify --env dev --partner  # partner hop, when Apigee is enabled
+uv run esmeralda verify --env dev --partner  # partner hop, when partner_access selects Apigee
 ```
 
 ---

@@ -318,6 +318,28 @@ def test_partner_probes_without_apigee_are_a_notice(checkout, monkeypatch):
     assert "make test-apigee" in summary["notice"]
 
 
+def test_partner_probes_skip_model_only_apigee(checkout, monkeypatch):
+    _deploy_apigee(checkout, key_secret=None)
+    (checkout / repo.LIVE / "dev" / "env.yaml").write_text(
+        """locals {
+  governance = {
+    apigee = { enabled = true }
+    capabilities = {
+      partner_access = "none"
+      model_gateway  = "apigee"
+    }
+  }
+}
+"""
+    )
+    monkeypatch.setattr(testvm, "resolve", lambda *a, **k: pytest.fail("must not resolve the VM"))
+    monkeypatch.setattr(testvm, "partner_key", lambda *a, **k: pytest.fail("must not resolve credentials"))
+
+    summary = runtime.test_partner(checkout, "dev")
+    assert summary["passed"] is True and summary["mode"] == "offline" and summary["probes"] == []
+    assert "Partner access is disabled in dev" in summary["notice"]
+
+
 def test_partner_probes_ship_the_catalog_to_the_vm(checkout, secrets, monkeypatch):
     _deploy_apigee(checkout)
     monkeypatch.setenv(runtime.QUOTA_VAR, "1")

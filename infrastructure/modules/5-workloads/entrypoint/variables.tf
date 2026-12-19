@@ -104,8 +104,44 @@ variable "adapters" {
   }
 
   validation {
+    condition     = !contains(keys(var.adapters), "apigee")
+    error_message = "Apigee routing is selected by governance.capabilities.partner_access and governance.capabilities.model_gateway."
+  }
+
+  validation {
     condition     = alltrue([for name, id in var.adapters : id != null && id != ""])
-    error_message = "Every enabled adapter must output a non-empty backend_service_id. A null value means that adapter module is still a placeholder (e.g. the apigee stub)."
+    error_message = "Every enabled adapter must output a non-empty backend_service_id."
+  }
+}
+
+variable "apigee" {
+  description = "Apigee platform and entry-point capability selections from env.yaml"
+  type = object({
+    platform_enabled       = optional(bool, false)
+    partner_access         = optional(bool, false)
+    model_gateway          = optional(bool, false)
+    backend_service_id     = optional(string)
+    legacy_adapter_enabled = optional(bool, false)
+  })
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = !var.apigee.legacy_adapter_enabled
+    error_message = "Remove \"apigee\" from gateways.enabled in env.yaml. Select Apigee routing with governance.capabilities.partner_access or governance.capabilities.model_gateway."
+  }
+
+  validation {
+    condition     = var.apigee.platform_enabled || !(var.apigee.partner_access || var.apigee.model_gateway)
+    error_message = "governance.capabilities.partner_access or governance.capabilities.model_gateway set to \"apigee\" requires governance.apigee.enabled = true in env.yaml."
+  }
+
+  validation {
+    condition = (
+      !var.apigee.platform_enabled || !(var.apigee.partner_access || var.apigee.model_gateway) ||
+      (var.apigee.backend_service_id != null && var.apigee.backend_service_id != "")
+    )
+    error_message = "The Apigee platform must output a non-empty backend_service_id when an Apigee route is selected."
   }
 }
 
@@ -128,5 +164,12 @@ variable "host_rules" {
   validation {
     condition     = alltrue([for host, backend in var.host_rules : backend == "direct" || contains(keys(var.adapters), backend)])
     error_message = "Every value of gateways.host_rules in env.yaml must be direct or one of gateways.enabled."
+  }
+
+  validation {
+    condition = alltrue([
+      for host in keys(var.host_rules) : !contains(keys(local.apigee_host_rules), trimsuffix(host, ".${var.domain}"))
+    ])
+    error_message = "Remove host rules for active Apigee routes (partner or apigee, including their full domain names). The corresponding governance capabilities configure these routes automatically."
   }
 }
