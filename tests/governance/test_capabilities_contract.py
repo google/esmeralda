@@ -156,8 +156,6 @@ def test_explicit_env_yaml_agw_configuration_passes(tmp_path: pathlib.Path):
         "token_quota",
         "usage_metering",
         "cross_cloud",
-        "content_safety",
-        "egress_allowlist",
         "model_gateway",
     ],
 )
@@ -336,3 +334,80 @@ def test_entry_point_routes_the_model_gateway_host_to_apigee(env: str):
         encoding="utf-8"
     )
     assert 'capabilities.model_gateway, "none") == "apigee" ? { "apigee" = "apigee" } : {}' in hcl
+
+
+@pytest.mark.parametrize(
+    ("capability", "provider"),
+    [
+        ("egress_allowlist", "apigee"),
+        ("content_safety", "apigee"),
+        ("partner_access", "agent_gateway"),
+        ("token_quota", "agent_gateway"),
+    ],
+)
+def test_unimplemented_capability_provider_fails(tmp_path: pathlib.Path, capability: str, provider: str):
+    """Unimplemented capability/provider pairs fail at plan time with a message pointing to the docs."""
+    config = {
+        "apigee": {"enabled": True, "byo": False, "environment_type": "INTERMEDIATE"},
+        "capabilities": {capability: provider},
+    }
+    with pytest.raises(AssertionError) as exc_info:
+        evaluate_capabilities(tmp_path / f"unimplemented-{capability}-{provider}", config)
+
+    msg = _squash(str(exc_info.value))
+    assert f'governance_config.capabilities.{capability} = "{provider}" is not implemented yet' in msg
+    assert "docs/src/3-agentops-and-lifecycle/04-capability-based-governance.md" in msg
+
+
+def _parse_implemented_providers() -> dict[str, list[str]]:
+    """Extract `implemented_capability_providers` from `capabilities.tf`."""
+    import re
+
+    text = CAPABILITIES_TF.read_text(encoding="utf-8")
+    block = re.search(r"implemented_capability_providers\s*=\s*\{([^}]+)\}", text, re.DOTALL)
+    assert block is not None, "implemented_capability_providers map missing from capabilities.tf"
+    result: dict[str, list[str]] = {}
+    for line in block.group(1).splitlines():
+        m = re.match(r"\s*([a-z_]+)\s*=\s*\[([^\]]+)\]", line)
+        if m:
+            result[m.group(1)] = re.findall(r'"([^"]+)"', m.group(2))
+    return result
+
+
+def test_implemented_capability_providers_map_to_code_and_match_docs():
+    """Every accepted non-`none` provider maps to real infra/code, and docs mark unimplemented ones as Planned."""
+    providers = _parse_implemented_providers()
+    assert set(providers) == set(EXPECTED_DEFAULT_CAPABILITIES)
+
+    l4 = (REPO_ROOT / "infrastructure/modules/4-governance").glob("*.tf")
+    l4_text = "\n".join(p.read_text(encoding="utf-8") for p in l4)
+    apigee_units = REPO_ROOT / "infrastructure/live/dev/layer-5-workloads/apigee/capabilities"
+    entrypoint_hcl = (REPO_ROOT / "infrastructure/live/dev/layer-5-workloads/entrypoint/terragrunt.hcl").read_text(
+        encoding="utf-8"
+    )
+
+    implemented_refs: dict[tuple[str, str], bool] = {
+        ("egress_allowlist", "agent_gateway"): "uap_enforcement_enabled" in l4_text,
+        ("content_safety", "agent_gateway"): "semantic_governance_enabled" in l4_text,
+        ("partner_access", "apigee"): (apigee_units / "partner-agents/terragrunt.hcl").is_file(),
+        ("token_quota", "apigee"): (apigee_units / "token-quota/terragrunt.hcl").is_file(),
+        ("usage_metering", "agent_gateway"): "vw_monthly_agent_chargeback" in l4_text or "telemetry" in l4_text,
+        ("usage_metering", "apigee"): (apigee_units / "usage-metering/terragrunt.hcl").is_file(),
+        ("cross_cloud", "agent_gateway"): "capabilities" in l4_text,
+        ("cross_cloud", "apigee"): (apigee_units / "cross-cloud/terragrunt.hcl").is_file(),
+        ("model_gateway", "apigee"): 'capabilities.model_gateway, "none") == "apigee"' in entrypoint_hcl,
+    }
+    for cap, allowed in providers.items():
+        for prov in allowed:
+            if prov == "none":
+                continue
+            assert implemented_refs.get((cap, prov), False), f"{cap}={prov} has no mapped implementation"
+
+    doc_text = (REPO_ROOT / "docs/src/3-agentops-and-lifecycle/04-capability-based-governance.md").read_text(
+        encoding="utf-8"
+    )
+    for cap in ("egress_allowlist", "content_safety", "partner_access", "token_quota"):
+        row = next(line for line in doc_text.splitlines() if f"**`{cap}`**" in line)
+        assert "Planned (" in row, (
+            f"{cap} row in 04-capability-based-governance.md should mark unimplemented as Planned"
+        )
