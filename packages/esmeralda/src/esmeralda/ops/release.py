@@ -29,7 +29,7 @@
   Running: the digest of every Cloud Run revision serving traffic, or the Agent Runtime engine's
   ``spec.containerSpec.imageUri``. Runs at the end of every ``esmeralda deploy --layer 5``.
 
-The image list is ``build.image_names()`` (what ``esmeralda build images`` builds); ``WORKLOADS``
+The image list is ``build.image_names()`` (what ``esmeralda build images`` builds or re-tags); ``WORKLOADS``
 maps each image to the workload that runs it. The repositories come from the layer-0 outputs
 (``build.resolve_cicd_dir``: a worktree without layer-0 state reads the main checkout's).
 """
@@ -94,7 +94,7 @@ WORKLOADS = (
 
 
 def images() -> list[str]:
-    """Every Layer 5 image, as built by ``esmeralda build images`` (one list for build and release)."""
+    """Every Layer 5 image, as built or re-tagged by ``esmeralda build images`` (one list for build and release)."""
     return build.image_names()
 
 
