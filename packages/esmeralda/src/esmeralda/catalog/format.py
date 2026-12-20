@@ -492,3 +492,47 @@ def format_show(
         lines.append("")
         lines += _format_legend(color=use_ansi)
     return "\n".join(lines)
+
+
+def _clip(text: str, width: int) -> str:
+    return text if len(text) <= width else text[: max(1, width - 1)] + "…"
+
+
+def format_findings(
+    findings_list: list[dict[str, Any]],
+    *,
+    env: str,
+    issue: str = "all",
+    color: bool | None = None,
+) -> str:
+    """Format ``catalog show --issues <kind>`` findings within 120 columns."""
+    use_ansi = use_color(color)
+    label = "findings" if issue == "all" else f"{issue} findings"
+    if not findings_list:
+        return _paint(f"✅ No {label} in '{env}'.", "32", color=use_ansi)
+    lines = [_paint(f"⚠️ {len(findings_list)} {label} in '{env}':", "33;1", color=use_ansi)]
+    headers = ("issue", "target", "kind", "owner", "caller", "via", "detail")
+    rows = [
+        (
+            f["kind"],
+            f["target"],
+            f["target_kind"],
+            f["owner_team"],
+            f.get("caller") or "-",
+            f.get("via") or "-",
+            f["detail"],
+        )
+        for f in findings_list
+    ]
+    caps = (14, 24, 6, 12, 22, 13, 24)
+    clipped = [tuple(_clip(str(val), cap) for val, cap in zip(row, caps, strict=True)) for row in rows]
+    widths = [max(len(h), *(len(r[i]) for r in clipped)) for i, h in enumerate(headers)]
+    # Ensure total line width (3 spaces indent + columns + 2 spaces between cols) <= MAX_WIDTH.
+    while 3 + sum(widths) + 2 * (len(widths) - 1) > MAX_WIDTH and widths[-1] > 10:
+        widths[-1] -= 1
+    clipped = [tuple(_clip(r[i], widths[i]) for i in range(len(widths))) for r in clipped]
+    hdr = "   " + "  ".join(_pad(h, widths[i]) for i, h in enumerate(headers))
+    lines.append(_paint(hdr, "2", color=use_ansi))
+    for r in clipped:
+        lines.append("   " + "  ".join(_pad(r[i], widths[i]) for i in range(len(widths))))
+    return "\n".join(lines)
