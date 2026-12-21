@@ -37,6 +37,9 @@
         <Name>AM-set-user-var</Name>
       </Step>
       <Step>
+        <Name>JS-Ensure-Traceparent</Name>
+      </Step>
+      <Step>
         <Name>JS-Usage-Context</Name>
       </Step>
       <Step>

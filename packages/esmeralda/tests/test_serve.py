@@ -283,3 +283,27 @@ def test_caller_guard_rejects_unverified_callers_off_agent_runtime(monkeypatch):
     app = _guarded_app()
     assert serve.install_caller_guard(app) is True
     assert TestClient(app).get("/v1/card").status_code == 401
+
+
+def test_a2a_trace_context_middleware_attaches_incoming_traceparent():
+    from fastapi import FastAPI
+    from opentelemetry import trace
+    from starlette.testclient import TestClient
+
+    app = FastAPI()
+    app.add_middleware(serve._TraceContextMiddleware)
+    seen: list[str] = []
+
+    @app.get("/ping")
+    def ping():
+        ctx = trace.get_current_span().get_span_context()
+        seen.append(format(ctx.trace_id, "032x") if ctx.is_valid else "")
+        return {"ok": True}
+
+    trace_id = "4bf92f3577b34da6a3ce929d0e0e4736"
+    client = TestClient(app)
+    resp = client.get("/ping", headers={"traceparent": f"00-{trace_id}-00f067aa0ba902b7-01"})
+    assert resp.status_code == 200
+    assert seen == [trace_id]
+    # Context is detached after the request finishes.
+    assert not trace.get_current_span().get_span_context().is_valid
