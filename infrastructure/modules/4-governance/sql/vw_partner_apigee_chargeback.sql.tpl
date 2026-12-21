@@ -84,9 +84,14 @@ trace_tokens AS (
 partner_gateway_requests AS (
   SELECT
     *,
+    -- Partition by qualifying status so earlier partner-mcp, usage-metering, or >= 400
+    -- partner-agents rows sharing trace_id cannot steal rank 1 from the first 2xx/3xx call.
     IF(
       trace_id IS NOT NULL AND gateway_name = 'partner-agents' AND COALESCE(http_status_code, 0) < 400,
-      ROW_NUMBER() OVER (PARTITION BY trace_id ORDER BY timestamp ASC, record_id ASC),
+      ROW_NUMBER() OVER (
+        PARTITION BY trace_id, COALESCE(gateway_name = 'partner-agents' AND COALESCE(http_status_code, 0) < 400, FALSE)
+        ORDER BY timestamp ASC, record_id ASC
+      ),
       NULL
     ) AS trace_join_rank
   FROM `${dataset_id}.vw_usage_normalized`

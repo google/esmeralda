@@ -21,6 +21,7 @@ import os
 import pathlib
 import re
 import shutil
+import sqlite3
 import subprocess
 
 import pytest
@@ -365,6 +366,103 @@ def test_partner_chargeback_columns_are_backwards_compatible():
     # Never double counts a sink export.
     assert "QUALIFY ROW_NUMBER() OVER (PARTITION BY jsonPayload.apigee_message_id, timestamp) = 1" in sql
     assert "GROUP BY 1, 2, 3, 4, 5, 6, billed_team, verified, attribution" in sql
+
+
+def test_partner_chargeback_trace_join_rank_ignores_non_qualifying_rows():
+    """Earlier partner-mcp, usage-metering, or >= 400 calls sharing trace_id must not steal rank 1."""
+    sql = _sql_without_comments("vw_partner_apigee_chargeback.sql.tpl")
+    pgr_cte = sql[sql.index("partner_gateway_requests AS (") : sql.index("contract_interactions AS (")]
+    ci_cte = sql[sql.index("contract_interactions AS (") : sql.index("apigee_app_teams AS (")]
+    partition_match = re.search(r"PARTITION\s+BY\s+([^\n]+(?:\n[^\n]+)*?)\s+ORDER\s+BY", pgr_cte)
+    assert partition_match is not None
+    partition_expr = " ".join(partition_match.group(1).split())
+    assert "trace_id" in partition_expr
+    assert "gateway_name = 'partner-agents'" in partition_expr
+    assert "COALESCE(http_status_code, 0) < 400" in partition_expr
+
+    if sqlite3.sqlite_version_info < (3, 32, 0):
+        pytest.skip("sqlite3 >= 3.32.0 required for window functions and IIF()")
+
+    def _bq_to_sqlite(fragment: str) -> str:
+        fragment = fragment.replace("`${dataset_id}.vw_usage_normalized`", "vw_usage_normalized")
+        fragment = re.sub(r"\bIF\(", "IIF(", fragment)
+        fragment = fragment.replace("FORMAT_TIMESTAMP('%Y-%m', g.timestamp)", "strftime('%Y-%m', g.timestamp)")
+        return re.sub(r"\bGREATEST\(", "MAX(", fragment)
+
+    conn = sqlite3.connect(":memory:")
+    conn.execute(
+        """
+        CREATE TABLE vw_usage_normalized (
+            record_id TEXT, timestamp TEXT, record_origin TEXT, source TEXT, gateway_product TEXT,
+            event TEXT, trace_id TEXT, gateway_name TEXT, http_status_code INTEGER, caller_principal TEXT,
+            model TEXT, billed_team TEXT, verified INTEGER, attribution TEXT, error_type TEXT,
+            input_tokens INTEGER, output_tokens INTEGER, reasoning_tokens INTEGER, total_tokens INTEGER,
+            latency_ms REAL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE trace_tokens (
+            trace_id TEXT, model TEXT, input_tokens INTEGER, output_tokens INTEGER,
+            reasoning_tokens INTEGER, total_tokens INTEGER
+        )
+        """
+    )
+    rows = [
+        (
+            "r1", "2026-12-20T10:00:01Z", "usage_events", "gateway", "apigee", "gateway.request",
+            "trace-mcp", "partner-mcp", 200, "app1", None, "team-a", 1, "principal_table",
+            None, 0, 0, 0, 0, 10.0,
+        ),
+        (
+            "r2", "2026-12-20T10:00:02Z", "usage_events", "gateway", "apigee", "gateway.request",
+            "trace-mcp", "partner-agents", 200, "app1", None, "team-a", 1, "principal_table",
+            None, 0, 0, 0, 0, 120.0,
+        ),
+        (
+            "r3", "2026-12-20T10:01:01Z", "usage_events", "gateway", "apigee", "gateway.request",
+            "trace-retry", "partner-agents", 429, "app1", None, "team-a", 1, "principal_table",
+            "http_429", 0, 0, 0, 0, 5.0,
+        ),
+        (
+            "r4", "2026-12-20T10:01:02Z", "usage_events", "gateway", "apigee", "gateway.request",
+            "trace-retry", "partner-agents", 200, "app1", None, "team-a", 1, "principal_table",
+            None, 0, 0, 0, 0, 150.0,
+        ),
+        (
+            "r5", "2026-12-20T10:01:03Z", "usage_events", "gateway", "apigee", "gateway.request",
+            "trace-retry", "partner-agents", 200, "app1", None, "team-a", 1, "principal_table",
+            None, 0, 0, 0, 0, 160.0,
+        ),
+    ]
+    conn.executemany("INSERT INTO vw_usage_normalized VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    conn.execute("INSERT INTO trace_tokens VALUES ('trace-mcp', 'gemini-3.7-flash', 1000, 300, 50, 1300)")
+    conn.execute("INSERT INTO trace_tokens VALUES ('trace-retry', 'gemini-3.7-flash', 2000, 500, 100, 2500)")
+
+    ranks = dict(
+        conn.execute(
+            "WITH "
+            + _bq_to_sqlite(pgr_cte).rstrip().rstrip(",")
+            + " SELECT record_id, trace_join_rank FROM partner_gateway_requests"
+        ).fetchall()
+    )
+    assert ranks == {"r1": None, "r2": 1, "r3": None, "r4": 1, "r5": 2}
+
+    billed = conn.execute(
+        "WITH "
+        + _bq_to_sqlite(pgr_cte)
+        + _bq_to_sqlite(ci_cte).rstrip().rstrip(",")
+        + " SELECT proxy_name, status_code, input_tokens, output_tokens, thinking_tokens, total_tokens"
+        + " FROM contract_interactions ORDER BY total_e2e_latency_ms"
+    ).fetchall()
+    assert billed == [
+        ("partner-agents", 429, 0, 0, 0, 0),
+        ("partner-mcp", 200, 0, 0, 0, 0),
+        ("partner-agents", 200, 1000, 250, 50, 1300),
+        ("partner-agents", 200, 2000, 400, 100, 2500),
+        ("partner-agents", 200, 0, 0, 0, 0),
+    ]
 
 
 def test_partner_chargeback_tokens_are_int64():
