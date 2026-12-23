@@ -33,8 +33,8 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures" / "catalog_show"
 GOLDEN_CATALOG = Path(__file__).resolve().parent / "fixtures" / "catalog_golden"
 
 GOLDEN_CASES = (
-    ("dev.txt", ("catalog", "show", "--env", "dev")),
-    ("prd.txt", ("catalog", "show", "--env", "prd")),
+    ("dev.txt", ("catalog", "show", "--env", "dev", "--format", "table")),
+    ("prd.txt", ("catalog", "show", "--env", "prd", "--format", "table")),
     ("dev.tree.txt", ("catalog", "show", "--env", "dev", "--format", "tree")),
 )
 
@@ -197,18 +197,18 @@ def test_color_respects_tty_and_no_color_env(monkeypatch, capsys):
 
 
 def test_legend_flag_and_newcomer_terms(capsys):
-    assert cli.main(["catalog", "show", "--env", "dev", "--repo", str(REPO)]) == 0
+    assert cli.main(["catalog", "show", "--env", "dev", "--format", "table", "--repo", str(REPO)]) == 0
     with_legend = capsys.readouterr().out
     for term in ("Summary:", "Legend:", "via", "workload (agent)", "unmapped_caller", "declared_mismatch",
                  "[enforced]", "[declared only]", "[example]", "[not compiled]"):
         assert term in with_legend
 
-    assert cli.main(["catalog", "show", "--env", "dev", "--no-legend", "--repo", str(REPO)]) == 0
+    assert cli.main(["catalog", "show", "--env", "dev", "--format", "table", "--no-legend", "--repo", str(REPO)]) == 0
     no_legend = capsys.readouterr().out
     assert "Summary:" in no_legend
     assert "Legend:" not in no_legend
 
-    assert cli.main(["catalog", "show", "--env", "dev", "--legend", "--repo", str(REPO)]) == 0
+    assert cli.main(["catalog", "show", "--env", "dev", "--format", "table", "--legend", "--repo", str(REPO)]) == 0
     assert capsys.readouterr().out == with_legend
 
 
