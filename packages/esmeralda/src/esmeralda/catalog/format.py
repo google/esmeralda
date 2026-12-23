@@ -508,19 +508,25 @@ def format_show(
     elif fmt == "tree":
         for idx, t in enumerate(targets):
             lines.append("")
-            block, mismatch = _format_target_tree(t, is_last=idx == len(targets) - 1, color=use_ansi)
-            mismatches += int(mismatch)
+            block, _ = _format_target_tree(t, is_last=idx == len(targets) - 1, color=use_ansi)
             lines += block
     else:
         for t in targets:
             lines.append("")
             lines.append(_target_header(t, color=use_ansi))
-            segments, mismatch = _detail_segments(t, color=use_ansi)
-            mismatches += int(mismatch)
+            segments, _ = _detail_segments(t, color=use_ansi)
             lines += _pack_segments(segments, "   ", color=use_ansi)
             if t.get("provenance"):
                 lines += format_provenance(t["provenance"], color=use_ansi)
             lines += _format_callers_table(t.get("callers") or [], color=use_ansi)
+
+    # Count route mismatches across ALL matching targets so the Summary line stays
+    # accurate even when the rendered list is truncated by --limit.
+    mismatches = sum(
+        1
+        for t in all_targets
+        if t.get("ingress_backend") is not None and t.get("ingress_backend") != t.get("gateway")
+    )
 
     if truncated:
         lines.append("")
@@ -647,6 +653,7 @@ def format_dashboard(
     *,
     findings_list: list[dict[str, Any]],
     teams: dict[str, Any] | None = None,
+    targets_raw: dict[str, Any] | None = None,
     wide_open_threshold: int = 50,
     color: bool | None = None,
 ) -> str:
@@ -678,7 +685,8 @@ def format_dashboard(
             n_agents += 1
         elif kind == "mcp":
             n_mcps += 1
-            n_tools += len(t.get("tools") or [])
+            raw = (targets_raw or {}).get(t.get("target") or "") or {}
+            n_tools += len(t.get("tools") or raw.get("tools") or [])
         elif kind == "model":
             n_models += 1
         elif kind == "http":
@@ -740,7 +748,10 @@ def format_dashboard(
     route_keys = ["direct", "apigee", "agent_gateway"]
     extra_routes = sorted(k for k in routes if k not in route_keys)
     route_parts = [f"{k} {_format_num(routes[k])}" for k in (*route_keys, *extra_routes)]
-    lines.append(f"{_paint('Routes', '1', color=use_ansi)}       " + " · ".join(route_parts))
+    route_line = f"{_paint('Routes', '1', color=use_ansi)}       " + " · ".join(route_parts)
+    if _display_width(route_line) > MAX_WIDTH:
+        route_line = f"{_paint('Routes', '1', color=use_ansi)}       " + _clip(" · ".join(route_parts), MAX_WIDTH - 13)
+    lines.append(route_line)
 
     # Enforcement (1 line)
     n_declared = n_grants - n_enforced
@@ -822,35 +833,55 @@ def format_findings(
     env: str,
     issue: str = "all",
     color: bool | None = None,
+    limit: int | None = None,
+    show_all: bool = False,
 ) -> str:
     """Format ``catalog show --issues <kind>`` findings within 120 columns."""
+    if limit is not None and limit < 0:
+        raise ValueError(f"limit must be non-negative, got {limit}")
     use_ansi = use_color(color)
     label = "findings" if issue == "all" else f"{issue} findings"
     if not findings_list:
         return _paint(f"✅ No {label} in '{env}'.", "32", color=use_ansi)
-    lines = [_paint(f"⚠️ {len(findings_list)} {label} in '{env}':", "33;1", color=use_ansi)]
-    headers = ("issue", "target", "kind", "owner", "caller", "via", "detail")
-    rows = [
-        (
-            f["kind"],
-            f["target"],
-            f["target_kind"],
-            f["owner_team"],
-            f.get("caller") or "-",
-            f.get("via") or "-",
-            f["detail"],
+    total = len(findings_list)
+    truncated = 0
+    if limit is not None and not show_all and total > limit:
+        shown_findings = findings_list[:limit]
+        truncated = total - limit
+    else:
+        shown_findings = findings_list
+    lines = [_paint(f"⚠️ {total} {label} in '{env}':", "33;1", color=use_ansi)]
+    if shown_findings:
+        headers = ("issue", "target", "kind", "owner", "caller", "via", "detail")
+        rows = [
+            (
+                f["kind"],
+                f["target"],
+                f["target_kind"],
+                f["owner_team"],
+                f.get("caller") or "-",
+                f.get("via") or "-",
+                f["detail"],
+            )
+            for f in shown_findings
+        ]
+        caps = (14, 24, 6, 12, 22, 13, 24)
+        clipped = [tuple(_clip(str(val), cap) for val, cap in zip(row, caps, strict=True)) for row in rows]
+        widths = [max(len(h), *(len(r[i]) for r in clipped)) for i, h in enumerate(headers)]
+        # Ensure total line width (3 spaces indent + columns + 2 spaces between cols) <= MAX_WIDTH.
+        while 3 + sum(widths) + 2 * (len(widths) - 1) > MAX_WIDTH and widths[-1] > 10:
+            widths[-1] -= 1
+        clipped = [tuple(_clip(r[i], widths[i]) for i in range(len(widths))) for r in clipped]
+        hdr = "   " + "  ".join(_pad(h, widths[i]) for i, h in enumerate(headers))
+        lines.append(_paint(hdr, "2", color=use_ansi))
+        for r in clipped:
+            lines.append("   " + "  ".join(_pad(r[i], widths[i]) for i in range(len(widths))))
+    if truncated:
+        lines.append(
+            _paint(
+                f"… and {truncated} more · narrow with --issues <kind> · or use --all",
+                "2",
+                color=use_ansi,
+            )
         )
-        for f in findings_list
-    ]
-    caps = (14, 24, 6, 12, 22, 13, 24)
-    clipped = [tuple(_clip(str(val), cap) for val, cap in zip(row, caps, strict=True)) for row in rows]
-    widths = [max(len(h), *(len(r[i]) for r in clipped)) for i, h in enumerate(headers)]
-    # Ensure total line width (3 spaces indent + columns + 2 spaces between cols) <= MAX_WIDTH.
-    while 3 + sum(widths) + 2 * (len(widths) - 1) > MAX_WIDTH and widths[-1] > 10:
-        widths[-1] -= 1
-    clipped = [tuple(_clip(r[i], widths[i]) for i in range(len(widths))) for r in clipped]
-    hdr = "   " + "  ".join(_pad(h, widths[i]) for i, h in enumerate(headers))
-    lines.append(_paint(hdr, "2", color=use_ansi))
-    for r in clipped:
-        lines.append("   " + "  ".join(_pad(r[i], widths[i]) for i in range(len(widths))))
     return "\n".join(lines)

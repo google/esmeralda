@@ -687,6 +687,8 @@ def _catalog(args: argparse.Namespace) -> int:
                 ingress = repo.gateways_block(root, envs[0])
             except (OpsError, OSError):
                 ingress = {}
+            if args.limit is not None and args.limit < 0:
+                raise catalog.CatalogError(f"--limit must be non-negative, got {args.limit}")
             if args.issues:
                 from esmeralda.catalog.format import format_findings
 
@@ -699,10 +701,17 @@ def _catalog(args: argparse.Namespace) -> int:
                 if args.json:
                     print(json.dumps({"env": resolved.env, "issue": args.issues, "findings": filtered}, indent=2))
                 else:
-                    print(format_findings(filtered, env=resolved.env, issue=args.issues))
+                    eff_limit = None if args.show_all else args.limit
+                    print(
+                        format_findings(
+                            filtered,
+                            env=resolved.env,
+                            issue=args.issues,
+                            limit=eff_limit,
+                            show_all=args.show_all,
+                        )
+                    )
                 return 0
-            if args.limit is not None and args.limit < 0:
-                raise catalog.CatalogError(f"--limit must be non-negative, got {args.limit}")
             data = catalog.show(resolved, target=args.target, caller=args.caller, ingress=ingress,
                                 provenance=args.provenance)
             if args.json:
@@ -710,7 +719,7 @@ def _catalog(args: argparse.Namespace) -> int:
             else:
                 effective_fmt = args.format
                 if effective_fmt is None:
-                    effective_fmt = "table" if (args.target or args.caller) else "dashboard"
+                    effective_fmt = "table" if (args.target or args.caller or args.provenance) else "dashboard"
                 if effective_fmt == "dashboard":
                     from esmeralda.catalog.format import format_dashboard
 
@@ -724,6 +733,7 @@ def _catalog(args: argparse.Namespace) -> int:
                             data,
                             findings_list=found,
                             teams=resolved.teams,
+                            targets_raw=resolved.targets,
                             wide_open_threshold=args.wide_open_threshold,
                         )
                     )
@@ -1441,19 +1451,19 @@ def _parser() -> argparse.ArgumentParser:
         choices=["dashboard", "table", "tree"],
         default=None,
         help="human output layout: bounded overview dashboard (default when unscoped), "
-        "aligned callers table (default with --target/--caller), or compact tree",
+        "aligned callers table (default with --target/--caller/--provenance), or compact tree",
     )
     show_p.add_argument(
         "--limit",
         type=int,
         default=20,
-        help="maximum targets shown in unscoped table/tree lists (default: 20)",
+        help="maximum rows shown in unscoped table/tree lists and --issues output (default: 20)",
     )
     show_p.add_argument(
         "--all",
         action="store_true",
         dest="show_all",
-        help="show all targets in table/tree output without --limit truncation",
+        help="show all rows in table/tree and --issues output without --limit truncation",
     )
     show_p.add_argument(
         "--legend",
