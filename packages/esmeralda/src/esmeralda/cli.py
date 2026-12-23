@@ -514,10 +514,12 @@ def _format_catalog_show(
     fmt: str = "table",
     legend: bool = True,
     color: bool | None = None,
+    limit: int | None = None,
+    show_all: bool = False,
 ) -> str:
     from esmeralda.catalog.format import format_show
 
-    return format_show(data, fmt=fmt, legend=legend, color=color)
+    return format_show(data, fmt=fmt, legend=legend, color=color, limit=limit, show_all=show_all)
 
 
 def _format_provenance(prov: dict[str, Any]) -> list[str]:
@@ -699,12 +701,43 @@ def _catalog(args: argparse.Namespace) -> int:
                 else:
                     print(format_findings(filtered, env=resolved.env, issue=args.issues))
                 return 0
+            if args.limit is not None and args.limit < 0:
+                raise catalog.CatalogError(f"--limit must be non-negative, got {args.limit}")
             data = catalog.show(resolved, target=args.target, caller=args.caller, ingress=ingress,
                                 provenance=args.provenance)
             if args.json:
                 print(json.dumps(data, indent=2))
             else:
-                print(_format_catalog_show(data, fmt=args.format, legend=args.legend))
+                effective_fmt = args.format
+                if effective_fmt is None:
+                    effective_fmt = "table" if (args.target or args.caller) else "dashboard"
+                if effective_fmt == "dashboard":
+                    from esmeralda.catalog.format import format_dashboard
+
+                    found = catalog.findings(
+                        resolved,
+                        ingress=ingress,
+                        wide_open_threshold=args.wide_open_threshold,
+                    )
+                    print(
+                        format_dashboard(
+                            data,
+                            findings_list=found,
+                            teams=resolved.teams,
+                            wide_open_threshold=args.wide_open_threshold,
+                        )
+                    )
+                else:
+                    eff_limit = None if (args.target or args.caller or args.show_all) else args.limit
+                    print(
+                        _format_catalog_show(
+                            data,
+                            fmt=effective_fmt,
+                            legend=args.legend,
+                            limit=eff_limit,
+                            show_all=args.show_all,
+                        )
+                    )
             return 0
     except (catalog.CatalogError, OpsError, NotImplementedError) as exc:
         return _catalog_error(args, exc, 1 if args.catalog_cmd in ("sources", "fetch", "diff") else 2)
@@ -1405,9 +1438,22 @@ def _parser() -> argparse.ArgumentParser:
                         help="show the discovered inventory (external entries no catalog file adopts; never compiled)")
     show_p.add_argument(
         "--format",
-        choices=["table", "tree"],
-        default="table",
-        help="human output layout: aligned callers table (default) or compact tree",
+        choices=["dashboard", "table", "tree"],
+        default=None,
+        help="human output layout: bounded overview dashboard (default when unscoped), "
+        "aligned callers table (default with --target/--caller), or compact tree",
+    )
+    show_p.add_argument(
+        "--limit",
+        type=int,
+        default=20,
+        help="maximum targets shown in unscoped table/tree lists (default: 20)",
+    )
+    show_p.add_argument(
+        "--all",
+        action="store_true",
+        dest="show_all",
+        help="show all targets in table/tree output without --limit truncation",
     )
     show_p.add_argument(
         "--legend",
