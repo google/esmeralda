@@ -30,7 +30,7 @@ import httpx
 import pytest
 
 from esmeralda import cli
-from esmeralda.ops import envfile, factory, factory_bootstrap, infra, repo, scion_hub
+from esmeralda.ops import factory, factory_bootstrap, infra, repo, scion_hub
 from esmeralda.ops.repo import OpsError
 from esmeralda.ops.scion_hub import HubClient, HubError
 
@@ -68,11 +68,6 @@ PROJECTS = {
         "agents": {"esmeralda-lead": "fa-cx-lead-dev"},
     },
 }
-
-
-@pytest.fixture(autouse=True)
-def _no_user_env_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(envfile.ENV_FILE_VAR, str(tmp_path / "no-such-env-file"))
 
 
 def _fake_jwt(exp_offset: int = 3600) -> str:
