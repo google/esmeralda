@@ -33,9 +33,10 @@ variable "governance_config" {
   EOT
   type = object({
     apigee = optional(object({
-      enabled          = optional(bool, false)
-      byo              = optional(bool, false)
-      environment_type = optional(string, "BASE")
+      enabled             = optional(bool, false)
+      byo                 = optional(bool, false)
+      environment_enabled = optional(bool, true)
+      environment_type    = optional(string, "BASE")
     }), {})
     capabilities = optional(object({
       egress_allowlist = optional(string, "agent_gateway")
