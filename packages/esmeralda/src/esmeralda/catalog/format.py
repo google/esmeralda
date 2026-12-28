@@ -498,34 +498,83 @@ def _clip(text: str, width: int) -> str:
     return text if len(text) <= width else text[: max(1, width - 1)] + "…"
 
 
+def _format_findings_header(
+    findings_list: list[dict[str, Any]],
+    *,
+    env: str,
+    issue: str,
+    target: str | None,
+    caller: str | None,
+) -> tuple[str, str]:
+    count = len(findings_list)
+    if issue == "all":
+        noun = "finding" if count == 1 else "findings"
+    elif issue == "unattributed":
+        noun = "unattributed caller" if count == 1 else "unattributed callers"
+    else:
+        noun = f"{issue} finding" if count == 1 else f"{issue} findings"
+    scope_parts = []
+    if target:
+        scope_parts.append(f"target={target}")
+    if caller:
+        scope_parts.append(f"caller={caller}")
+    scope = f" ({', '.join(scope_parts)})" if scope_parts else ""
+    if not findings_list:
+        empty_noun = (
+            "unattributed callers"
+            if issue == "unattributed"
+            else ("findings" if issue == "all" else f"{issue} findings")
+        )
+        plain = f"✅ No {empty_noun} in '{env}'{scope}."
+        if len(plain) + 1 > MAX_WIDTH:
+            plain = f"✅ No {empty_noun} in '{env}'."
+        return plain, "32"
+    plain = f"⚠️ {count} {noun} in '{env}'{scope}:"
+    if len(plain) + 1 > MAX_WIDTH:
+        avail = max(1, MAX_WIDTH - len(f"⚠️ {count} {noun} in '{env}' ():") - 1)
+        plain = f"⚠️ {count} {noun} in '{env}' ({_clip(', '.join(scope_parts), avail)}):"
+    return plain, "33;1"
+
+
+def _finding_target_display(finding: dict[str, Any], cap: int) -> str:
+    extra_targets = finding.get("targets")
+    if extra_targets and len(extra_targets) > 1:
+        suffix = f" (+{len(extra_targets) - 1})"
+        return _clip(str(finding["target"]), max(1, cap - len(suffix))) + suffix
+    return _clip(str(finding["target"]), cap)
+
+
 def format_findings(
     findings_list: list[dict[str, Any]],
     *,
     env: str,
     issue: str = "all",
+    target: str | None = None,
+    caller: str | None = None,
     color: bool | None = None,
 ) -> str:
     """Format ``catalog show --issues <kind>`` findings within 120 columns."""
     use_ansi = use_color(color)
-    label = "findings" if issue == "all" else f"{issue} findings"
+    header, header_code = _format_findings_header(
+        findings_list, env=env, issue=issue, target=target, caller=caller
+    )
     if not findings_list:
-        return _paint(f"✅ No {label} in '{env}'.", "32", color=use_ansi)
-    lines = [_paint(f"⚠️ {len(findings_list)} {label} in '{env}':", "33;1", color=use_ansi)]
+        return _paint(header, header_code, color=use_ansi)
+    lines = [_paint(header, header_code, color=use_ansi)]
     headers = ("issue", "target", "kind", "owner", "caller", "via", "detail")
-    rows = [
+    caps = (14, 24, 6, 12, 22, 13, 39)
+    clipped = [
         (
-            f["kind"],
-            f["target"],
-            f["target_kind"],
-            f["owner_team"],
-            f.get("caller") or "-",
-            f.get("via") or "-",
-            f["detail"],
+            _clip(str(f["kind"]), caps[0]),
+            _finding_target_display(f, caps[1]),
+            _clip(str(f["target_kind"]), caps[2]),
+            _clip(str(f["owner_team"]), caps[3]),
+            _clip(str(f.get("caller") or "-"), caps[4]),
+            _clip(str(f.get("via") or "-"), caps[5]),
+            _clip(str(f["detail"]), caps[6]),
         )
         for f in findings_list
     ]
-    caps = (14, 24, 6, 12, 22, 13, 24)
-    clipped = [tuple(_clip(str(val), cap) for val, cap in zip(row, caps, strict=True)) for row in rows]
     widths = [max(len(h), *(len(r[i]) for r in clipped)) for i, h in enumerate(headers)]
     # Ensure total line width (3 spaces indent + columns + 2 spaces between cols) <= MAX_WIDTH.
     while 3 + sum(widths) + 2 * (len(widths) - 1) > MAX_WIDTH and widths[-1] > 10:

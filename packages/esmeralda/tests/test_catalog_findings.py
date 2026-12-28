@@ -179,3 +179,209 @@ def test_cli_catalog_show_issues_json_and_text(monkeypatch, capsys, tmp_path):
     out = capsys.readouterr().out
     assert "agent-001" in out
     assert "\033[" not in out
+
+
+def _make_unattributed_estate() -> catalog.Resolved:
+    """Build a small estate with multiple unattributed grants and callers."""
+    document = {
+        "policy": {"attribution": {"unmapped_caller": "deny", "declared_mismatch": "reject"}},
+        "teams": {
+            "team-a": {"cost_centers": ["cc-a"], "projects": ["proj-a"]},
+            "team-no-cc": {"cost_centers": [], "projects": ["proj-no-cc"]},
+        },
+        "callers": {
+            "partner-one": {"team": "", "identity": {"type": "apigee_app", "app": "partner-one"}},
+            "partner-two": {"team": "team-no-cc", "identity": {"type": "apigee_app", "app": "partner-two"}},
+            "good-caller": {"team": "team-a", "identity": {"type": "service_account", "email": "ok@example.invalid"}},
+        },
+        "targets": {
+            "target-a": {
+                "kind": "http",
+                "owner_team": "team-a",
+                "deploy": {"endpoint": "https://a.example.invalid", "managed": False},
+                "gateway": "apigee",
+                "callers": {
+                    "partner-one": {"gateway": "apigee"},
+                    "partner-two": {"gateway": "apigee"},
+                    "good-caller": {"gateway": "apigee"},
+                },
+            },
+            "target-b": {
+                "kind": "http",
+                "owner_team": "team-a",
+                "deploy": {"endpoint": "https://b.example.invalid", "managed": False},
+                "gateway": "apigee",
+                "callers": {
+                    "partner-one": {"gateway": "apigee"},
+                    "partner-two": {"gateway": "apigee", "cost_centers": ["cc-override"]},
+                },
+            },
+            "target-c": {
+                "kind": "http",
+                "owner_team": "team-a",
+                "deploy": {"endpoint": "https://c.example.invalid", "managed": False},
+                "gateway": "apigee",
+                "callers": {
+                    "good-caller": {"gateway": "apigee"},
+                },
+            },
+        },
+    }
+    return catalog.Resolved(env="prd", document=document)
+
+
+def test_unattributed_deduplicated_per_distinct_caller():
+    estate = _make_unattributed_estate()
+    found = [f for f in catalog.findings(estate) if f["kind"] == "unattributed"]
+    # partner-one has 2 unattributed grants (target-a, target-b) -> 1 finding.
+    # partner-two has 1 unattributed grant (target-a; target-b has cost_centers override) -> 1 finding.
+    assert [f["caller"] for f in found] == ["partner-one", "partner-two"]
+    p1, p2 = found
+    assert p1["target"] == "target-a"
+    assert p1["targets"] == ["target-a", "target-b"]
+    assert p1["detail"] == "missing team or cost center (2 targets)"
+    assert p2["target"] == "target-a"
+    assert p2["targets"] == ["target-a"]
+    assert p2["detail"] == "missing team or cost center mapping"
+
+    # Rendered text uses caller wording and shows (+N) for multi-target unattributed caller.
+    rendered = format_findings(found, env="prd", issue="unattributed", color=False)
+    assert "2 unattributed callers in 'prd':" in rendered
+    assert "target-a (+1)" in rendered
+    assert "missing team or cost center (2 targets)" in rendered
+    assert all(len(line) + (1 if line.startswith("⚠️") else 0) <= MAX_WIDTH for line in rendered.splitlines())
+
+    # Single-target filter still surfaces partner-one on target-b (not lost to global dedup).
+    on_b = [f for f in catalog.findings(estate, target="target-b") if f["kind"] == "unattributed"]
+    assert [f["caller"] for f in on_b] == ["partner-one"]
+    assert on_b[0]["target"] == "target-b"
+    assert on_b[0]["targets"] == ["target-b"]
+    assert on_b[0]["detail"] == "missing team or cost center mapping"
+
+    # Target with only attributed callers emits 0 unattributed findings.
+    on_c = [f for f in catalog.findings(estate, target="target-c") if f["kind"] == "unattributed"]
+    assert on_c == []
+    empty_rendered = format_findings(on_c, env="prd", issue="unattributed", target="target-c", color=False)
+    assert "No unattributed callers in 'prd' (target=target-c)." in empty_rendered
+
+
+@pytest.mark.parametrize("issue", ["all", "unused", "unattributed"])
+def test_cli_issues_rejects_unknown_target_and_caller(monkeypatch, capsys, tmp_path, issue):
+    estate = _make_large_estate()
+    monkeypatch.setattr(cli, "_resolve_root", lambda _repo=None: tmp_path)
+    monkeypatch.setattr(catalog, "resolve", lambda _root, _env: estate)
+    monkeypatch.setenv("NO_COLOR", "1")
+
+    rc = cli.main(["catalog", "show", "--env", "prd", "--target", "DOES-NOT-EXIST", "--issues", issue])
+    assert rc == 2
+    err = capsys.readouterr().err
+    assert "unknown target 'DOES-NOT-EXIST'" in err
+
+    rc = cli.main(["catalog", "show", "--env", "prd", "--caller", "NO-SUCH-CALLER", "--issues", issue])
+    assert rc == 2
+    err = capsys.readouterr().err
+    assert "unknown caller 'NO-SUCH-CALLER'" in err
+
+    rc = cli.main(["catalog", "show", "--env", "prd", "--target", "DOES-NOT-EXIST", "--issues", issue, "--json"])
+    assert rc == 2
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is False
+    assert any("unknown target 'DOES-NOT-EXIST'" in msg for msg in payload["errors"])
+
+
+def test_cli_issues_scopes_target_and_caller_text_and_json(monkeypatch, capsys, tmp_path):
+    estate = _make_large_estate()
+    monkeypatch.setattr(cli, "_resolve_root", lambda _repo=None: tmp_path)
+    monkeypatch.setattr(catalog, "resolve", lambda _root, _env: estate)
+    monkeypatch.setenv("NO_COLOR", "1")
+
+    # --target scopes results to that target (text + json).
+    rc = cli.main(["catalog", "show", "--env", "prd", "--target", "example-http", "--issues", "all", "--json"])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["target"] == "example-http"
+    assert "caller" not in payload
+    assert {(f["kind"], f["target"], f["caller"]) for f in payload["findings"]} == {
+        ("example", "example-http", None),
+        ("not-enforced", "example-http", "partner-unmapped"),
+        ("unattributed", "example-http", "partner-unmapped"),
+    }
+
+    rc = cli.main(["catalog", "show", "--env", "prd", "--target", "example-http", "--issues", "all"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "target=example-http" in out
+    assert "example-http" in out
+    assert "agent-000" not in out
+    assert "agent-001" not in out
+
+    # --caller on a wide-open target keeps the full caller count for wide-open detection,
+    # and excludes unused targets and other callers' findings.
+    rc = cli.main(["catalog", "show", "--env", "prd", "--caller", "agent-002", "--issues", "wide-open", "--json"])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["caller"] == "agent-002"
+    assert "target" not in payload
+    assert [f["target"] for f in payload["findings"]] == ["agent-001"]
+    assert "60 callers" in payload["findings"][0]["detail"]
+
+    rc = cli.main(["catalog", "show", "--env", "prd", "--caller", "agent-002", "--issues", "unused", "--json"])
+    assert rc == 0
+    assert json.loads(capsys.readouterr().out)["findings"] == []
+
+    # --target + --caller together: matching pair and non-matching pair.
+    rc = cli.main([
+        "catalog", "show", "--env", "prd",
+        "--target", "example-http", "--caller", "partner-unmapped",
+        "--issues", "unattributed", "--json",
+    ])
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["target"] == "example-http"
+    assert payload["caller"] == "partner-unmapped"
+    assert len(payload["findings"]) == 1
+    assert payload["findings"][0]["caller"] == "partner-unmapped"
+
+    rc = cli.main([
+        "catalog", "show", "--env", "prd",
+        "--target", "example-http", "--caller", "partner-unmapped",
+        "--issues", "unattributed",
+    ])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "1 unattributed caller in 'prd' (target=example-http, caller=partner-unmapped):" in out
+
+    rc = cli.main([
+        "catalog", "show", "--env", "prd",
+        "--target", "agent-000", "--caller", "partner-unmapped",
+        "--issues", "all", "--json",
+    ])
+    assert rc == 0
+    assert json.loads(capsys.readouterr().out)["findings"] == []
+
+
+def test_format_findings_long_scope_fits_120_columns():
+    long_name = "x" * 100
+    rendered = format_findings(
+        [
+            {
+                "kind": "unattributed",
+                "target": long_name,
+                "targets": [long_name, "second-target", "third-target"],
+                "target_kind": "http",
+                "owner_team": "platform",
+                "caller": "partner-unmapped",
+                "via": "apigee",
+                "detail": "missing team or cost center (3 targets)",
+            }
+        ],
+        env="prd",
+        issue="unattributed",
+        target=long_name,
+        caller="partner-unmapped",
+        color=False,
+    )
+    assert "(+2)" in rendered
+    for line in rendered.splitlines():
+        display_len = len(line) + (1 if line.startswith("⚠️") else 0)
+        assert display_len <= MAX_WIDTH, f"line exceeds {MAX_WIDTH} cols ({display_len}): {line}"

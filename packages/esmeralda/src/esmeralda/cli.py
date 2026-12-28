@@ -690,14 +690,33 @@ def _catalog(args: argparse.Namespace) -> int:
 
                 found = catalog.findings(
                     resolved,
+                    target=args.target,
+                    caller=args.caller,
                     ingress=ingress,
                     wide_open_threshold=args.wide_open_threshold,
                 )
                 filtered = found if args.issues == "all" else [f for f in found if f["kind"] == args.issues]
                 if args.json:
-                    print(json.dumps({"env": resolved.env, "issue": args.issues, "findings": filtered}, indent=2))
+                    payload: dict[str, Any] = {
+                        "env": resolved.env,
+                        "issue": args.issues,
+                        "findings": filtered,
+                    }
+                    if args.target:
+                        payload["target"] = args.target
+                    if args.caller:
+                        payload["caller"] = args.caller
+                    print(json.dumps(payload, indent=2))
                 else:
-                    print(format_findings(filtered, env=resolved.env, issue=args.issues))
+                    print(
+                        format_findings(
+                            filtered,
+                            env=resolved.env,
+                            issue=args.issues,
+                            target=args.target,
+                            caller=args.caller,
+                        )
+                    )
                 return 0
             data = catalog.show(resolved, target=args.target, caller=args.caller, ingress=ingress,
                                 provenance=args.provenance)

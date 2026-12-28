@@ -1758,6 +1758,18 @@ def inventory_rows(resolved: Resolved) -> list[dict[str, Any]]:
     return rows
 
 
+def _validate_show_filters(
+    resolved: Resolved,
+    *,
+    target: str | None = None,
+    caller: str | None = None,
+) -> None:
+    if target and target not in resolved.targets:
+        raise CatalogError(f"unknown target '{target}' (known: {', '.join(sorted(resolved.targets))})")
+    if caller and caller not in resolved.callers and caller not in resolved.targets:
+        raise CatalogError(f"unknown caller '{caller}'")
+
+
 def show(
     resolved: Resolved,
     *,
@@ -1773,10 +1785,7 @@ def show(
     externally contributed field came from and, without a target or caller filter, the teams with
     their projects (:func:`team_rows`).
     """
-    if target and target not in resolved.targets:
-        raise CatalogError(f"unknown target '{target}' (known: {', '.join(sorted(resolved.targets))})")
-    if caller and caller not in resolved.callers and caller not in resolved.targets:
-        raise CatalogError(f"unknown caller '{caller}'")
+    _validate_show_filters(resolved, target=target, caller=caller)
     ingress = ingress or {}
     rows = []
     for name in sorted(resolved.targets):
@@ -1878,27 +1887,44 @@ FINDING_KINDS = (
 def findings(
     resolved: Resolved,
     *,
+    target: str | None = None,
+    caller: str | None = None,
     ingress: dict[str, Any] | None = None,
     wide_open_threshold: int = 50,
 ) -> list[dict[str, Any]]:
     """Return governance findings over ``resolved`` (empty list when clean).
 
     Finding kinds: ``not-enforced``, ``unused``, ``wide-open``, ``unattributed``,
-    ``route-mismatch``, and ``example``.
+    ``route-mismatch``, and ``example``. ``unattributed`` is emitted once per
+    distinct caller lacking a team or cost center mapping within the scoped view
+    (with ``targets`` listing all affected targets in sorted order).
+
+    When ``target`` and/or ``caller`` are given, both are validated identically
+    to :func:`show` and results are scoped to matching targets/grants while
+    keeping each target's full caller count for ``wide-open`` detection.
     """
     if wide_open_threshold < 0:
         raise CatalogError("--wide-open-threshold must be non-negative")
-    shown = show(resolved, ingress=ingress)
+    _validate_show_filters(resolved, target=target, caller=caller)
+    # Keep full caller lists when filtering by caller so wide-open counts stay accurate.
+    shown = show(resolved, target=target, ingress=ingress)
     out: list[dict[str, Any]] = []
+    unattributed_by_caller: dict[str, dict[str, Any]] = {}
     for row in shown["targets"]:
-        target = row["target"]
+        row_target = row["target"]
+        callers = row["callers"]
+        if caller:
+            matched_callers = [c for c in callers if c["caller"] == caller]
+            if not matched_callers:
+                continue
+        else:
+            matched_callers = callers
         base = {
-            "target": target,
+            "target": row_target,
             "target_kind": row["kind"],
             "owner_team": row["owner_team"],
             "gateway": row.get("gateway"),
         }
-        callers = row["callers"]
         if not callers:
             out.append({**base, "kind": "unused", "caller": None, "caller_team": None,
                         "via": row.get("gateway"), "detail": "0 callers"})
@@ -1919,14 +1945,32 @@ def findings(
                 tags.append("[not compiled]")
             out.append({**base, "kind": "example", "caller": None, "caller_team": None,
                         "via": row.get("gateway"), "detail": " ".join(tags)})
-        for c in callers:
+        for c in matched_callers:
             pays = c["pays"]
             if not c["enforced"]:
                 out.append({**base, "kind": "not-enforced", "caller": c["caller"],
                             "caller_team": c["team"], "via": c.get("gateway"),
                             "detail": "declared only"})
             if not pays.get("team") or not pays.get("cost_centers"):
-                out.append({**base, "kind": "unattributed", "caller": c["caller"],
-                            "caller_team": c["team"] or "-", "via": c.get("gateway"),
-                            "detail": "missing team or cost center mapping"})
+                cname = c["caller"]
+                entry = unattributed_by_caller.get(cname)
+                if entry is None:
+                    unattributed_by_caller[cname] = {
+                        **base,
+                        "kind": "unattributed",
+                        "caller": cname,
+                        "caller_team": c["team"] or "-",
+                        "via": c.get("gateway"),
+                        "targets": [row_target],
+                    }
+                elif row_target not in entry["targets"]:
+                    entry["targets"].append(row_target)
+    for cname in sorted(unattributed_by_caller):
+        entry = unattributed_by_caller[cname]
+        affected = entry["targets"]
+        if len(affected) == 1:
+            entry["detail"] = "missing team or cost center mapping"
+        else:
+            entry["detail"] = f"missing team or cost center ({len(affected)} targets)"
+        out.append(entry)
     return sorted(out, key=lambda f: (f["kind"], f["target"], f["caller"] or ""))
