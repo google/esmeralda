@@ -576,6 +576,127 @@ def test_cli_verify_partner(ops_checkout, monkeypatch, capsys):
     assert [(s["step"], s["passed"], s["detail"]) for s in data["steps"]] == [("partner", True, notice.strip())]
 
 
+@pytest.mark.parametrize(("source", "expected"), [
+    ("explicit", "explicit-user-token"), ("environment", "environment-user-token"),
+    ("gcloud", "gcloud-user-token"), ("none", None),
+])
+def test_verify_user_token_reaches_every_query(ops_checkout, monkeypatch, capsys, source, expected):
+    from esmeralda import query as q
+
+    monkeypatch.delenv("ESMERALDA_USER_TOKEN", raising=False)
+    monkeypatch.setattr(runtime, "test_gateway", lambda *_a, **_k: {"passed": True})
+    monkeypatch.setattr(runtime, "verify_registry_egress", lambda *_a: {"passed": True})
+    requests, commands = [], []
+
+    async def run(config, request, report, **_kwargs):
+        requests.append(request)
+        report.adk_event({"author": "agent", "content": {"parts": [{"text": "Order ORD-2026-4102 is in transit."}]}})
+
+    def obtain(cmd, **kwargs):
+        commands.append(cmd)
+        assert kwargs["timeout"] == 30.0
+        return subprocess.CompletedProcess(cmd, 0, "gcloud-user-token\n", "")
+
+    monkeypatch.setattr(q, "run", run)
+    monkeypatch.setattr(repo, "run", obtain)
+    args = ["verify", "--env", "dev", "--skip-catalog", "--json"]
+    if source == "explicit":
+        monkeypatch.setenv("ESMERALDA_USER_TOKEN", "ignored-environment-token")
+        args += ["--user-token", expected, "--gcloud-user-token"]
+    elif source == "environment":
+        monkeypatch.setenv("ESMERALDA_USER_TOKEN", expected)
+        args += ["--gcloud-user-token"]
+    elif source == "gcloud":
+        args += ["--gcloud-user-token"]
+    assert cli.main(args) == 0
+    out = capsys.readouterr()
+    assert json.loads(out.out)["passed"]
+    assert len(requests) == 3  # order-ops-specialist, same-session follow-up, support-assistant
+    assert all(request.user_token == expected for request in requests)
+    assert requests[0].session_id == requests[1].session_id
+    assert commands == ([["gcloud", "auth", "print-identity-token"]] if source == "gcloud" else [])
+    if expected:
+        assert expected not in out.out + out.err
+
+
+@pytest.mark.parametrize("args", [
+    ["--env", "prd"], ["--env", "staging"], ["--partner"], ["--model-armor"], ["--skip-query"],
+    ["--scenario", "factory"],
+])
+def test_verify_gcloud_fallback_is_dev_query_only(ops_checkout, monkeypatch, capsys, args):
+    def forbidden(*_a, **_kw):
+        pytest.fail("A forbidden gcloud fallback must fail before any subprocess")
+
+    monkeypatch.setattr(repo, "run", forbidden)
+    assert cli.main(["verify", "--gcloud-user-token", *args, "--json"]) == 2
+    assert "requires dev verification queries" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("returncode", "stdout"), [(1, "sensitive-command-output"), (0, "")])
+def test_verify_gcloud_failure_never_echoes_output(ops_checkout, monkeypatch, capsys, returncode, stdout):
+    monkeypatch.delenv("ESMERALDA_USER_TOKEN", raising=False)
+    monkeypatch.setattr(repo, "run", lambda cmd, **_kw:
+                        subprocess.CompletedProcess(cmd, returncode, stdout, "sensitive-command-error"))
+    assert cli.main(["verify", "--gcloud-user-token", "--json"]) == 2
+    out = capsys.readouterr()
+    assert "Could not obtain a user identity token" in out.out
+    assert "sensitive-command" not in out.out + out.err
+
+
+@pytest.mark.parametrize("key", ["ESMERALDA_MCP_ALLOWED_USER_DOMAINS", "ESMERALDA_MCP_ALLOWED_USER_AUDIENCES"])
+def test_empty_operator_authz_override_is_not_replaced_by_envfile(tmp_path, key):
+    config = envfile.EnvFile(tmp_path / "env", values={key: "configured.example"})
+    for value in ("", " ", "exported.example"):
+        environ = {key: value}
+        assert envfile.apply(environ, config) == []
+        assert environ[key] == value
+        assert envfile.source(key, environ, config) == "env"
+    environ = {}
+    assert envfile.apply(environ, config) == [key]
+    assert environ[key] == "configured.example"
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_verify_query_report_redacts_before_truncation(ops_checkout, monkeypatch, capsys, fail):
+    from esmeralda import query as q
+
+    token = "synthetic-credential-" + "x" * 4100
+    monkeypatch.setenv("ESMERALDA_USER_TOKEN", token)
+    monkeypatch.setattr(runtime, "test_gateway", lambda *_a, **_k: {"passed": True})
+    monkeypatch.setattr(runtime, "verify_registry_egress", lambda *_a: {"passed": True})
+
+    async def run(config, request, report, **_kwargs):
+        assert request.user_token == token
+        if fail:
+            raise RuntimeError(token)
+        report.adk_event({"author": "agent", "content": {"parts": [{"text": "Order ORD-2026-4102 " + token}]}})
+
+    monkeypatch.setattr(q, "run", run)
+    assert cli.main(["verify", "--skip-catalog", "--json"]) == (1 if fail else 0)
+    out = capsys.readouterr()
+    assert "synthetic-credential" not in out.out + out.err
+    assert "[REDACTED]" in out.out
+
+
+def test_verify_does_not_count_an_answer_after_tool_denial_as_success(ops_checkout, monkeypatch, capsys):
+    from esmeralda import query as q
+
+    monkeypatch.setattr(runtime, "test_gateway", lambda *_a, **_k: {"passed": True})
+    monkeypatch.setattr(runtime, "verify_registry_egress", lambda *_a: {"passed": True})
+
+    async def run(config, request, report, **_kwargs):
+        report.adk_event({"author": "agent", "content": {"parts": [
+            {"function_response": {"name": "lookup_order", "response": {"error": "user_token_missing"}}},
+            {"text": "I could not look up order ORD-2026-4102."},
+        ]}})
+
+    monkeypatch.setattr(q, "run", run)
+    assert cli.main(["verify", "--skip-catalog", "--json"]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert not result["passed"]
+    assert all(not query["passed"] for query in result["queries"].values())
+
+
 def test_cli_logs_supports_agent_and_mcp_service(ops_checkout, monkeypatch, capsys):
     rows = [{"timestamp": "2026-01-02T03:04:05Z", "severity": "ERROR", "textPayload": "boom"}]
     seen_cmds: list[list[str]] = []

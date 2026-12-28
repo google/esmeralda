@@ -15,6 +15,10 @@ callers:
   order-ops-specialist: {}
   test-vm: {}
 
+tool_authorization:
+  search_policies: { mode: workload }
+  get_policy: { mode: workload }
+
 observability:
   usage_sources: [workload]
   framework: custom

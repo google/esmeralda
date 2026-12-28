@@ -251,10 +251,11 @@ A frozen dataclass.
 
 | Name | Description |
 |---|---|
-| `verify_request(headers=None, *, enforce=None, allowed_domains=None) -> VerifiedCaller` | Verifies the user credential header (`user_token_headers()`) and `X-Agent-Spiffe-Id` without network I/O; rejects `*.gserviceaccount.com` tokens and fails closed when `MCP_ENFORCE_USER_AUTH=true` |
+| `verify_request(headers=None, *, enforce=None, allowed_domains=None, allowed_audiences=None, verifier=None) -> VerifiedCaller` | Cryptographically verifies a supplied user credential. `enforce=True` also rejects missing tokens. Empty domain/audience configuration fails closed. The caller guard passes the per-tool requirement explicitly |
 | `user_token_headers() -> list[str]` | The headers read, in order: `USER_CREDENTIAL_HEADER` (else `X-User-Token`), `X-User-Token`, the legacy `User-Auth-Token` |
-| `decode_jwt_claims(token) -> dict \| None` | Decodes the JSON payload of a 3-part JWT locally |
+| `UserTokenVerifier(allowed_audiences=..., allowed_domains=..., certs=None, certs_file="", certs_json="", allow_access_tokens=False)` | Signature verification with cached Google certificates or operator-supplied offline keys; optional hash-indexed access-token cache bounded to 256 entries |
 | `is_service_account_email(value) -> bool` | `True` when `value` is a `*.gserviceaccount.com` service account identifier |
+| `VerifiedCaller` | Verified user identity, email and claims. The legacy `agent_spiffe_id` field is always `None`: workload identity belongs to `esmeralda.attribution`, never a self-declared SPIFFE header |
 | `AuthorizationError(reason, *, status_code=403)` | Raised when verification fails |
 
 ## `esmeralda.attribution`
@@ -263,7 +264,7 @@ The catalog caller guard: it maps the platform-verified caller to a catalog call
 
 | Name | Description |
 |---|---|
-| `CallerGuard(app, allowlist=None, *, exempt_paths=("/health", "/healthz"))` | ASGI middleware. `allowlist` defaults to `Allowlist.from_env()`; without one it passes everything through. Denied requests get `401` (no verified identity) or `403` (unmapped caller, declared mismatch) with a JSON reason. Allowed requests carry the decision in `scope["state"]["esmeralda.caller"]` and `current()`, plus `X-Esmeralda-Billed-Team` when attributed |
+| `CallerGuard(app, allowlist=None, *, exempt_paths=("/health", "/healthz"), principal_reader=None, tool_authorization=None, sensitive_tools=(), user_verifier=None, route_tools=None)` | Pure ASGI workload admission and MCP per-tool authorization. Policies default to `ESMERALDA_TOOL_AUTHORIZATION`. `sensitive_tools` activates fail-closed dispatch checks even with missing catalog configuration; `route_tools` applies the same policy to additional HTTP routes. Without an allowlist the workload check is off for local runs, but tool policies still apply. Caller attribution is available in request state and `current()` |
 | `Allowlist.from_env()` / `from_json(text)` / `from_mapping(data)` | The compiled allowlist (`{"policy": {...}, "token_validated_by": "cloud_run_iam", "callers": [{principal, caller, team, cost_centers, shared}]}`); invalid values raise |
 | `verified_principal(headers, *, validated_by=None) -> str \| None` | The caller from the Google ID token in `X-Serverless-Authorization` or `Authorization`: `email`, else `sub` (`spiffe://` ids in their `principal://` form). With `validated_by="cloud_run_iam"` (Cloud Run IAM validated the header) the token counts as is; otherwise only a platform signature-stripped token counts. Malformed or missing tokens give `None` |
 | `identity_evidence(headers) -> dict` | The shape of each identity header (`absent`, `opaque`, `jwt_signed`, `jwt_stripped`, `malformed`), never its value; logged with unverified decisions |

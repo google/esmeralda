@@ -8,12 +8,22 @@ description: MCP server on Cloud Run serving Garimpo customer profiles with dele
 owner_team: ai-coe
 deploy: { unit: services/customers }
 serving: { token: id, probe: mcp }
-user_credential: { accept: true }
 
 # Customer PII: support-assistant is deliberately absent and must delegate via A2A.
 callers:
   order-ops-specialist: {}
   test-vm: {}
+
+user_credential:
+  accept: true
+  # OAuth client ID(s) of the frontend obtaining the user's token, not MCP service URLs.
+  # The same user token is forwarded to each service. Empty denies until configured.
+  allowed_audiences: []
+  # Operators must configure their own domains; an empty list denies user-authorized calls.
+  allowed_domains: []
+tool_authorization:
+  get_customer: { mode: user_required, sensitive: true }
+  lookup_customer_by_email: { mode: user_required, sensitive: true }
 
 observability:
   usage_sources: [workload]

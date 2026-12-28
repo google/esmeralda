@@ -124,8 +124,8 @@ In a zero-trust multi-agent architecture, checking that a Terraform deployment s
 ### Running `esmeralda verify`
 
 ```bash
-# Run all internal entry point route probes + live queries to both specialist and orchestrator
-uv run esmeralda verify --env dev
+# Run all internal route probes + live queries with the operator's own user identity (dev only)
+uv run esmeralda verify --env dev --gcloud-user-token
 
 # Run only the fast gateway route probes (skipping LLM agent queries)
 uv run esmeralda verify --env dev --skip-query
@@ -133,6 +133,18 @@ uv run esmeralda verify --env dev --skip-query
 # When Apigee partner capabilities are enabled, run external B2B partner front-door probes
 uv run esmeralda verify --env dev --partner
 ```
+
+For a supplied user credential, use `ESMERALDA_USER_TOKEN` (preferred over `--user-token` to
+keep it out of process arguments). The explicit dev-only `--gcloud-user-token` fallback is
+used only when no credential is supplied; no fallback is enabled in prd. Configure the allowed
+domains and the frontend OAuth client ID audiences using the
+[MCP operator settings](../2-workloads-and-catalog/02-mcp-tool-servers.md#per-tool-end-user-authorization)
+before deployment. The same token is forwarded to the specialist, its follow-up and the
+orchestrator; it is not printed in verification results. `--partner` remains a separate check
+without a user credential: discovery succeeds, and a user-required tool must return 401.
+Internal verification fails on reported tool errors even if an agent also returns a textual answer.
+An `ESMERALDA_MCP_ALLOWED_USER_AUDIENCES` override replaces the dev defaults: include
+`32555940559.apps.googleusercontent.com` in that dev-only list when using `--gcloud-user-token`.
 
 Under the hood, `uv run esmeralda verify --env dev` executes three verification stages:
 1. **Gateway Route Probes (`scripts/vm/gateway_probes.sh`, run on the test VM over IAP SSH):** Connects from the internal test VM inside the Shared VPC to every host declared in `env.yaml`'s `catalog` (`customers.esmeralda.internal`, `orders.esmeralda.internal`, `notifications.esmeralda.internal`, `order-ops-specialist.esmeralda.internal`), verifying TLS against the internal Root CA, MCP `initialize` handshakes, and A2A agent card retrieval.

@@ -24,13 +24,21 @@ overrides:
       gateway: envoy
     orders:
       gateway: envoy
+      user_credential:
+        allowed_audiences: ["32555940559.apps.googleusercontent.com"]
       callers: { apigee-partner-mcp: {} }
     customers:
       gateway: envoy
+      user_credential:
+        allowed_audiences: ["32555940559.apps.googleusercontent.com"]
     refunds:
       gateway: envoy
+      user_credential:
+        allowed_audiences: ["32555940559.apps.googleusercontent.com"]
     notifications:
       gateway: envoy
+      user_credential:
+        allowed_audiences: ["32555940559.apps.googleusercontent.com"]
       callers: { apigee-partner-mcp: {} }
     # Synthetic external (managed: false) target that proves per-target Agent Gateway egress for
     # targets Esmeralda doesn't deploy: it gets its own Agent Registry entry and a roles/iap.egressor

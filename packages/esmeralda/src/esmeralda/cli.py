@@ -997,6 +997,8 @@ def _ops_dispatch(args: argparse.Namespace) -> int:
                 "model_armor": getattr(args, "model_armor", False),
                 "skip_catalog": getattr(args, "skip_catalog", False),
                 "catalog_strict": getattr(args, "catalog_strict", False),
+                "user_token": args.user_token,
+                "gcloud_user_token": args.gcloud_user_token,
             }
             if scenario == "factory":
                 verify_kwargs.update(
@@ -1660,6 +1662,15 @@ def _parser() -> argparse.ArgumentParser:
         help="fail verify on any catalog-drift finding (default: policy.verify.catalog_drift, warn)",
     )
     _add_common_ops_flags(verify, with_env=True)
+    verify.add_argument(
+        "--user-token",
+        help="end-user token for verification queries (default: $ESMERALDA_USER_TOKEN; prefer the environment to argv)",
+    )
+    verify.add_argument(
+        "--gcloud-user-token",
+        action="store_true",
+        help="dev only: obtain a missing user token with gcloud auth print-identity-token (opt-in)",
+    )
 
     logs_p = sub.add_parser(
         "logs",

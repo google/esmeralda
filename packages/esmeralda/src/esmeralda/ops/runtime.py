@@ -87,9 +87,11 @@ async def query_agent(
     *,
     timeout: float = 300.0,
     session: str | None = None,
+    user_token: str | None = None,
     fail_on_tool_error: bool = False,
 ) -> dict[str, Any]:
     from esmeralda import query as q
+    from esmeralda import user_credential
     from esmeralda.config import AgentConfig
     from esmeralda.report import Report
 
@@ -106,20 +108,27 @@ async def query_agent(
     # Never print: on the stdio transport, stdout is the MCP channel.
     report = Report(stream=io.StringIO(), color=False)
     try:
-        await q.run(config, q.Query(message=message, session_id=session, timeout=timeout), report, engine=engine)
+        request = q.Query(message=message, session_id=session, timeout=timeout, user_token=user_token)
+        await q.run(config, request, report, engine=engine)
     except Exception as exc:  # transport and agent failures are a failed query, with a hint
-        text = f"{type(exc).__name__}: {exc}"
+        text = user_credential.describe_error(exc, (user_token,))
         if "print-access-token" in text or "gcloud" in text:
             text += " (gcloud auth expired? run `gcloud auth login` and `gcloud auth application-default login`)"
         elif found := repo.hint(text):
             text += f" ({found})"
         report.errors.append(text)
-    return {
-        "env": env,
-        "agent": agent,
-        "engine": engine.rsplit("/", 1)[-1],
-        **report_result(report, fail_on_tool_error=fail_on_tool_error),
-    }
+    # Redact before report_result truncates text; a truncated credential cannot be matched later.
+    report.answer = user_credential.redact(report.answer, (user_token,))
+    report.errors = user_credential.redact(report.errors, (user_token,))
+    return user_credential.redact(
+        {
+            "env": env,
+            "agent": agent,
+            "engine": engine.rsplit("/", 1)[-1],
+            **report_result(report, fail_on_tool_error=fail_on_tool_error),
+        },
+        (user_token,),
+    )
 
 
 # ------------------------------------------------------------------------------------------
@@ -497,13 +506,21 @@ async def verify_a2a_context(
     context_id: str | None = None,
     first_turn: dict[str, Any] | None = None,
     timeout: float = 300.0,
+    user_token: str | None = None,
 ) -> dict[str, Any]:
     """Sends two A2A messages with the same ``context_id`` (and no ``task_id``) and checks turn 2 recalls turn 1."""
     cid = context_id or f"verify-{uuid.uuid4()}"
     if first_turn is None:
         try:
             first_turn = await query_agent(
-                root, env, agent, first_message, timeout=timeout, session=cid, fail_on_tool_error=True
+                root,
+                env,
+                agent,
+                first_message,
+                timeout=timeout,
+                session=cid,
+                user_token=user_token,
+                fail_on_tool_error=True,
             )
         except OpsError as exc:
             first_turn = {"env": env, "agent": agent, "passed": False, "errors": [str(exc)], "seconds": 0.0}
@@ -518,7 +535,14 @@ async def verify_a2a_context(
         }
     try:
         followup = await query_agent(
-            root, env, agent, followup_message, timeout=timeout, session=cid, fail_on_tool_error=True
+            root,
+            env,
+            agent,
+            followup_message,
+            timeout=timeout,
+            session=cid,
+            user_token=user_token,
+            fail_on_tool_error=True,
         )
     except OpsError as exc:
         followup = {"env": env, "agent": agent, "passed": False, "errors": [str(exc)], "seconds": 0.0}
@@ -612,6 +636,8 @@ async def verify(
     auth: str = "auto",
     hub_url: str | None = None,
     state_repo: str | None = None,
+    user_token: str | None = None,
+    gcloud_user_token: bool = False,
 ) -> dict[str, Any]:
     """End-to-end verification: gateway conformance probes + remote queries, partner (--partner),
     Model Armor (--model-armor), or Agent Factory (--scenario factory).
@@ -620,6 +646,11 @@ async def verify(
     ``catalog_strict`` or ``policy.verify.catalog_drift: fail``.
     """
     started = time.monotonic()
+    if gcloud_user_token and (env != "dev" or partner or model_armor or skip_query or scenario == "factory"):
+        raise OpsError(
+            "--gcloud-user-token requires dev verification queries "
+            "(not --partner, --model-armor, --skip-query or --scenario factory)"
+        )
     if scenario == "factory":
         from esmeralda.ops.verify_factory import verify_factory
 
@@ -670,6 +701,19 @@ async def verify(
             "seconds": round(time.monotonic() - started, 1),
         }
 
+    if not skip_query:
+        user_token = user_token or os.environ.get("ESMERALDA_USER_TOKEN") or None
+        if not user_token and gcloud_user_token:
+            result = repo.run(
+                ["gcloud", "auth", "print-identity-token"], cwd=root, timeout=30.0, what="gcloud user identity token",
+            )
+            if result.returncode or not result.stdout.strip():
+                # Neither stdout nor stderr is safe to echo when a command obtains credentials.
+                raise OpsError(
+                    "Could not obtain a user identity token; run gcloud auth login with your own user identity"
+                )
+            user_token = result.stdout.strip()
+
     gw = test_gateway(root, env, probe=probe, timeout=timeout)
     gw_detail = f"{gw.get('ok', 0)} ok, {gw.get('failed', 0)} failed"
     if not gw.get("passed") and not gw.get("hosts") and gw.get("error"):
@@ -709,7 +753,14 @@ async def verify(
                 cid = f"verify-{uuid.uuid4()}" if is_a2a else None
                 try:
                     qres = await query_agent(
-                        root, env, agent_name, sc_message, timeout=timeout, session=cid, fail_on_tool_error=True
+                        root,
+                        env,
+                        agent_name,
+                        sc_message,
+                        timeout=timeout,
+                        session=cid,
+                        user_token=user_token,
+                        fail_on_tool_error=True,
                     )
                 except OpsError as exc:
                     qres = {"env": env, "agent": agent_name, "passed": False, "errors": [str(exc)], "seconds": 0.0}
@@ -753,6 +804,7 @@ async def verify(
                         context_id=cid,
                         first_turn=qres,
                         timeout=timeout,
+                        user_token=user_token,
                     )
                     queries[ctx_step] = ctx_res
                     ctx_detail = (

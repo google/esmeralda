@@ -59,7 +59,8 @@ ANY = "*"
 # whole `callers` section and `policy` are authorization data too.
 AUTHORIZATION_FIELDS: dict[str, tuple[str, ...]] = {
     "targets": (
-        "callers", "identity", "user_credential", "deploy.unit", "deploy.managed", "deploy.registry", "backstage",
+        "callers", "identity", "user_credential", "tool_authorization",
+        "deploy.unit", "deploy.managed", "deploy.registry", "backstage",
         "serving", "models", "google_apis", "gateway", "observability", "example",
     ),
     "teams": ("cost_centers", "external", "example"),

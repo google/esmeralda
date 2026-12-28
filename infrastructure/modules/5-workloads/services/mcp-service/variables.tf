@@ -145,6 +145,30 @@ variable "caller_allowlist" {
   default = null
 }
 
+variable "tool_authorization" {
+  description = "Catalog per-tool authorization policy, enforced independently of caller attribution"
+  type = map(object({
+    mode      = string
+    sensitive = optional(bool, false)
+  }))
+  default  = {}
+  nullable = false
+}
+
+variable "user_credential" {
+  description = "Catalog end-user verifier settings with operator overrides; audiences are the issuing frontend's OAuth client IDs, not service URLs"
+  type = object({
+    header              = optional(string, "X-User-Token")
+    allowed_audiences   = optional(list(string), [])
+    allowed_domains     = optional(list(string), [])
+    certs_file          = optional(string, "")
+    certs_json          = optional(string, "")
+    allow_access_tokens = optional(bool, false)
+  })
+  default  = {}
+  nullable = false
+}
+
 variable "identity_refs" {
   description = "Values of the <unit>:<output> references used by caller_allowlist (service account e-mails from unit outputs)"
   type        = map(string)

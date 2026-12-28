@@ -21,7 +21,7 @@ This guide shows how `esmeralda` bridges both worlds cleanly, and which building
 | :--- | :--- | :--- |
 | **Declarative `agent.yaml` (`framework: google-adk \| a2a`, `env`, `local_env`)** | Separate startup scripts and environment files per framework | Lets `esmeralda serve` and `esmeralda query` run ADK orchestrators and A2A specialists with the exact same CLI commands locally and in containers. |
 | **`esmeralda.mcp.toolset` & `esmeralda.a2a.remote_agent` Wrappers** | Constructing raw `McpToolset` / `RemoteA2aAgent` instances in each agent | Automatically attaches `Authorization: Bearer` (ID or access token), `User-Auth-Token`, `X-Agent-Spiffe-Id`, `X-API-Key`, and pins A2A RPC URLs to the private gateway host. |
-| **Local JWT Verification (`esmeralda.mcp_authz`)** | Calling `oauth2.googleapis.com/tokeninfo` on every MCP tool call | Synchronous `tokeninfo` calls add a network round-trip and fail in networks that restrict outbound access to public Google OAuth endpoints (such as private-only networks or VPC Service Controls perimeters; VPC-SC itself is not provisioned by this blueprint). `mcp_authz.verify_request` validates user claims locally and blocks service-account masquerading. |
+| **Cached or Offline ID Token Verification (`esmeralda.mcp_authz`)** | Calling `oauth2.googleapis.com/tokeninfo` on every MCP tool call | Cryptographic verification uses cached Google signing certificates or operator-supplied keys without requiring token introspection. |
 | **Read-Only `esmeralda mcp` Server for Coding Agents** | Giving AI assistants raw shell access to `terraform apply` or `destroy` | Exposes structured, compact JSON tools (`status`, `list_units`, `plan_unit`, `query_agent`, `test_gateway`, `agent_logs`, `describe_contracts`) with zero mutation risk. |
 
 ---
@@ -261,14 +261,15 @@ In Gemini Enterprise Agent Platform (GEAP), **Agent Identity Auth Manager** (`ag
    )
    ```
 
-2. **Local end-user & delegation verification on MCP servers (`esmeralda.mcp_authz`)**: Downstream MCP servers can inspect the user credential header (`X-User-Token`, or `$USER_CREDENTIAL_HEADER`; the legacy `User-Auth-Token` is still read) and `X-Agent-Spiffe-Id` locally without making synchronous calls to `oauth2.googleapis.com/tokeninfo` (which add latency and fail in restricted-egress environments or VPC Service Controls perimeters; VPC-SC itself is not provisioned by this blueprint) and without hardcoding fictional user allowlists:
-   - Always rejects service account tokens (`*.gserviceaccount.com`) presented as the user credential, preventing workload service accounts from masquerading as human end users.
-   - Fails closed when `MCP_ENFORCE_USER_AUTH=true` and the user credential is missing, expired, or lacks user identity claims.
+2. **Cryptographic end-user verification on MCP servers (`esmeralda.mcp_authz`)**: The caller guard enforces each tool's catalog mode before FastMCP dispatch. The shared verifier checks Google ID token signatures, issuer, expiry, audience, verified email and allowed domain, and rejects service-account credentials. `X-Agent-Spiffe-Id` is not proof of either the user or workload identity.
+   - Google signing certificates are fetched on a bounded cache miss, then cached according to their HTTP lifetime. Set `MCP_USER_TOKEN_CERTS_FILE` to an operator-maintained JSON mapping of key IDs to Google's PEM signing certificates for operation without internet egress.
+   - Domain and audience lists must be nonempty. No mock-user environment variable bypasses verification. OAuth access-token introspection is opt-in and fails closed if unavailable.
+   - See [MCP tool authorization](../2-workloads-and-catalog/02-mcp-tool-servers.md#per-tool-end-user-authorization) for catalog configuration and local verification.
 
    ```python
    from esmeralda import mcp_authz
 
-   caller = mcp_authz.verify_request(request.headers)
+   caller = mcp_authz.verify_request(request.headers, enforce=True)
    ```
 
 ## Caller context
@@ -345,6 +346,21 @@ make query AGENT=support-assistant TARGET=remote ENV=dev       # the engine depl
 make query AGENT=support-assistant TARGET=http://localhost:8080
 make test-e2e ENV=dev                                                 # remote query: specialist, then orchestrator
 ```
+
+### Verification with an end-user credential
+
+For deployed end-to-end checks, `esmeralda verify --env dev` accepts the same `--user-token`
+or `ESMERALDA_USER_TOKEN` credential. It is passed to both agent queries and the specialist's
+same-session follow-up through the existing delegated-credential path, not through prompts.
+Prefer the environment variable to avoid putting a token in process arguments. In dev only,
+`esmeralda verify --env dev --gcloud-user-token` can obtain a missing token with
+`gcloud auth print-identity-token`; it never replaces an explicitly provided token and is not
+enabled automatically. It is rejected outside dev and with `--partner`, `--model-armor` or
+`--skip-query`. The configured domain and audience checks still apply.
+`ESMERALDA_MCP_ALLOWED_USER_AUDIENCES` replaces the dev defaults; include
+`32555940559.apps.googleusercontent.com` in that dev-only list when using `--gcloud-user-token`.
+
+See the [unreleased migration notes](../../../CHANGELOG.md) for the authorization API changes.
 
 ### Local runs and `local_env`
 

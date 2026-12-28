@@ -173,6 +173,9 @@ INJECTIONS = [
      "may not set targets.knowledge-base.identity"),
     ("agent_registry", "targets", "notifications", {"user_credential": {"accept": True}},
      "may not set targets.notifications.user_credential"),
+    ("agent_registry", "targets", "notifications",
+     {"tool_authorization": {"send_customer_update": {"mode": "workload"}}},
+     "may not set targets.notifications.tool_authorization"),
     ("agent_registry", "targets", "knowledge-base", {"google_apis": ["bigquery"]},
      "may not set targets.knowledge-base.google_apis"),
     ("agent_registry", "callers", "rogue",
@@ -193,6 +196,9 @@ INJECTIONS = [
      "may not set inventory.rogue-agent.google_apis"),
     ("agent_registry", "inventory", "rogue-agent", {"kind": "a2a", "user_credential": {"accept": True}},
      "may not set inventory.rogue-agent.user_credential"),
+    ("agent_registry", "inventory", "rogue-mcp",
+     {"kind": "mcp", "tool_authorization": {"send_customer_update": {"mode": "workload"}}},
+     "may not set inventory.rogue-mcp.tool_authorization"),
     ("agent_registry", "profiles", "ai-coe", {"oncall": "x"}, "may not set profiles.ai-coe.oncall"),
 ]
 

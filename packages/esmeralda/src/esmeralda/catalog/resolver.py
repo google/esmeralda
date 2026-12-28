@@ -734,6 +734,15 @@ def _check_attribution(doc: dict[str, Any], env: str) -> list[str]:
     if attribution["label_mismatch"] == "warn" and env not in attribution["flag_environments"]:
         problems.append(f"policy.attribution.label_mismatch: 'warn' is not allowed in environment '{env}' (only in: "
                         f"{allowed}); metadata that disagrees with the catalog files must fail there")
+    for name, target in doc["targets"].items():
+        credential = target.get("user_credential") or {}
+        if target.get("tool_authorization") and target["kind"] != "mcp":
+            problems.append(f"{name}: tool_authorization is supported only for MCP targets")
+        if env != "dev" and "32555940559.apps.googleusercontent.com" in credential.get("allowed_audiences", []):
+            problems.append(f"{name}: the gcloud CLI user-token audience is allowed only in dev")
+        if any(rule.get("mode") in ("user_required", "user_optional")
+               for rule in target.get("tool_authorization", {}).values()) and not credential.get("accept"):
+            problems.append(f"{name}: user authorization requires user_credential.accept: true")
     return problems
 
 
@@ -1182,6 +1191,9 @@ def compile_terraform(resolved: Resolved) -> dict[str, dict[str, Any]]:
         callers, _ = _compiled_callers(resolved, target)
         if callers:
             entry["callers"] = callers
+        if target.get("tool_authorization"):
+            entry["tool_authorization"] = target["tool_authorization"]
+            entry["user_credential"] = target.get("user_credential", {})
         out[name] = entry
     return out
 

@@ -175,7 +175,22 @@
       "kind": "mcp",
       "probe": "mcp",
       "token": "id",
-      "unit": "services/customers"
+      "tool_authorization": {
+        "get_customer": {
+          "mode": "user_required",
+          "sensitive": true
+        },
+        "lookup_customer_by_email": {
+          "mode": "user_required",
+          "sensitive": true
+        }
+      },
+      "unit": "services/customers",
+      "user_credential": {
+        "accept": true,
+        "allowed_audiences": [],
+        "allowed_domains": []
+      }
     },
     "knowledge-base": {
       "callers": [
@@ -187,7 +202,18 @@
       "kind": "mcp",
       "probe": "mcp",
       "token": "id",
-      "unit": "services/knowledge-base"
+      "tool_authorization": {
+        "get_policy": {
+          "mode": "workload"
+        },
+        "search_policies": {
+          "mode": "workload"
+        }
+      },
+      "unit": "services/knowledge-base",
+      "user_credential": {
+        "accept": false
+      }
     },
     "notifications": {
       "callers": [
@@ -198,7 +224,26 @@
       "kind": "mcp",
       "probe": "mcp",
       "token": "id",
-      "unit": "services/notifications"
+      "tool_authorization": {
+        "create_support_ticket_note": {
+          "mode": "user_required",
+          "sensitive": true
+        },
+        "list_notifications": {
+          "mode": "user_required",
+          "sensitive": true
+        },
+        "send_customer_update": {
+          "mode": "user_required",
+          "sensitive": true
+        }
+      },
+      "unit": "services/notifications",
+      "user_credential": {
+        "accept": true,
+        "allowed_audiences": [],
+        "allowed_domains": []
+      }
     },
     "order-ops-specialist": {
       "callers": [
@@ -220,7 +265,26 @@
       "kind": "mcp",
       "probe": "mcp",
       "token": "id",
-      "unit": "services/orders"
+      "tool_authorization": {
+        "get_order": {
+          "mode": "user_required",
+          "sensitive": true
+        },
+        "get_shipment_status": {
+          "mode": "user_required",
+          "sensitive": true
+        },
+        "list_customer_orders": {
+          "mode": "user_required",
+          "sensitive": true
+        }
+      },
+      "unit": "services/orders",
+      "user_credential": {
+        "accept": true,
+        "allowed_audiences": [],
+        "allowed_domains": []
+      }
     },
     "refunds": {
       "callers": [
@@ -231,7 +295,22 @@
       "kind": "mcp",
       "probe": "mcp",
       "token": "id",
-      "unit": "services/refunds"
+      "tool_authorization": {
+        "check_refund_eligibility": {
+          "mode": "user_required",
+          "sensitive": true
+        },
+        "initiate_refund": {
+          "mode": "user_required",
+          "sensitive": true
+        }
+      },
+      "unit": "services/refunds",
+      "user_credential": {
+        "accept": true,
+        "allowed_audiences": [],
+        "allowed_domains": []
+      }
     },
     "support-assistant": {
       "description": "Customer-facing ADK support orchestrator for Garimpo; answers FAQs via knowledge-base and delegates order operations to order-ops-specialist. Used by: no caller declared.",

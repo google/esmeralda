@@ -199,6 +199,20 @@ The runtime and Terraform never read the sources directly. After editing `catalo
 
 ## Ownership (CODEOWNERS)
 
+**MCP tool authorization.** Each MCP target can declare `tool_authorization` next to
+`user_credential`. Its tool map assigns `workload`, `user_optional` or `user_required` to each
+tool. The resolved Terraform catalog carries both blocks into the caller guard's container
+configuration independently of `attribution.caller_guard`. Configure
+`user_credential.allowed_audiences` with the frontend OAuth client ID(s) that obtain the user's
+token, not per-service URLs; the same user token is forwarded to every service.
+Empty audience or `allowed_domains` lists deny user-token validation. Operators can override
+them without editing the public catalog using comma-separated
+`ESMERALDA_MCP_ALLOWED_USER_AUDIENCES` and `ESMERALDA_MCP_ALLOWED_USER_DOMAINS`, in both
+Terragrunt deployments and the local MCP launcher. Overrides replace catalog values; an explicitly
+empty list still denies users. The gcloud CLI audience is development-only and is rejected
+outside `dev`, including deployment overrides.
+See [MCP tool authorization](../docs/src/2-workloads-and-catalog/02-mcp-tool-servers.md#per-tool-end-user-authorization).
+
 Each team approves its own folder; platform and security approve the shared files and `external/`.
 Snippet for the repository's `.github/CODEOWNERS` (team handles are placeholders):
 

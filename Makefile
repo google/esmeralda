@@ -64,6 +64,10 @@ _esm_env_billing := $(ESMERALDA_BILLING_ACCOUNT)
 _esm_env_org := $(ESMERALDA_ORG_ID)
 _esm_env_alert := $(ESMERALDA_ALERT_EMAIL)
 _esm_env_state_bucket := $(ESMERALDA_STATE_BUCKET)
+_esm_domains_origin := $(origin ESMERALDA_MCP_ALLOWED_USER_DOMAINS)
+_esm_domains := $(ESMERALDA_MCP_ALLOWED_USER_DOMAINS)
+_esm_audiences_origin := $(origin ESMERALDA_MCP_ALLOWED_USER_AUDIENCES)
+_esm_audiences := $(ESMERALDA_MCP_ALLOWED_USER_AUDIENCES)
 -include $(ESMERALDA_ENV_FILE)
 ifneq ($(strip $(_esm_env_billing)),)
 ESMERALDA_BILLING_ACCOUNT := $(_esm_env_billing)
@@ -76,6 +80,19 @@ ESMERALDA_ALERT_EMAIL := $(_esm_env_alert)
 endif
 ifneq ($(strip $(_esm_env_state_bucket)),)
 ESMERALDA_STATE_BUCKET := $(_esm_env_state_bucket)
+endif
+# An explicitly empty authorization list is a deny-all override, not an unset value.
+ifneq ($(_esm_domains_origin),undefined)
+ESMERALDA_MCP_ALLOWED_USER_DOMAINS := $(_esm_domains)
+endif
+ifneq ($(_esm_audiences_origin),undefined)
+ESMERALDA_MCP_ALLOWED_USER_AUDIENCES := $(_esm_audiences)
+endif
+ifneq ($(origin ESMERALDA_MCP_ALLOWED_USER_DOMAINS),undefined)
+export ESMERALDA_MCP_ALLOWED_USER_DOMAINS
+endif
+ifneq ($(origin ESMERALDA_MCP_ALLOWED_USER_AUDIENCES),undefined)
+export ESMERALDA_MCP_ALLOWED_USER_AUDIENCES
 endif
 # Export only what is set (exporting an undefined variable would pass an empty string to Terragrunt).
 ifneq ($(strip $(ESMERALDA_BILLING_ACCOUNT)),)

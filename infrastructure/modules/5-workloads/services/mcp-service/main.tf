@@ -80,6 +80,17 @@ locals {
     for entry in local.caller_guard_callers : merge(entry, { principal = data.google_service_account.caller_guard[entry.principal].unique_id })
     if contains(local.caller_guard_sa_emails, entry.principal)
   ]
+  # End-user authorization is not part of the optional attribution rollout. Cloud Run IAM
+  # still admits workloads when caller attribution is off; every tool keeps its own policy.
+  tool_authorization_env = {
+    ESMERALDA_TOOL_AUTHORIZATION = jsonencode(var.tool_authorization)
+    USER_CREDENTIAL_HEADER       = var.user_credential.header
+    MCP_ALLOWED_USER_AUDIENCES   = join(",", var.user_credential.allowed_audiences)
+    MCP_ALLOWED_USER_DOMAINS     = join(",", var.user_credential.allowed_domains)
+    MCP_USER_TOKEN_CERTS_FILE    = var.user_credential.certs_file
+    MCP_USER_TOKEN_CERTS_JSON    = var.user_credential.certs_json
+    MCP_ALLOW_ACCESS_TOKENS      = tostring(var.user_credential.allow_access_tokens)
+  }
   caller_guard_env = var.caller_allowlist == null ? {} : {
     ESMERALDA_CALLER_ALLOWLIST = jsonencode({
       policy  = var.caller_allowlist.policy
@@ -175,7 +186,7 @@ resource "google_cloud_run_v2_service" "service" {
       }
 
       dynamic "env" {
-        for_each = merge(local.otlp_env, var.extra_env_vars, local.caller_guard_env)
+        for_each = merge(local.otlp_env, var.extra_env_vars, local.caller_guard_env, local.tool_authorization_env)
         content {
           name  = env.key
           value = env.value
@@ -207,6 +218,10 @@ resource "google_cloud_run_v2_service" "service" {
   }
 
   lifecycle {
+    precondition {
+      condition     = var.environment == "dev" || !contains(var.user_credential.allowed_audiences, "32555940559.apps.googleusercontent.com")
+      error_message = "The gcloud CLI user-token audience is allowed only in dev, including operator overrides. Use the frontend OAuth client IDs in other environments."
+    }
     precondition {
       condition     = length(local.caller_guard_unresolved) == 0
       error_message = "caller_allowlist references without a value in identity_refs: ${join(", ", local.caller_guard_unresolved)}. Map them to unit outputs in the service's terragrunt unit."

@@ -11,7 +11,7 @@ But what happens when the business wants to expose Camila Rocha's order support 
 
 External partners sit outside our Google Cloud organization:
 1. **They do not have internal SPIFFE identities or GCP IAM service accounts.** They authenticate with commercial **API keys (`x-api-key`)** or **OAuth 2.0 client credentials** provisioned through a developer portal.
-2. **They must never be allowed to call internal specialist agents or raw MCP tools directly.** A partner app may call the front-door `support-assistant`, or a curated read-only MCP tool (`get_order`), but must receive an immediate `HTTP 403` if it tries to invoke `order-ops-specialist` directly or call administrative MCP tools.
+2. **They must never be allowed to call internal specialist agents or raw MCP tools directly.** A partner app may reach the front-door `support-assistant` and discover curated MCP tools, but must receive an immediate `HTTP 403` if it tries to invoke `order-ops-specialist` directly or call administrative MCP tools. Product permission alone does not authorize a `user_required` tool: without verified end-user identity it returns `HTTP 401`.
 3. **They require contractual LLM token quotas and billing attribution.** If a Bronze-tier partner is contracted for 10,000 Gemini tokens per minute, the gateway must parse Server-Sent Events (SSE) token usage in flight, deduct the exact prompt + candidate tokens consumed, and reject subsequent calls with `HTTP 429` once the budget is exhausted—*before* invoking Vertex AI.
 
 This section explains **exactly how Apigee X works in Esmeralda** from network plumbing down to XML policies, JavaScript callouts, SSE token extraction, and how it hands off seamlessly to **GEAP Agent Identity** and the **Central Agent Gateway**.
@@ -45,7 +45,7 @@ sequenceDiagram
     participant Spec as order-ops-specialist<br/>(SPIFFE Identity #2 + 3LO)
     participant MCP as Cloud Run MCP Servers<br/>(orders, customers, refunds)
 
-    Partner->>EP: POST /partner/v1/agents/support-assistant:streamQuery<br/>(x-api-key + X-Esmeralda-User-Token)
+    Partner->>EP: POST /partner/v1/agents/support-assistant:streamQuery<br/>(x-api-key)
     EP->>Apigee: Route via PSC NEG (neg-apigee-psc-<env>)
     Note over Apigee: 1. VAK-Partner-Key (401 if invalid)<br/>2. KVM-Get-Agent-Config + JS-Validate-Agent (403 if not orchestrator)<br/>3. FC-Token-Quota-Enforce (429 if token quota exhausted)<br/>4. JS-Rewrite-Target-Path + mint GoogleAccessToken (sa-esmeralda-apigee-proxy)
     Apigee->>Orch: POST /v1beta1/.../reasoningEngines/<id>:streamQuery?alt=sse
@@ -53,12 +53,12 @@ sequenceDiagram
     Orch->>AGW: A2A Task to order-ops-specialist.esmeralda.internal
     Note over AGW: Verify SPIFFE Identity #1 holds roles/iap.egressor on Specialist
     AGW->>Spec: Route via Entrypoint direct PSC NEG
-    Note over Spec: Attests SPIFFE Identity #2 + Auth Manager 3LO user claims
+    Note over Spec: Attests SPIFFE Identity #2; no delegated partner user identity
     Spec->>AGW: MCP tool calls (get_order, check_refund_eligibility)
     Note over AGW: Verify SPIFFE Identity #2 holds roles/iap.egressor on each MCP server<br/>(+ Model Armor on tools/call when enabled)
-    AGW->>MCP: Forward with verified identity + 3LO user claims
-    MCP-->>Spec: Order ORD-2026-4102 details + refund eligibility
-    Spec-->>Orch: Order status summary
+    AGW->>MCP: Forward with verified workload identity
+    MCP-->>Spec: get_order denied (401); workload tools remain available
+    Spec-->>Orch: User-required operations need verified end-user identity
     Orch-->>Apigee: SSE Stream chunks + usageMetadata token counts
     Note over Apigee: 5. EventFlow + extract-tokens.js parses prompt/candidate/total tokens<br/>6. LTQ-count deducts tokens from partner product quota<br/>7. PostClientFlow logs ML-interaction JSON to Cloud Logging + Analytics
     Apigee-->>EP: Governed SSE Stream
@@ -185,6 +185,23 @@ Exposes the MCP servers listed as partner-exposed in the module catalog (by defa
 4. **Southbound path to the entry point (`targets/default.xml` + `AM-set-target-host`):** the MCP servers only accept traffic from internal load balancers, so the proxy reaches them through the internal entry point like any agent. The `partner-mcp` unit publishes the entry point forwarding rule to Apigee with a **PSC service attachment** (`sa-esmeralda-entrypoint-apigee-<env>`, own PSC NAT subnet) and an **Apigee endpoint attachment**; the target server `ts-esmeralda-mcp` points at `apigee-southbound.<domain>` (a name covered by the entry point certificate that a private zone of the Shared VPC, DNS-peered to the Apigee organization, resolves to the endpoint attachment IP) and trusts the internal Root CA (keystore `ks-esmeralda-internal-ca`), with strict TLS (`enforce`, hostname verification). `AM-set-target-host` sets `target.header.host` to `<service>.<domain>` (with a target server, Apigee ignores a plain `Host` header) and the request goes to `/mcp` with a Google ID token of the proxy service account (`<GoogleIDToken>` with audience `https://<service>.<domain>`, the Cloud Run custom audience). The proxy service account is the catalog caller `apigee-partner-mcp`, so it gets `roles/run.invoker` on the exposed servers only where `partner_access = "apigee"`.
 
 ---
+
+### Partner End-User Authorization
+
+The API product's tool allowlist and the proxy's workload identity are necessary but not
+sufficient to invoke a `user_required` tool. Such tools also need a verified end-user identity.
+Both `partner-mcp` and `partner-agents` unconditionally remove client-supplied `X-User-Token`
+and `User-Auth-Token` headers before forwarding. Even a valid internal development user token
+in those headers is not delegated through these partner routes; `orders`, `customers`, `refunds`
+and `notifications` tools remain denied without a supported end-user identity. Do not weaken these
+tool modes or treat the proxy's service-account token as a user token to make partner probes pass.
+`tools/list` remains the positive southbound connectivity check.
+
+Partner users need not belong to the platform identity provider. A future gateway-delegated
+identity design is tracked separately in [#211](https://github.com/google/esmeralda/issues/211):
+the gateway authenticates a partner user and issues a short-lived signed assertion that the MCP
+service verifies under an explicit catalog mode. That trust model is not implemented here.
+An orchestrator SSE response alone does not prove that a user-required tool succeeded.
 
 ### 5.3 Shared Flows: `token-quota` and `usage-metering`
 
@@ -394,10 +411,10 @@ ESMERALDA_TEST_QUOTA_EXHAUSTION=1 uv run esmeralda verify --env dev --partner
 1. **Probe 1 (`HTTP 401`):** Unauthenticated partner request (no `x-api-key`) is rejected by `VAK-Partner-Key`.
 2. **Probe 2 (`HTTP 403`):** Partner request with a valid API key attempting to call internal specialist `/partner/v1/agents/order-ops-specialist:streamQuery` is blocked by `JS-Validate-Agent`.
 3. **Probe 3 (`HTTP 403`):** Partner request attempting to invoke an unallowlisted MCP tool via `/partner/v1/mcp/orders` is blocked by `JS-Validate-MCP-Tool`.
-4. **Probe 4 (`HTTP 200`):** Partner request to `/partner/v1/agents/support-assistant:streamQuery` streams Garimpo's order support response end-to-end (Apigee X → `support-assistant` → GEAP Agent Identity → Central Agent Gateway → `order-ops-specialist` → MCP servers) and records token metrics.
+4. **Probe 4 (`HTTP 200`):** Partner request to `/partner/v1/agents/support-assistant:streamQuery` receives an orchestrator SSE answer mentioning the synthetic order and records token metrics. This proves the streaming answer path, not successful execution of `user_required` tools; the agent can answer after a tool denial.
 5. **Probe 5 (`HTTP 429`):** Repeated partner calls exhaust the `llm_token_quota` budget on the product and are rejected with `HTTP 429 Too Many Requests` before reaching Vertex AI.
 6. **Probe 6 (`HTTP 200`):** MCP `tools/list` on `/partner/v1/mcp/orders/mcp` returns the server's tools (`get_order`) through the southbound path.
-7. **Probe 7 (`HTTP 200`):** an allowed MCP `tools/call` (`get_order` for `ORD-2026-4102`) is answered by `orders`.
+7. **Probe 7 (`HTTP 401`):** a product-allowed MCP `tools/call` (`get_order` for `ORD-2026-4102`) is denied by `orders` without verified end-user identity. The body must contain `User authorization denied` from the MCP guard: a gateway API-key 401 cannot satisfy this check. A `200` also fails this negative security check.
 
 The probes are defined once, in the partner scenario catalog [`tests/partner/scenarios.py`](../../../tests/partner/scenarios.py) (every scenario with a `probe` number), and sent from the VM by [`tests/partner/probe.py`](../../../tests/partner/probe.py) (stdlib Python, no packages to install). Probe 5 only runs with `ESMERALDA_TEST_QUOTA_EXHAUSTION=1`.
 
@@ -423,7 +440,7 @@ The traffic mix is the same scenario catalog as the conformance probes: one weig
 | `agents-specialist-card-blocked`, `agents-specialist-stream-blocked` | `partner-agents` | `403`/`404` | `RF-Agent-Not-Allowed`: internal specialists are never exposed |
 | `mcp-restricted-tool-call` | `partner-mcp` | `403` | `RF-Tool-Forbidden`: tool scope enforced at the gateway |
 | `mcp-tools-list` | `partner-mcp` | `200` + `get_order` | MCP discovery through the southbound path to the entry point |
-| `mcp-tools-call-allowed` | `partner-mcp` | `200` + `ORD-2026-4102` | An allowed tool (`get_order`) answered by `orders` |
+| `mcp-tools-call-allowed` | `partner-mcp` | `401` | Product-allowed `get_order` denied without verified end-user identity |
 | `orchestrator-order-status`, `orchestrator-shipment`, `orchestrator-return-policy` | `partner-agents` | `200` | SSE answers, time to first event and stream total, token counts |
 | `orchestrator-quota-exhaustion` (opt-in) | `partner-agents` | `429` | `LLMTokenQuota` rejections once the product budget is spent |
 
@@ -431,7 +448,7 @@ Each simulated user sends a synthetic end-user id (`x-esmeralda-partner-user` he
 
 **What to show in the Google Cloud console during a run** (Apigee, environment `esmeralda-<env>`):
 
-1. **Proxy development → API proxies → `partner-agents` → Debug:** start a debug session, then open a `200` transaction to walk through `VAK-Verify-Partner-Key`, `LTQ-enforce`, the `sse` target and the EventFlow token extraction, and a `403` transaction that stops at `RF-Agent-Not-Allowed`. On `partner-mcp`, a `403` transaction stops at `RF-Tool-Forbidden`, and a `200` one (`tools/list` or `get_order`) shows `KVM-Get-MCP-Config`, `JS-Enforce-Tool-Scope`, then `AM-set-target-host` and the call to the `ts-esmeralda-mcp` target server.
+1. **Proxy development → API proxies → `partner-agents` → Debug:** start a debug session, then open a `200` transaction to walk through `VAK-Verify-Partner-Key`, `LTQ-enforce`, the `sse` target and the EventFlow token extraction, and a `403` transaction that stops at `RF-Agent-Not-Allowed`. On `partner-mcp`, a `403` transaction stops at `RF-Tool-Forbidden`, and a `200` `tools/list` transaction shows `KVM-Get-MCP-Config`, `JS-Enforce-Tool-Scope`, then `AM-set-target-host` and the call to the `ts-esmeralda-mcp` target server. A product-allowed `get_order` call without a user token reaches the MCP guard and returns `401`.
 2. **Analytics → API metrics → API proxy performance:** traffic and latency per proxy (`partner-agents`, `partner-mcp`). **Error code analysis** splits the expected `401`/`403` from real errors. On pay-as-you-go organizations these dashboards need the environment's Analytics add-on: set `governance.apigee.enable_analytics = true` in `env.yaml` (on in dev, off in prd; it adds a per-call cost) and apply `apigee/platform`. Data appears after several minutes; Debug works without the add-on.
 3. **Analytics → Developer metrics → Developer apps:** traffic attributed to the `partner-smoke-test` app.
 4. **Distribution → API products → `esmeralda-partner-standard`:** the `allowed_mcp_tools` (`get_order`, `list_notifications`) and LLM token quota attributes the gateway enforces.

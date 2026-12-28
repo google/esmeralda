@@ -156,7 +156,9 @@ def test_health_endpoint():
 
 
 def test_mcp_tool_reflects_user_context_header(caplog, capsys):
-    with TestClient(app) as client:
+    # Middleware propagation test; the served CallerGuard boundary is exercised with signed tokens
+    # in packages/esmeralda/tests/test_mcp_authz.py.
+    with TestClient(main.app.app) as client:
         # Without user context header
         resp_without = client.post(
             "/mcp",

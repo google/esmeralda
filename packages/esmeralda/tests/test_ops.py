@@ -1212,7 +1212,9 @@ def test_verify_fails_when_specialist_tools_denied(checkout, monkeypatch):
         },
     )
 
-    async def fake_query(_root, env, agent, message, *, timeout=300.0, session=None, fail_on_tool_error=False):
+    async def fake_query(
+        _root, env, agent, message, *, timeout=300.0, session=None, user_token=None, fail_on_tool_error=False
+    ):
         if agent == "order-ops-specialist":
             return {
                 "env": env,
@@ -1261,7 +1263,9 @@ def test_verify_passes_when_orchestrator_answer_mentions_not_authorized_without_
         },
     )
 
-    async def fake_query(_root, env, agent, message, *, timeout=300.0, session=None, fail_on_tool_error=False):
+    async def fake_query(
+        _root, env, agent, message, *, timeout=300.0, session=None, user_token=None, fail_on_tool_error=False
+    ):
         if agent == "order-ops-specialist":
             return {
                 "env": env,
