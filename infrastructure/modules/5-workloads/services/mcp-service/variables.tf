@@ -19,12 +19,6 @@ variable "description" {
   }
 }
 
-variable "register_server_name" {
-  description = "Optional override for the server_name passed to apps/services/register_mcp.py (defaults to service_name)"
-  type        = string
-  default     = ""
-}
-
 variable "project_id" {
   description = "The GCP project ID allocated for remote MCP servers (prj-esmeralda-mcps)"
   type        = string

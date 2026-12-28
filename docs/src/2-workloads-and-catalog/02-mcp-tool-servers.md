@@ -127,8 +127,6 @@ resource "google_agent_registry_service" "governance_mcp" {
 
 Once the registry entries exist, the `iap-egress` unit (`uv run esmeralda deploy iap-egress --env <env>`, or `make deploy-iap-egress`) grants `roles/iap.egressor` on those entries to the authorized agent principal sets.
 
-*(For local convenience, each module also invokes `apps/services/register_mcp.py`, which writes the Cloud Run URL into a local, gitignored `apps/services/mcp_registry.json` file without calling any external API.)*
-
 ---
 
 ### Running & Verifying MCP Tools in Practice
