@@ -51,7 +51,8 @@ Repository & platform operations (backed by ``esmeralda.ops``):
   [--backup-dir <dir>] [--json]``
 * ``esmeralda catalog resolve [--env <env>|all] [--format json|hcl|terraform] [--write | --check]``
 * ``esmeralda catalog show [--env <env>] [--target <name>] [--caller <name>] [--issues <kind>]
-  [--wide-open-threshold N] [--provenance] [--inventory] [--format table|tree] [--legend | --no-legend] [--json]``
+  [--wide-open-threshold N] [--provenance] [--inventory] [--format dashboard|table|tree] [--limit N] [--all]
+  [--legend | --no-legend] [--json]``
 * ``esmeralda catalog sources [--env <env>] [--json]``
 * ``esmeralda catalog fetch --source <name>|all [--env <env>] [--dry-run] [--json]``
 * ``esmeralda catalog diff [--env <env>] [--live] [--json]``
@@ -763,6 +764,11 @@ def _catalog(args: argparse.Namespace) -> int:
                         )
                     )
                 return 0
+            if not args.json and args.format == "dashboard" and (args.target or args.caller):
+                raise catalog.CatalogError(
+                    "--format dashboard cannot be combined with --target or --caller; "
+                    "use --format table or --format tree"
+                )
             data = catalog.show(resolved, target=args.target, caller=args.caller, ingress=ingress,
                                 provenance=args.provenance)
             if args.json:
@@ -778,6 +784,7 @@ def _catalog(args: argparse.Namespace) -> int:
                         resolved,
                         ingress=ingress,
                         wide_open_threshold=args.wide_open_threshold,
+                        shown=data,
                     )
                     print(
                         format_dashboard(
@@ -1921,8 +1928,10 @@ def _parser() -> argparse.ArgumentParser:
         help="who can call each target, through which gateway, and who pays",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
-            "Display each target in the resolved catalog with its deploy unit/endpoint, route, "
-            "registry entry, status badges, and allowed callers (identity, route, paying team/cost centers)."
+            "Display an overview dashboard (default when unscoped), or each target in the resolved catalog "
+            "with its deploy unit/endpoint, route, registry entry, status badges, and allowed callers "
+            "(identity, route, paying team/cost centers). Use --format table|tree (or --target/--caller/"
+            "--provenance) for target details."
         ),
         epilog=(
             "Fields and badges:\n"

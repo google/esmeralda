@@ -28,6 +28,7 @@ _CALLER_HEADERS = ("caller", "identity", "via", "pays (team / cost centers)", "e
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _DASHBOARD_MAX_TEAMS = 8
 _DASHBOARD_INLINE_BILLING_MAX_TEAMS = 6
+_UNMAPPED_TEAM = "(unmapped)"
 _FINDING_ORDER = (
     ("not-enforced", "grant declared but not enforced", "grants declared but not enforced"),
     ("unused", "target with no callers", "targets with no callers"),
@@ -42,15 +43,32 @@ def _display_width(text: str) -> int:
     """Estimate terminal display width, counting ANSI codes as 0 and wide/emoji chars as 2."""
     plain = _ANSI_RE.sub("", text)
     width = 0
-    for ch in plain:
-        if ch in ("\ufe0f", "\u200d"):
+    i = 0
+    length = len(plain)
+    while i < length:
+        ch = plain[i]
+        if (
+            ch in ("\ufe0e", "\ufe0f", "\u200d")
+            or unicodedata.combining(ch)
+            or unicodedata.category(ch) in ("Mn", "Me", "Cf")
+        ):
+            i += 1
+            continue
+        if i + 1 < length and plain[i + 1] == "\ufe0f":
+            # Emoji presentation selector (VS16) promotes the preceding symbol to 2 columns.
+            width += 2
+            i += 2
+            continue
+        if i + 1 < length and plain[i + 1] == "\ufe0e":
+            # Text presentation selector (VS15) keeps the preceding symbol at 1 column.
+            width += 1
+            i += 2
             continue
         if unicodedata.east_asian_width(ch) in ("W", "F") or ord(ch) >= 0x1F000:
             width += 2
-        elif unicodedata.combining(ch):
-            continue
         else:
             width += 1
+        i += 1
     return width
 
 
@@ -561,44 +579,82 @@ def _plural(count: int, singular: str, plural: str | None = None) -> str:
 
 def _format_team_matrix(
     caller_owner: dict[tuple[str, str], int],
-    team_totals: Counter[str],
     *,
     color: bool,
 ) -> list[str]:
-    if not team_totals:
+    caller_out: Counter[str] = Counter()
+    owner_in: Counter[str] = Counter()
+    for (ct, ot), count in caller_owner.items():
+        if count <= 0:
+            continue
+        caller_out[ct] += count
+        owner_in[ot] += count
+    if not caller_out:
         return [_paint("Who calls whom: (no grants)", "2", color=color)]
-    ranked = sorted(team_totals.items(), key=lambda item: (-item[1], item[0]))
-    top = [name for name, _ in ranked[:_DASHBOARD_MAX_TEAMS]]
-    other_count = len(ranked) - len(top)
-    other_label = f"other ({other_count})" if other_count > 0 else None
-    bucket_map = {name: name for name in top}
+
+    # Rows are caller teams (outbound > 0, sorted by outbound desc, name asc).
+    # Columns are owner teams (inbound > 0, sorted by inbound desc, name asc).
+    # Synthetic "(unmapped)" is kept separate so it never inflates real team or "other (N)" counts.
+    real_callers = sorted(
+        ((t, c) for t, c in caller_out.items() if t != _UNMAPPED_TEAM and c > 0),
+        key=lambda item: (-item[1], item[0]),
+    )
+    has_unmapped_row = caller_out.get(_UNMAPPED_TEAM, 0) > 0
+    real_owners = sorted(
+        ((t, c) for t, c in owner_in.items() if t != _UNMAPPED_TEAM and c > 0),
+        key=lambda item: (-item[1], item[0]),
+    )
+    has_unmapped_col = owner_in.get(_UNMAPPED_TEAM, 0) > 0
+
+    top_callers = [name for name, _ in real_callers[:_DASHBOARD_MAX_TEAMS]]
+    other_callers_count = len(real_callers) - len(top_callers)
+    other_row_label = f"other ({other_callers_count})" if other_callers_count > 0 else None
+    row_labels = list(top_callers)
+    if other_row_label is not None:
+        row_labels.append(other_row_label)
+    if has_unmapped_row:
+        row_labels.append(_UNMAPPED_TEAM)
+
+    top_owners = [name for name, _ in real_owners[:_DASHBOARD_MAX_TEAMS]]
+    other_owners_count = len(real_owners) - len(top_owners)
+    other_col_label = f"other ({other_owners_count})" if other_owners_count > 0 else None
+    col_labels = list(top_owners)
+    if other_col_label is not None:
+        col_labels.append(other_col_label)
+    if has_unmapped_col:
+        col_labels.append(_UNMAPPED_TEAM)
+
+    row_bucket = {name: name for name in top_callers}
+    if has_unmapped_row:
+        row_bucket[_UNMAPPED_TEAM] = _UNMAPPED_TEAM
+    col_bucket = {name: name for name in top_owners}
+    if has_unmapped_col:
+        col_bucket[_UNMAPPED_TEAM] = _UNMAPPED_TEAM
 
     matrix: dict[tuple[str, str], int] = defaultdict(int)
     row_totals: Counter[str] = Counter()
     for (ct, ot), count in caller_owner.items():
-        rb = bucket_map.get(ct, other_label or ct)
-        cb = bucket_map.get(ot, other_label or ot)
+        if count <= 0:
+            continue
+        rb = row_bucket.get(ct, other_row_label or ct)
+        cb = col_bucket.get(ot, other_col_label or ot)
         matrix[(rb, cb)] += count
         row_totals[rb] += count
-
-    labels = list(top)
-    if other_label is not None:
-        labels.append(other_label)
 
     # Size columns so the entire matrix always fits within MAX_WIDTH.
     indent = "   "
     gap = "  "
     row_header = "caller \\ owner"
-    row_w = max(len(row_header), *(len(lbl) for lbl in labels))
-    total_w = max(len("total"), *(len(_format_num(row_totals[lbl])) for lbl in labels))
+    row_w = max(len(row_header), *(len(lbl) for lbl in row_labels))
+    total_w = max(len("total"), *(len(_format_num(row_totals[lbl])) for lbl in row_labels))
 
     # Reserve space for indent, row label, gaps, and total column.
-    n_cols = len(labels)
+    n_cols = len(col_labels)
     max_col_total = MAX_WIDTH - len(indent) - row_w - total_w - (n_cols + 1) * len(gap)
     min_cell_w = max(
         3,
         max(
-            (len(_format_num(matrix[(r, c)])) for r in labels for c in labels),
+            (len(_format_num(matrix[(r, c)])) for r in row_labels for c in col_labels),
             default=3,
         ),
     )
@@ -609,16 +665,23 @@ def _format_team_matrix(
         max_col_total = MAX_WIDTH - len(indent) - row_w - total_w - (n_cols + 1) * len(gap)
         cap = max(min_cell_w, max_col_total // max(1, n_cols))
 
-    col_headers = [_clip(lbl, cap) for lbl in labels]
+    col_headers = [_clip(lbl, cap) for lbl in col_labels]
     col_widths = [
         max(
             len(col_headers[i]),
-            *(len(_format_num(matrix[(r, labels[i])])) if matrix[(r, labels[i])] else 1 for r in labels),
+            *(len(_format_num(matrix[(r, col_labels[i])])) if matrix[(r, col_labels[i])] else 1 for r in row_labels),
         )
         for i in range(n_cols)
     ]
 
-    title_suffix = f", top {_DASHBOARD_MAX_TEAMS} teams" if other_count > 0 else ""
+    if other_callers_count > 0 and other_owners_count > 0:
+        title_suffix = f", top {_DASHBOARD_MAX_TEAMS} teams"
+    elif other_callers_count > 0:
+        title_suffix = f", top {_DASHBOARD_MAX_TEAMS} callers"
+    elif other_owners_count > 0:
+        title_suffix = f", top {_DASHBOARD_MAX_TEAMS} owners"
+    else:
+        title_suffix = ""
     lines = [_paint(f"Who calls whom (grants, caller team → owner team{title_suffix})", "1", color=color)]
     hdr = (
         indent
@@ -630,9 +693,9 @@ def _format_team_matrix(
     )
     lines.append(_paint(hdr, "2", color=color))
 
-    for r_lbl in labels:
+    for r_lbl in row_labels:
         row_cells = []
-        for i, c_lbl in enumerate(labels):
+        for i, c_lbl in enumerate(col_labels):
             val = matrix[(r_lbl, c_lbl)]
             cell = _format_num(val) if val else "—"
             row_cells.append(cell.rjust(col_widths[i]))
@@ -672,15 +735,15 @@ def format_dashboard(
     n_enforced = 0
     routes: Counter[str] = Counter()
     caller_owner: dict[tuple[str, str], int] = defaultdict(int)
-    team_traffic: Counter[str] = Counter()
     team_out: Counter[str] = Counter()
     team_ccs: dict[str, set[str]] = defaultdict(set)
     all_teams: set[str] = set()
 
     for t in targets:
         kind = t.get("kind") or ""
-        owner_team = t.get("owner_team") or "-"
-        all_teams.add(owner_team)
+        owner_team = t.get("owner_team") or ""
+        if owner_team and owner_team != _UNMAPPED_TEAM:
+            all_teams.add(owner_team)
         if kind in ("a2a", "adk"):
             n_agents += 1
         elif kind == "mcp":
@@ -698,23 +761,24 @@ def format_dashboard(
             route = c.get("gateway") or t.get("gateway") or "direct"
             routes[route] += 1
             pays = c.get("pays") or {}
-            ct = pays.get("team") or "(unmapped)"
-            all_teams.add(ct)
-            for cc in pays.get("cost_centers") or []:
-                team_ccs[ct].add(str(cc))
-            caller_owner[(ct, owner_team)] += 1
-            team_out[ct] += 1
-            team_traffic[ct] += 1
-            team_traffic[owner_team] += 1
+            raw_ct = pays.get("team")
+            ct = raw_ct if raw_ct else _UNMAPPED_TEAM
+            if raw_ct and raw_ct != _UNMAPPED_TEAM:
+                all_teams.add(raw_ct)
+                for cc in pays.get("cost_centers") or []:
+                    team_ccs[raw_ct].add(str(cc))
+                team_out[raw_ct] += 1
+            caller_owner[(ct, owner_team or "-")] += 1
 
     # Also include teams defined in the catalog with no grants yet.
     for t_name, t_info in (teams or {}).items():
-        all_teams.add(t_name)
-        for cc in (t_info or {}).get("cost_centers") or []:
-            team_ccs[t_name].add(str(cc))
+        if t_name and t_name != _UNMAPPED_TEAM:
+            all_teams.add(t_name)
+            for cc in (t_info or {}).get("cost_centers") or []:
+                team_ccs[t_name].add(str(cc))
     for t_row in data.get("teams") or []:
         t_name = t_row.get("team")
-        if t_name:
+        if t_name and t_name != _UNMAPPED_TEAM:
             all_teams.add(t_name)
             for cc in t_row.get("cost_centers") or []:
                 team_ccs[t_name].add(str(cc))
@@ -741,7 +805,7 @@ def format_dashboard(
     header_2 = "   " + " · ".join(summary_parts)
 
     lines: list[str] = [header_1, header_2, ""]
-    lines += _format_team_matrix(caller_owner, team_traffic, color=use_ansi)
+    lines += _format_team_matrix(caller_owner, color=use_ansi)
     lines.append("")
 
     # Routes (1 line)
@@ -795,13 +859,15 @@ def format_dashboard(
     if not active_findings:
         lines.append(_paint("✅ Needs attention: none", "32", color=use_ansi))
     else:
-        label_w = 56
-        hdr_left = "⚠️ Needs attention"
-        lines.append(
-            _paint(hdr_left, "33;1", color=use_ansi)
-            + " " * max(2, label_w - _display_width(hdr_left))
-            + _paint("list them with", "2", color=use_ansi)
-        )
+        single_findings: dict[str, dict[str, Any]] = {}
+        for f in findings_list:
+            k = f["kind"]
+            if finding_counts[k] == 1:
+                single_findings[k] = f
+
+        max_right_len = max(len("list them with"), *(len(f"--issues {k}") for k, _, _ in active_findings))
+        max_label_w = MAX_WIDTH - max_right_len
+        rows: list[tuple[str, str]] = []
         for kind, sing, plur in active_findings:
             count = finding_counts[kind]
             desc = (
@@ -809,8 +875,32 @@ def format_dashboard(
                 if kind == "wide-open"
                 else f"{_format_num(count)} {sing if count == 1 else plur}"
             )
-            left = f"   {desc}"
-            right = f"--issues {kind}"
+            if count == 1 and kind in single_findings:
+                item = single_findings[kind]
+                if kind == "unattributed":
+                    name = item.get("caller") or item.get("target") or ""
+                elif kind == "not-enforced":
+                    name = f"{item['caller']} → {item['target']}" if item.get("caller") else item.get("target") or ""
+                else:
+                    name = item.get("target") or ""
+                if name:
+                    # Leave 3 chars indent, 3 chars for " ()", and 2 chars gap before --issues column.
+                    room = max_label_w - 3 - _display_width(desc) - 5
+                    if room > 4:
+                        desc = f"{desc} ({_clip(str(name), room)})"
+            rows.append((f"   {desc}", f"--issues {kind}"))
+
+        label_w = min(
+            max_label_w,
+            max(56, *(_display_width(left) + 2 for left, _ in rows)),
+        )
+        hdr_left = "⚠️ Needs attention"
+        lines.append(
+            _paint(hdr_left, "33;1", color=use_ansi)
+            + " " * max(2, label_w - _display_width(hdr_left))
+            + _paint("list them with", "2", color=use_ansi)
+        )
+        for left, right in rows:
             pad_len = max(2, label_w - _display_width(left))
             lines.append(left + " " * pad_len + right)
 

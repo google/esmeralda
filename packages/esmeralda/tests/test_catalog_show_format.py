@@ -36,6 +36,8 @@ GOLDEN_CASES = (
     ("dev.txt", ("catalog", "show", "--env", "dev", "--format", "table")),
     ("prd.txt", ("catalog", "show", "--env", "prd", "--format", "table")),
     ("dev.tree.txt", ("catalog", "show", "--env", "dev", "--format", "tree")),
+    ("dev.dashboard.txt", ("catalog", "show", "--env", "dev", "--format", "dashboard")),
+    ("prd.dashboard.txt", ("catalog", "show", "--env", "prd", "--format", "dashboard")),
 )
 
 

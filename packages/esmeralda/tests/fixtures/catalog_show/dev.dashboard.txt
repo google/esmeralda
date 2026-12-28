@@ -1,0 +1,22 @@
+📇 Catalog 'dev' · policy: unmapped_caller=deny, declared_mismatch=reject
+   2 agents · 5 MCP servers · 1 model · 3 http · 8 teams · 22 grants
+
+Who calls whom (grants, caller team → owner team)
+   caller \ owner    ai-coe  platform  total
+   ai-coe                 5         4      9
+   platform               8         —      8
+   cx                     2         2      4
+   payments-partner       —         1      1
+
+Routes       direct 4 · apigee 4 · agent_gateway 1 · envoy 13
+Enforcement  20 enforced · 2 declared only
+Billing      calling team pays · 8 teams · 9 cost centers
+             top payers: ai-coe 9 grants · platform 8 grants · cx 4 grants
+
+⚠️ Needs attention                                             list them with
+   2 grants declared but not enforced                          --issues not-enforced
+   1 target with no callers (support-assistant)                --issues unused
+   5 route mismatches (gateway != ingress)                     --issues route-mismatch
+   1 example or not-compiled entry (example-legacy-warehouse)  --issues example
+
+Drill down: --target <name> · --caller <name> · --format table|tree · --issues <kind>
