@@ -246,17 +246,22 @@ def governance_block(root: Path, env: str) -> dict[str, Any]:
         idx += 1
     body = text[start_match.end() : idx - 1]
     apigee_match = re.search(r"apigee\s*=\s*\{([^}]*)\}", body, re.DOTALL)
-    apigee_enabled = False
+    apigee_cfg: dict[str, Any] = {"enabled": False}
     if apigee_match:
-        en_match = re.search(r"enabled\s*=\s*(true|false)", apigee_match.group(1))
+        apigee_body = apigee_match.group(1)
+        en_match = re.search(r"\benabled\s*=\s*(true|false)", apigee_body)
         if en_match:
-            apigee_enabled = en_match.group(1) == "true"
+            apigee_cfg["enabled"] = en_match.group(1) == "true"
+        for str_key in ("environment_type", "billing_type"):
+            m = re.search(rf'\b{str_key}\s*=\s*"([^"]+)"', apigee_body)
+            if m:
+                apigee_cfg[str_key] = m.group(1)
     caps_match = re.search(r"capabilities\s*=\s*\{([^}]*)\}", body, re.DOTALL)
     capabilities: dict[str, str] = {}
     if caps_match:
         capabilities = dict(re.findall(r'([\w_]+)\s*=\s*"([^"]+)"', caps_match.group(1)))
     return {
-        "apigee": {"enabled": apigee_enabled},
+        "apigee": apigee_cfg,
         "capabilities": capabilities,
     }
 

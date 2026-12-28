@@ -449,6 +449,7 @@ def plan_unit(
     all_units: bool = False,
     timeout: float = 900.0,
     directory: Path | None = None,
+    extra_args: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Read-only plan of one unit (``-lock=false``) or ``--all`` enabled units, summarised."""
     if all_units or unit == "--all":
@@ -458,7 +459,7 @@ def plan_unit(
     out.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
     planned = repo.run(
-        repo.terragrunt_cmd("plan", "-lock=false", "-input=false", "-no-color", f"-out={out}"),
+        repo.terragrunt_cmd("plan", "-lock=false", "-input=false", "-no-color", f"-out={out}", *extra_args),
         cwd=directory,
         timeout=timeout,
         what=f"terragrunt plan ({unit})",
@@ -520,6 +521,7 @@ def apply_unit(
     allow_local_state: bool = False,
     timeout: float = 900.0,
     directory: Path | None = None,
+    extra_args: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Plans ``unit`` to a planfile first, enforces the destroy guard, and applies the saved planfile.
 
@@ -534,7 +536,7 @@ def apply_unit(
         refusal = state.local_state_refusal(root, env, resolved)
         if refusal:
             return refusal
-    planned = plan_unit(root, env, resolved, timeout=timeout, directory=directory)
+    planned = plan_unit(root, env, resolved, timeout=timeout, directory=directory, extra_args=extra_args)
     counts = planned.get("counts") or {}
     destroy_count = int(counts.get("destroy", 0)) + int(counts.get("replace", 0))
     if destroy_count > 0 and not allow_destroy:

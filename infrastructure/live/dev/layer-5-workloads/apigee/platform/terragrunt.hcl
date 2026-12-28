@@ -49,8 +49,9 @@ inputs = {
   vpc_id      = dependency.networking.outputs.network_id
   subnet_id   = dependency.networking.outputs.subnet_id
 
-  apigee_env_name  = "esmeralda-${local.env.environment}"
-  environment_type = try(local.env.governance.apigee.environment_type, "BASE")
+  apigee_env_name     = "esmeralda-${local.env.environment}"
+  environment_enabled = try(local.env.governance.apigee.environment_enabled, true)
+  environment_type    = try(local.env.governance.apigee.environment_type, "BASE")
   billing_type     = try(local.env.governance.apigee.billing_type, "PAYG")
   enable_analytics = try(local.env.governance.apigee.enable_analytics, false)
   enable_cmek      = try(local.env.governance.apigee.enable_cmek, false)

@@ -735,6 +735,83 @@ def _catalog(args: argparse.Namespace) -> int:
     return 0
 
 
+def _format_apigee_status(data: dict[str, Any]) -> str:
+    state = data.get("state", "unknown").upper()
+    icon = {"AWAKE": "🟢", "ASLEEP": "🌙", "NOT_DEPLOYED": "⚪"}.get(state, "❓")
+    lines = [
+        f"{icon} Apigee ({data['env']}): {state}  ({data['billing_type']} / {data['environment_type']})",
+        f"   org:         {data.get('org_id') or '-'}",
+        f"   environment: {data.get('apigee_env_id') or '(none — paused)'}",
+        f"   capabilities: {data.get('deployed_capabilities', 0)}/{len(data.get('capabilities') or [])} deployed",
+    ]
+    for cap in data.get("capabilities") or []:
+        mark = "✔" if cap.get("deployed") else "·"
+        count = cap.get("resources")
+        detail = f"({count} resources)" if count is not None else ("(deployed)" if cap.get("deployed") else "(not deployed)")
+        lines.append(f"     {mark} {cap['unit']} {detail}")
+    if data.get("note"):
+        lines.append(f"   {data['note']}")
+    return "\n".join(lines)
+
+
+def _format_apigee_action(data: dict[str, Any]) -> str:
+    action = data.get("action", "apigee")
+    prefix = "[dry-run] " if data.get("dry_run") else ""
+    icon = "✅" if data.get("ok") else "❌"
+    lines = [f"{icon} {prefix}apigee {action} ({data['env']}) — {data.get('seconds', 0)}s"]
+    for step in data.get("steps") or []:
+        st = step.get("status", "")
+        mark = {"destroyed": "✔", "asleep": "🌙", "applied": "✔", "dry-run": "·", "skipped": "⏭"}.get(st, "❌")
+        extra = ""
+        if step.get("seconds") is not None:
+            extra = f" ({step['seconds']}s)"
+        lines.append(f"  {mark} {step['step']}: {st}{extra}")
+        if step.get("reason"):
+            lines.append(f"      {step['reason']}")
+        if step.get("error"):
+            lines.append(f"      {step['error']}")
+    if data.get("note") and data.get("ok"):
+        lines.append(f"\nℹ️  {data['note']}")
+    return "\n".join(lines)
+
+
+def _apigee(args: argparse.Namespace) -> int:
+    from esmeralda.ops import apigee
+    from esmeralda.ops.repo import OpsError
+
+    try:
+        root = _resolve_root(getattr(args, "repo", None))
+        if args.apigee_cmd == "status":
+            data = apigee.apigee_status(root, args.env)
+            print(json.dumps(data, indent=2) if args.json else _format_apigee_status(data))
+            return 0
+        if args.apigee_cmd == "sleep":
+            data = apigee.sleep(
+                root,
+                args.env,
+                dry_run=args.dry_run,
+                allow_prd=args.allow_prd,
+                allow_local_state=args.allow_local_state,
+                timeout=args.timeout,
+            )
+            print(json.dumps(data, indent=2) if args.json else _format_apigee_action(data))
+            return int(data["exit_code"])
+        if args.apigee_cmd == "wake":
+            data = apigee.wake(
+                root,
+                args.env,
+                dry_run=args.dry_run,
+                allow_local_state=args.allow_local_state,
+                timeout=args.timeout,
+            )
+            print(json.dumps(data, indent=2) if args.json else _format_apigee_action(data))
+            return int(data["exit_code"])
+        raise OpsError(f"Unknown apigee command: {args.apigee_cmd}")
+    except OpsError as exc:
+        print(f"❌ {exc}", file=sys.stderr)
+        return 1
+
+
 def _ops_dispatch(args: argparse.Namespace) -> int:
     from esmeralda.ops import build, contracts, deploy, guard, infra, logs, release, repo, runtime
     from esmeralda.ops.repo import OpsError
@@ -1684,6 +1761,59 @@ def _parser() -> argparse.ArgumentParser:
     )
     _add_common_ops_flags(st_migrate, with_env=False)
 
+    apigee_p = sub.add_parser(
+        "apigee",
+        help="pause or resume Apigee PAYG environment billing (status, sleep, wake) while keeping org & instance intact",
+    )
+    apigee_sub = apigee_p.add_subparsers(dest="apigee_cmd", required=True)
+    ap_status = apigee_sub.add_parser(
+        "status",
+        help="show whether the Apigee environment is awake, asleep, or not deployed",
+    )
+    _add_common_ops_flags(ap_status, with_env=True)
+
+    ap_sleep = apigee_sub.add_parser(
+        "sleep",
+        help="pause hourly Apigee PAYG billing: destroy capability proxies and remove only the Apigee environment "
+        "(keeps org, runtime instance, KMS, PSC NEG, and API products intact)",
+    )
+    ap_sleep.add_argument("--dry-run", action="store_true", help="show steps and plan without destroying anything")
+    ap_sleep.add_argument(
+        "--allow-prd",
+        action="store_true",
+        help="explicitly permit sleeping prd (refused by default)",
+    )
+    ap_sleep.add_argument(
+        "--allow-local-state",
+        action="store_true",
+        help="override the local-state guard when the env uses local state despite a GCS bucket",
+    )
+    ap_sleep.add_argument(
+        "--timeout",
+        type=_positive_seconds,
+        default=900.0,
+        help="seconds allowed per Terragrunt command (default: 900)",
+    )
+    _add_common_ops_flags(ap_sleep, with_env=True)
+
+    ap_wake = apigee_sub.add_parser(
+        "wake",
+        help="resume Apigee: recreate the Apigee environment and re-apply enabled capability units (~2-4 min)",
+    )
+    ap_wake.add_argument("--dry-run", action="store_true", help="plan platform and capability units without applying")
+    ap_wake.add_argument(
+        "--allow-local-state",
+        action="store_true",
+        help="override the local-state guard when the env uses local state despite a GCS bucket",
+    )
+    ap_wake.add_argument(
+        "--timeout",
+        type=_positive_seconds,
+        default=900.0,
+        help="seconds allowed per Terragrunt command (default: 900)",
+    )
+    _add_common_ops_flags(ap_wake, with_env=True)
+
     catalog_p = sub.add_parser(
         "catalog",
         help="resolve, compile and inspect the catalog (catalog/: teams, callers, targets, policy)",
@@ -2036,6 +2166,8 @@ def main(argv: list[str] | None = None) -> int:
         from esmeralda.ops import server
 
         return server.main(args.repo)
+    if args.cmd == "apigee":
+        return _apigee(args)
     if args.cmd == "catalog":
         return _catalog(args)
     if args.cmd == "factory":
