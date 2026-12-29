@@ -316,3 +316,24 @@ def test_every_agent_declares_the_google_apis_its_code_calls(env, agent):
 
     missing = {h: why for h, why in needed.items() if h not in reachable}
     assert not missing, f"{env} {agent}: add the matching APIs to its catalog google_apis: {missing}"
+
+
+def test_a2a_agents_do_not_set_adk_builtin_telemetry_env_vars():
+    """ADK-only Agent Runtime telemetry env vars do nothing on A2A agents and must stay omitted."""
+    import yaml
+
+    from esmeralda.config import A2A_UNUSED_TELEMETRY_ENV_VARS
+
+    offenders: list[str] = []
+    for agent_yaml in sorted(AGENTS_DIR.glob("*/agent.yaml")):
+        data = yaml.safe_load(agent_yaml.read_text()) or {}
+        if data.get("framework") != "a2a":
+            continue
+        env = data.get("env") or {}
+        found = [var for var in A2A_UNUSED_TELEMETRY_ENV_VARS if var in env]
+        if found:
+            offenders.append(f"{agent_yaml.relative_to(REPO_ROOT)}: {', '.join(found)}")
+    assert not offenders, (
+        "Remove ADK-only telemetry env vars from A2A agent.yaml (A2A telemetry comes from "
+        "`esmeralda serve --otel-to-cloud`):\n" + "\n".join(offenders)
+    )

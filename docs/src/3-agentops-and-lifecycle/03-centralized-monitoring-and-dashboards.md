@@ -22,8 +22,8 @@ Esmeralda solves this in **Layer 4 (`infrastructure/modules/4-governance`)** wit
 
 When Camila Rocha asks `support-assistant` to check her order status, here is how Esmeralda tracks both the technical latency and the financial cost across project boundaries:
 
-1. **Caller Context Propagation (`caller.project_id`, `caller.agent_name`):**
-   When `support-assistant` (in `esm-<env>-cx-agents-<sfx>`) calls `order-ops-specialist` (in `esm-<env>-ai-coe-agents-<sfx>`) over A2A, the `esmeralda` library attaches W3C OpenTelemetry baggage carrying `caller.project_id` and `caller.agent_name`. Inside the specialist container, `BaggageSpanProcessor` ([`telemetry.py`](../../../packages/esmeralda/src/esmeralda/telemetry.py)) automatically copies those attributes onto every child Cloud Trace span—including the specialist's Gemini model calls and MCP tool calls.
+1. **Caller Context & Distributed Trace Propagation (`caller.project_id`, `caller.agent_name`, `traceparent`):**
+   When `support-assistant` (in `esm-<env>-cx-agents-<sfx>`) calls `order-ops-specialist` (in `esm-<env>-ai-coe-agents-<sfx>`) over A2A, `esmeralda.a2a` sends `caller_context` and the active W3C `traceparent`/`tracestate` in A2A request metadata (and `traceparent` on the HTTP request). Inside the specialist container, `esmeralda serve --otel-to-cloud` enables Cloud Trace, Cloud Logging, and Cloud Monitoring exporters plus GenAI SDK, httpx, and gRPC instrumentation, propagates incoming trace context from `Google-Agent-Engine-Traceparent` (attaching `supportID` via `TopSpanProcessor`), and force-flushes traces and logs per request. `EsmeraldaTelemetryPlugin` attaches `caller.project_id` and `caller.agent_name` to OpenTelemetry baggage (and adds a span link back to the caller's A2A span whenever Agent Runtime re-roots the trace across the hop), `BaggageSpanProcessor` ([`telemetry.py`](../../../packages/esmeralda/src/esmeralda/telemetry.py)) copies those caller attributes onto every child Cloud Trace span (including the specialist's Gemini model calls and ADK tool calls), and `esmeralda.mcp.headers_for()` injects `traceparent`/`tracestate` onto each outbound MCP request so the MCP services continue the specialist's trace.
 2. **One usage record per model call, tool call and gateway request (`esmeralda.usage`):**
    Every producer writes the same structured JSON record: the agents (any framework, through the `esmeralda` library), and any gateway that adopts the contract (`source = gateway`; the Apigee partner proxies and the Apigee LLM gateway do). Each record carries `"schema": "esmeralda.usage"`, a `schema_version`, the `event` (`llm.call`, `tool.call`, `agent.invocation`, `gateway.request`), `source` (`gateway` or `workload`), the serving `workload`, the `caller` (`principal`, `team`, `verified`), OpenTelemetry GenAI token counts (`gen_ai."usage.input_tokens"`, ...), tool details and the W3C `trace_id`. The contract lives in `contracts/usage-event.schema.json`.
 3. **A sink keyed on the record type, not on a log name:**
@@ -140,6 +140,16 @@ flowchart TD
 
 > [!NOTE]
 > The list is explicit on purpose. A `dataset.*` wildcard view takes the schema of the newest table, so one auto-created table missing a column would break `usage_events`. And BigQuery only clusters on top-level columns, while every usage field sits under `jsonPayload`, so the landing tables are partitioned but not clustered.
+
+### A2A Agent Telemetry Export (`esmeralda serve --otel-to-cloud`)
+
+Agent Runtime's built-in telemetry switch (`GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY` / `USE_CUSTOM_TELEMETRY`) applies only to `google-adk` agents (`AdkApp`); A2A agents (`framework: a2a`) omit those variables from `agent.yaml` and get their telemetry from `esmeralda.serve.a2a_server(..., otel_to_cloud=True)`:
+
+* **Exporters & instrumentation:** reuses ADK's `get_gcp_exporters()` and `maybe_set_otel_providers()` to export traces, logs, and request-driven metrics to the Google Cloud Telemetry API (`telemetry.googleapis.com`), then enables `GoogleGenAiSdkInstrumentor` plus `HTTPXClientInstrumentor` and `GrpcInstrumentorClient` when running on Agent Runtime (`GOOGLE_CLOUD_AGENT_ENGINE_ID`).
+* **Incoming context & `TopSpanProcessor`:** extracts incoming trace context via ADK's `get_propagated_context()` so `POST /api/a2a/v1/message:send` parents from `Google-Agent-Engine-Traceparent` (instead of an unsampled platform `traceparent`) and records the platform `traceparent` as the `supportID` attribute on the top HTTP server span.
+* **Cross-agent span links:** when Agent Runtime re-roots the trace at the A2A hop, `EsmeraldaTelemetryPlugin` adds an OpenTelemetry span link on the callee's invocation span pointing to the caller's W3C `traceparent` carried in A2A metadata.
+* **Per-request flush:** force-flushes the tracer and logger providers off the event loop before each A2A response completes, matching `AdkApp` so spans and logs are not dropped when request-billed CPU is throttled between requests.
+* **MCP hop propagation:** `esmeralda.mcp.headers_for()` injects W3C `traceparent` / `tracestate` on every MCP call (MCP SDK 2.x uses `httpx2`, outside ADK's `httpx` 1.x instrumentation), so MCP services continue the specialist's `execute_tool` trace.
 
 ### MCP Server Traces and Metrics (OTLP Export)
 

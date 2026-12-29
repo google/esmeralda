@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -41,11 +42,15 @@ logger = logging.getLogger(__name__)
 CALLER_CONTEXT_KEY = "caller_context"
 STATE_KEY = f"temp:{CALLER_CONTEXT_KEY}"
 A2A_METADATA_KEY = "a2a_metadata"
+TRACEPARENT_KEY = "traceparent"
+TRACESTATE_KEY = "tracestate"
 
 BAGGAGE_PROJECT_ID = "caller.project_id"
 BAGGAGE_AGENT_NAME = "caller.agent_name"
 
 _MAX_LEN = 128
+_MAX_TRACESTATE_LEN = 512
+_TRACEPARENT_RE = re.compile(r"^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$")
 
 
 @dataclass(frozen=True)
@@ -101,6 +106,55 @@ def from_invocation(invocation_context: Any) -> CallerContext | None:
         if isinstance(a2a_metadata, Mapping):
             return CallerContext.from_mapping(a2a_metadata.get(CALLER_CONTEXT_KEY))
     return None
+
+
+def caller_trace_context(invocation_context: Any) -> dict[str, str]:
+    """Reads validated W3C ``traceparent`` / ``tracestate`` carried in A2A metadata, if present.
+
+    Agent Runtime's A2A edge can re-root incoming HTTP trace headers. Carrying the caller's W3C
+    trace context in ``a2a_metadata`` lets the callee link its invocation span back to the caller's
+    span even across a trace re-root. Oversized ``tracestate`` values (> 512 chars) are omitted
+    rather than truncated mid-entry, per the W3C Trace Context specification.
+    """
+    run_config = getattr(invocation_context, "run_config", None)
+    custom_metadata = getattr(run_config, "custom_metadata", None)
+    if not isinstance(custom_metadata, Mapping):
+        return {}
+    a2a_metadata = custom_metadata.get(A2A_METADATA_KEY)
+    if not isinstance(a2a_metadata, Mapping):
+        return {}
+    raw_traceparent = a2a_metadata.get(TRACEPARENT_KEY)
+    if not isinstance(raw_traceparent, str):
+        return {}
+    traceparent = raw_traceparent.strip().lower()
+    match = _TRACEPARENT_RE.fullmatch(traceparent)
+    if not match or match.group(1) == "ff" or set(match.group(2)) == {"0"} or set(match.group(3)) == {"0"}:
+        return {}
+    carrier: dict[str, str] = {TRACEPARENT_KEY: traceparent}
+    raw_tracestate = a2a_metadata.get(TRACESTATE_KEY)
+    if isinstance(raw_tracestate, str):
+        tracestate = raw_tracestate.strip()
+        if tracestate and len(tracestate) <= _MAX_TRACESTATE_LEN:
+            from opentelemetry.trace.span import TraceState
+
+            parsed_ts = TraceState.from_header([tracestate]).to_header()
+            if parsed_ts:
+                carrier[TRACESTATE_KEY] = parsed_ts
+    return carrier
+
+
+def caller_span_context(invocation_context: Any) -> Any:
+    """Extracts a validated remote ``SpanContext`` from A2A metadata, or ``None``."""
+    carrier = caller_trace_context(invocation_context)
+    if not carrier:
+        return None
+    from opentelemetry import context as otel_context
+    from opentelemetry import trace
+    from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+
+    extracted = TraceContextTextMapPropagator().extract(carrier=carrier, context=otel_context.Context())
+    span_ctx = trace.get_current_span(extracted).get_span_context()
+    return span_ctx if span_ctx.is_valid else None
 
 
 def attach_baggage(caller: CallerContext) -> object:

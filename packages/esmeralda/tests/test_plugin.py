@@ -90,6 +90,83 @@ def test_caller_from_a2a_metadata():
     assert context.from_invocation(ic) == context.CallerContext("p", "a")
 
 
+@pytest.mark.parametrize(
+    "bad_metadata",
+    [
+        None,
+        {},
+        {"traceparent": 123},
+        {"traceparent": ""},
+        {"traceparent": "not-a-traceparent"},
+        {"traceparent": "00-00000000000000000000000000000000-00f067aa0ba902b7-01"},
+        {"traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01"},
+        {"traceparent": "ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"},
+    ],
+)
+def test_caller_span_context_rejects_missing_or_invalid_traceparent(bad_metadata):
+    assert context.caller_trace_context(invocation("i", a2a_metadata=bad_metadata)) == {}
+    assert context.caller_span_context(invocation("i", a2a_metadata=bad_metadata)) is None
+
+
+def test_caller_trace_context_omits_oversized_or_malformed_tracestate():
+    tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+    oversized = "k=" + "a" * 600
+    assert context.caller_trace_context(invocation("i", a2a_metadata={"traceparent": tp, "tracestate": oversized})) == {
+        "traceparent": tp
+    }
+    assert context.caller_trace_context(
+        invocation("i", a2a_metadata={"traceparent": tp, "tracestate": "NOT A VALID TRACESTATE"})
+    ) == {"traceparent": tp}
+    span_ctx = context.caller_span_context(invocation("i", a2a_metadata={"traceparent": tp, "tracestate": oversized}))
+    assert span_ctx is not None and span_ctx.is_valid
+
+
+def test_plugin_links_caller_span_only_when_trace_is_rerooted(tracing):
+    tracer, exporter = tracing
+    plugin = EsmeraldaTelemetryPlugin(
+        agent_name="specialist", finalize_steps=(), emitter=TelemetryEmitter(io.StringIO())
+    )
+
+    caller_trace_id = "4bf92f3577b34da6a3ce929d0e0e4736"
+    caller_span_id = "00f067aa0ba902b7"
+    ic_rerooted = invocation(
+        "inv-reroot",
+        a2a_metadata={
+            "traceparent": f"00-{caller_trace_id}-{caller_span_id}-01",
+            "tracestate": "vendor=1",
+        },
+    )
+    with tracer.start_as_current_span("invocation") as span:
+        callee_trace_id = format(span.get_span_context().trace_id, "032x")
+        asyncio.run(plugin.before_run_callback(invocation_context=ic_rerooted))
+        asyncio.run(plugin.after_run_callback(invocation_context=ic_rerooted))
+
+    rerooted_span = exporter.get_finished_spans()[-1]
+    assert len(rerooted_span.links) == 1
+    assert format(rerooted_span.links[0].context.trace_id, "032x") == caller_trace_id
+    assert format(rerooted_span.links[0].context.span_id, "016x") == caller_span_id
+
+    exporter.clear()
+    ic_same = invocation(
+        "inv-same",
+        a2a_metadata={"traceparent": f"00-{callee_trace_id}-1111111111111111-01"},
+    )
+    from opentelemetry import context as otel_context
+    from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+
+    parent = TraceContextTextMapPropagator().extract({"traceparent": f"00-{callee_trace_id}-2222222222222222-01"})
+    tok = otel_context.attach(parent)
+    try:
+        with tracer.start_as_current_span("invocation"):
+            asyncio.run(plugin.before_run_callback(invocation_context=ic_same))
+            asyncio.run(plugin.after_run_callback(invocation_context=ic_same))
+    finally:
+        otel_context.detach(tok)
+
+    same_span = exporter.get_finished_spans()[-1]
+    assert not same_span.links
+
+
 @pytest.mark.parametrize("value", [None, "text", {}, {"project_id": 3}, {"project_id": " "}])
 def test_unusable_caller_is_ignored(value):
     assert context.from_invocation(invocation("i", state={context.STATE_KEY: value})) is None

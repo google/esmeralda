@@ -23,7 +23,10 @@
   It is brokered by ``esmeralda.auth_manager`` when Auth Manager is configured, else it is the
   invocation's own token (``esmeralda.context.user_token``). See ``esmeralda.user_credential``;
 * ``X-Agent-Spiffe-Id``: the calling agent's attested SPIFFE / ``principal://`` identity, when present;
-* ``X-API-Key``: the calling agent's name (the gateway rate-limits per key).
+* ``X-API-Key``: the calling agent's name (the gateway rate-limits per key);
+* ``traceparent`` (and ``tracestate`` when present): the active W3C trace context from
+  ``esmeralda.models.trace_headers()``, so MCP servers continue the calling span's trace even over
+  ``httpx2`` (which ADK's httpx 1.x instrumentation does not wrap).
 """
 
 from __future__ import annotations
@@ -32,7 +35,7 @@ import logging
 import os
 from typing import Any
 
-from esmeralda import auth, auth_manager, user_credential
+from esmeralda import auth, auth_manager, models, user_credential
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +70,7 @@ def headers_for(
     agent_spiffe = auth_manager.spiffe_id()
     if agent_spiffe:
         headers[SPIFFE_ID_HEADER] = agent_spiffe
+    headers.update(models.trace_headers())
     return headers
 
 

@@ -1130,6 +1130,21 @@ def test_describe_contracts(checkout):
     assert len(warned["agent_card"]["warnings"]) == 1
     assert "scaled-a2a" in warned["agent_card"]["warnings"][0]
 
+    # An A2A agent setting ADK-only telemetry env vars triggers a contract warning; ADK agents do not.
+    (a2a_agent / "agent.yaml").write_text(
+        "name: scaled-a2a\nframework: a2a\nresources:\n  max_instances: 1\n"
+        "env:\n  GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY: true\n  USE_CUSTOM_TELEMETRY: false\n"
+    )
+    adk_agent = checkout / "apps" / "agents" / "adk-ok"
+    adk_agent.mkdir(parents=True)
+    (adk_agent / "agent.yaml").write_text(
+        "name: adk-ok\nframework: google-adk\nenv:\n  GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY: true\n"
+    )
+    tel_warned = contracts.describe_contracts(checkout)
+    assert len(tel_warned["agent_card"]["warnings"]) == 1
+    assert "GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY" in tel_warned["agent_card"]["warnings"][0]
+    assert "USE_CUSTOM_TELEMETRY" in tel_warned["agent_card"]["warnings"][0]
+
 
 def test_describe_contracts_resolves_every_section_from_the_real_docs():
     """A renamed heading in the gateway docs must not turn a section into ``null`` again."""

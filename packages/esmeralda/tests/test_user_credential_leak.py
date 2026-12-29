@@ -26,7 +26,10 @@ import asyncio
 import io
 import json
 import logging
+import sys
+import textwrap
 
+import httpx
 import pytest
 from google.adk.agents import Agent
 from google.adk.agents.readonly_context import ReadonlyContext
@@ -42,7 +45,8 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 import esmeralda
-from esmeralda import a2a, auth, lifecycle, mcp
+from esmeralda import a2a, auth, lifecycle, mcp, models, serve
+from esmeralda.config import AgentConfig
 from esmeralda.plugin import EsmeraldaTelemetryPlugin
 from esmeralda.report import Report
 from esmeralda.telemetry import BaggageSpanProcessor, TelemetryEmitter
@@ -107,6 +111,7 @@ def _run(monkeypatch, exporter, caplog, capsys):
         ic = tool_context._invocation_context
         sent["a2a_listed"] = a2a.request_metadata_for(LISTED_AGENT)(ic, None)
         sent["a2a_unlisted"] = a2a.request_metadata_for(UNLISTED_AGENT)(ic, None)
+        sent["model_trace"] = models.trace_headers()
         sent["baggage"] = dict(baggage.get_all())
         logging.getLogger("esmeralda.test").info("tool ran for %s", customer)
         return {"status": "ok", "orders": 2}
@@ -169,6 +174,10 @@ def test_user_credential_reaches_only_listed_targets_and_never_telemetry(monkeyp
     assert TOKEN not in json.dumps(sent["mcp_unlisted"])
     assert TOKEN not in json.dumps(sent["a2a_unlisted"])
 
+    # Outbound MCP, A2A metadata, and model trace headers all carry W3C traceparent for the run.
+    for key in ("mcp_listed", "mcp_unlisted", "a2a_listed", "a2a_unlisted", "model_trace"):
+        assert sent[key].get("traceparent", "").startswith("00-"), key
+
     # The run really happened and was observed.
     assert exporter.get_finished_spans(), "no spans captured"
     assert '"genai_token_consumption"' in sinks["usage_records"]
@@ -180,6 +189,101 @@ def test_user_credential_reaches_only_listed_targets_and_never_telemetry(monkeyp
 
     assert _leaks(TOKEN, sinks) == [], {k: v[:2000] for k, v in sinks.items() if TOKEN in v}
     assert not [k for k in stored.state if "user_auth_token" in k]
+
+
+def test_a2a_server_trace_propagation_and_span_link_never_leak_user_credential(
+    tmp_path, monkeypatch, exporter, caplog, offline_vertex
+):
+    """Over A2A with Agent Engine trace headers and span links, the user token never enters spans or logs."""
+    (tmp_path / "agent.yaml").write_text(
+        textwrap.dedent(
+            """
+            name: traced-callee
+            framework: a2a
+            env:
+              AGENT_NAME: traced_callee
+            agent_card:
+              name: traced-callee
+              description: traced callee
+              version: "1.0.0"
+              url: http://localhost:8080
+              preferred_transport: HTTP+JSON
+              capabilities:
+                streaming: false
+            """
+        )
+    )
+    (tmp_path / "agent").mkdir()
+    (tmp_path / "agent" / "__init__.py").write_text(
+        textwrap.dedent(
+            """
+            from google.adk.agents import Agent
+            from google.adk.models.base_llm import BaseLlm
+            from google.adk.models.llm_response import LlmResponse
+            from google.genai import types
+            import esmeralda
+
+            class FakeLlm(BaseLlm):
+                async def generate_content_async(self, llm_request, stream=False):
+                    yield LlmResponse(content=types.Content(role="model", parts=[types.Part(text="ok")]))
+
+            root_agent = Agent(name="traced_callee", model=FakeLlm(model="fake-model"))
+            app = esmeralda.create_app(root_agent)
+            """
+        )
+    )
+    for name in [m for m in sys.modules if m == "agent" or m.startswith("agent.")]:
+        monkeypatch.delitem(sys.modules, name)
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.setenv("GOOGLE_CLOUD_AGENT_ENGINE_ID", "engine-leak-test")
+    sessions = InMemorySessionService()
+    monkeypatch.setattr(serve, "session_service", lambda: sessions)
+
+    try:
+        asgi = serve.a2a_server(AgentConfig.load(tmp_path))
+        ae_trace_id = "12121212121212121212121212121212"
+        orch_trace_id = "34343434343434343434343434343434"
+        platform_tp = "00-00000000000000005656565656565656-7878787878787878-00"
+
+        async def _call():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi)) as client:
+                return await client.post(
+                    "http://localhost:8080/api/a2a/v1/message:send",
+                    headers={
+                        "traceparent": platform_tp,
+                        "Google-Agent-Engine-Traceparent": f"00-{ae_trace_id}-9090909090909090-01",
+                    },
+                    json={
+                        "message": {"messageId": "m-leak", "role": "ROLE_USER", "content": [{"text": "check"}]},
+                        "configuration": {"blocking": True},
+                        "metadata": {
+                            "caller_context": {"project_id": "cx", "agent_name": "support_assistant"},
+                            "traceparent": f"00-{orch_trace_id}-abababababababab-01",
+                            "user_auth_token": TOKEN,
+                        },
+                    },
+                )
+
+        with caplog.at_level(logging.DEBUG):
+            resp = asyncio.run(_call())
+        assert resp.status_code == 200, resp.text
+        task = resp.json().get("task", resp.json())
+        assert "COMPLETED" in str((task.get("status") or {}).get("state", "")).upper(), resp.json()
+
+        spans = exporter.get_finished_spans()
+        assert any(s.name == "POST /api/a2a/v1/message:send" for s in spans)
+        assert any(s.links for s in spans)
+        spans_json = "\n".join(s.to_json() for s in spans)
+        stored_json = "\n".join(
+            sess.model_dump_json()
+            for users in sessions.sessions.values()
+            for by_id in users.values()
+            for sess in by_id.values()
+        )
+        sinks = {"spans": spans_json, "logs": caplog.text, "stored_session": stored_json}
+        assert _leaks(TOKEN, sinks) == [], {k: v[:2000] for k, v in sinks.items() if TOKEN in v}
+    finally:
+        sys.modules.pop("agent", None)
 
 
 def test_leak_detector_catches_a_planted_leak(monkeypatch, exporter, caplog, capsys):

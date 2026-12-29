@@ -201,6 +201,9 @@ class EsmeraldaTelemetryPlugin(BasePlugin):
         caller = context.from_invocation(invocation_context)
         if caller and inv_id is not None:
             _remember(self._baggage_tokens, inv_id, context.attach_baggage(caller))
+        caller_span = context.caller_span_context(invocation_context)
+        if caller_span is not None:
+            _link_caller_span(caller_span)
         try:
             agent = getattr(invocation_context, "agent", None)
             if inv_id is not None:
@@ -446,6 +449,23 @@ class EsmeraldaTelemetryPlugin(BasePlugin):
     def _run_for(self, ctx: Any) -> _Run | None:
         invocation_id = getattr(ctx, "invocation_id", None)
         return self._runs.get(invocation_id) if isinstance(invocation_id, str) else None
+
+
+def _link_caller_span(caller_span_context: Any) -> None:
+    """Adds a span link to the A2A caller's span when the trace was re-rooted across the hop."""
+    try:
+        from opentelemetry import trace
+
+        span = trace.get_current_span()
+        if not span.is_recording():
+            return
+        current_ctx = span.get_span_context()
+        if not current_ctx.is_valid or current_ctx.trace_id == caller_span_context.trace_id:
+            return
+        if hasattr(span, "add_link"):
+            span.add_link(caller_span_context)
+    except Exception:  # noqa: BLE001 - tracing must never break a run
+        logger.debug("Failed to link caller span context", exc_info=True)
 
 
 def _caller(declared: context.CallerContext | None) -> usage.Caller | None:

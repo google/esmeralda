@@ -131,7 +131,7 @@ build-my-agent: ## Build and push my agent image
 
 | Option | Container | Workstation |
 |---|---|---|
-| `--otel-to-cloud` | Yes: exports traces and logs to Google Cloud | Usually not |
+| `--otel-to-cloud` | Yes: exports traces, logs, and metrics to Google Cloud (ADK `--otel_to_cloud`; for A2A, GCP exporters, GenAI/httpx/gRPC instrumentation, `Google-Agent-Engine-Traceparent` propagation + `TopSpanProcessor`, and per-request flush) | Usually not |
 | `--local` | No | Yes: applies `local_env` from `agent.yaml` |
 | `--local-mcp` | No | Yes: `--local`, plus the agent's local MCP servers while it serves (stopped afterwards) |
 | `--port` | `$PORT` (default 8080) | Any |
@@ -157,6 +157,7 @@ An A2A agent is written like any other agent: the package exports `app` (`esmera
 | Sessions | Vertex AI managed sessions on Agent Runtime (`GOOGLE_CLOUD_AGENT_ENGINE_ID`); in memory locally | `USE_IN_MEMORY_SESSIONS=1` |
 | A2A task store | In memory (`InMemoryTaskStore`; requires a single worker with `max_instances: 1`) | Export `a2a_task_store_builder` from the package (a callable that returns an A2A `TaskStore`) when scaling beyond `max_instances: 1` with `tasks/get` polling or stream resubscribe. Multi-turn context is already durable in `VertexAiSessionService` keyed by `context_id` |
 | Plugins | `EsmeraldaTelemetryPlugin` | The app's other plugins (for example BigQuery analytics) |
+| Telemetry (`--otel-to-cloud`) | GCP Cloud Trace, Logging, and Monitoring exporters, `GoogleGenAiSdkInstrumentor` (+ httpx/gRPC on Agent Runtime), `Google-Agent-Engine-Traceparent` context propagation + `TopSpanProcessor`, and per-request off-loop flush | Omit `GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY` / `USE_CUSTOM_TELEMETRY` from A2A `agent.yaml` (ADK-only) |
 
 `finalize()` runs once the tracer provider is set up.
 
@@ -180,6 +181,7 @@ Each request carries:
 - `Authorization: Bearer <token>`: by default an ID token for the server's origin (see [Token kinds](#token-kinds)). Not sent to `localhost`, so local MCP servers work as-is.
 - the delegated user credential, only if the server's host is listed in `ESMERALDA_USER_CREDENTIAL_TARGETS`, in the header configured there (default `X-User-Token`). See [Delegated user credential](#delegated-user-credential).
 - `X-API-Key: <AGENT_NAME>`.
+- `traceparent` (and `tracestate` when present): the active span's W3C trace context, injected per request so MCP servers continue the trace even over `httpx2`.
 
 ### Other agents (A2A)
 
@@ -195,7 +197,7 @@ specialist = a2a.remote_agent(
 root_agent = Agent(..., sub_agents=[specialist])
 ```
 
-The remote agent fetches the card from `<url>/v1/card`, and pins every RPC address on it to `url`, so calls always go through the configured gateway address (the card of an agent on Agent Runtime advertises the engine's own `aiplatform.googleapis.com` URL). ADK's own checks still apply: https, or http on a loopback host. Each request carries a bearer token for `url` (an access token for an agent host served by the entry point's `direct` backend, see [Token kinds](#token-kinds)) and the API key. Each message carries this agent's caller context in A2A metadata, plus the user token (`user_auth_token`) when the callee's host is listed in `ESMERALDA_USER_CREDENTIAL_TARGETS`.
+The remote agent fetches the card from `<url>/v1/card`, and pins every RPC address on it to `url`, so calls always go through the configured gateway address (the card of an agent on Agent Runtime advertises the engine's own `aiplatform.googleapis.com` URL). ADK's own checks still apply: https, or http on a loopback host. Each request carries a bearer token for `url` (an access token for an agent host served by the entry point's `direct` backend, see [Token kinds](#token-kinds)), the API key, and the active W3C `traceparent` / `tracestate`. Each message carries this agent's caller context and W3C trace context in A2A metadata (so the callee can link its span when Agent Runtime re-roots the trace), plus the user token (`user_auth_token`) when the callee's host is listed in `ESMERALDA_USER_CREDENTIAL_TARGETS`.
 
 ### Token kinds
 
