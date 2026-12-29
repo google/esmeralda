@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12, <3.14"
 resolution-markers = [
     "python_full_version >= '3.13'",
@@ -641,6 +641,8 @@ dependencies = [
 [package.optional-dependencies]
 dev = [
     { name = "a2a-sdk", extra = ["http-server"] },
+    { name = "fastmcp" },
+    { name = "google-adk", extra = ["mcp"] },
     { name = "google-cloud-aiplatform", extra = ["adk", "agent-engines"] },
     { name = "pytest" },
     { name = "ruff" },
@@ -651,7 +653,9 @@ requires-dist = [
     { name = "a2a-sdk", specifier = ">=0.3.26,<1.0.0" },
     { name = "a2a-sdk", extras = ["http-server"], marker = "extra == 'dev'", specifier = ">=0.3.26,<1.0.0" },
     { name = "certifi", specifier = ">=2026.10.23" },
+    { name = "fastmcp", marker = "extra == 'dev'", specifier = ">=4.1.4" },
     { name = "google-adk", specifier = ">=2.4.0" },
+    { name = "google-adk", extras = ["mcp"], marker = "extra == 'dev'", specifier = ">=2.4.0" },
     { name = "google-auth", specifier = ">=2.61" },
     { name = "google-cloud-aiplatform", extras = ["adk", "agent-engines"], marker = "extra == 'dev'", specifier = ">=1.74.0" },
     { name = "httpx" },
