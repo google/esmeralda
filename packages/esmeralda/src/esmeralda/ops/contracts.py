@@ -93,7 +93,11 @@ def _agent_cards(root: Path) -> dict[str, Any]:
     return cards
 
 
-def _a2a_task_store_warnings(root: Path) -> list[str]:
+def _a2a_contract_warnings(root: Path) -> list[str]:
+    import yaml
+
+    from esmeralda.config import A2A_UNUSED_TELEMETRY_ENV_VARS
+
     agents_dir = root / "apps" / "agents"
     warnings: list[str] = []
     if not agents_dir.is_dir():
@@ -111,6 +115,19 @@ def _a2a_task_store_warnings(root: Path) -> list[str]:
                 f"{agent_yaml.parent.name}: framework: a2a with max_instances={max_inst} and no "
                 "a2a_task_store_builder (in-memory task store requires a single worker with max_instances: 1)"
             )
+        try:
+            parsed = yaml.safe_load(text) or {}
+        except yaml.YAMLError:
+            parsed = {}
+        env = parsed.get("env") if isinstance(parsed, dict) else None
+        if isinstance(env, dict):
+            unused = [var for var in A2A_UNUSED_TELEMETRY_ENV_VARS if var in env]
+            if unused:
+                warnings.append(
+                    f"{agent_yaml.parent.name}: framework: a2a sets {', '.join(unused)} in env "
+                    "(ADK-only Agent Runtime telemetry variables; remove them and rely on "
+                    "`esmeralda serve --otel-to-cloud`)"
+                )
     return warnings
 
 
@@ -131,7 +148,7 @@ def describe_contracts(root: Path, *, section_name: str = "all") -> dict[str, An
         "contract": _DEFAULT_AGENT_CARD_CONTRACT,
         "a2a_agents": _agent_cards(root),
     }
-    if a2a_warnings := _a2a_task_store_warnings(root):
+    if a2a_warnings := _a2a_contract_warnings(root):
         agent_card_info["warnings"] = a2a_warnings
 
     if section_name == "entrypoint":

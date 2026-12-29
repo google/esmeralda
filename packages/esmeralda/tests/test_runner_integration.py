@@ -54,11 +54,14 @@ class FakeLlm(BaseLlm):
 
 @pytest.fixture(scope="module")
 def exporter():
+    provider = trace.get_tracer_provider()
+    if not isinstance(provider, TracerProvider):
+        provider = TracerProvider()
+        trace.set_tracer_provider(provider)
     exporter = InMemorySpanExporter()
-    provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
-    trace.set_tracer_provider(provider)
-    return exporter
+    yield exporter
+    exporter.clear()
 
 
 def test_runner_carries_caller_context_and_emits_tokens(exporter, assert_valid_usage):

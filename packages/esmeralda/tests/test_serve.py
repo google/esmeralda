@@ -185,6 +185,7 @@ def test_enable_otel_to_cloud_enables_metrics_and_semconv_defaults(monkeypatch):
 
     seen_exporters = {}
     seen_setup = {}
+    instrument_calls = []
     fake_resource = Resource.create({"gcp.project_id": "test-proj"})
 
     monkeypatch.setattr(gcp_tel, "get_gcp_resource", lambda proj: fake_resource if proj == "test-proj" else None)
@@ -198,6 +199,7 @@ def test_enable_otel_to_cloud_enables_metrics_and_semconv_defaults(monkeypatch):
 
     monkeypatch.setattr(gcp_tel, "get_gcp_exporters", fake_get_gcp_exporters)
     monkeypatch.setattr(tel_setup, "maybe_set_otel_providers", fake_maybe_set_otel_providers)
+    monkeypatch.setattr(serve, "_setup_otel_instrumentation", lambda: instrument_calls.append(True))
 
     serve._enable_otel_to_cloud()
 
@@ -211,6 +213,307 @@ def test_enable_otel_to_cloud_enables_metrics_and_semconv_defaults(monkeypatch):
     }
     assert seen_setup["otel_hooks_to_setup"] == ["fake-hooks"]
     assert seen_setup["otel_resource"] == fake_resource
+    assert instrument_calls == [True]
+
+
+def test_setup_otel_instrumentation_enables_genai_and_agent_runtime_clients(monkeypatch):
+    import opentelemetry.instrumentation.google_genai as genai_mod
+    import opentelemetry.instrumentation.grpc as grpc_mod
+    import opentelemetry.instrumentation.httpx as httpx_mod
+
+    instrumented: list[str] = []
+
+    def make_fake(name: str, *, already: bool = False):
+        class _FakeInstrumentor:
+            is_instrumented_by_opentelemetry = already
+
+            def instrument(self):
+                instrumented.append(name)
+
+        return _FakeInstrumentor
+
+    monkeypatch.setattr(genai_mod, "GoogleGenAiSdkInstrumentor", make_fake("genai"))
+    monkeypatch.setattr(httpx_mod, "HTTPXClientInstrumentor", make_fake("httpx"))
+    monkeypatch.setattr(grpc_mod, "GrpcInstrumentorClient", make_fake("grpc"))
+
+    # Off Agent Runtime: only GenAI SDK instrumentation is enabled.
+    monkeypatch.delenv("GOOGLE_CLOUD_AGENT_ENGINE_ID", raising=False)
+    serve._setup_otel_instrumentation()
+    assert instrumented == ["genai"]
+
+    # On Agent Runtime: GenAI SDK, httpx, and gRPC client instrumentation are enabled.
+    instrumented.clear()
+    monkeypatch.setenv("GOOGLE_CLOUD_AGENT_ENGINE_ID", "engine-123")
+    serve._setup_otel_instrumentation()
+    assert instrumented == ["genai", "httpx", "grpc"]
+
+    # Idempotent: already-instrumented libraries are not re-instrumented.
+    instrumented.clear()
+    monkeypatch.setattr(genai_mod, "GoogleGenAiSdkInstrumentor", make_fake("genai", already=True))
+    monkeypatch.setattr(httpx_mod, "HTTPXClientInstrumentor", make_fake("httpx", already=True))
+    monkeypatch.setattr(grpc_mod, "GrpcInstrumentorClient", make_fake("grpc", already=True))
+    serve._setup_otel_instrumentation()
+    assert instrumented == []
+
+
+def test_a2a_server_warns_on_unused_adk_telemetry_env_vars(a2a_dir, caplog):
+    import logging
+
+    (a2a_dir / "agent.yaml").write_text(
+        textwrap.dedent(A2A_YAML).replace(
+            "  AGENT_NAME: fake_agent",
+            "  AGENT_NAME: fake_agent\n"
+            "  GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY: true\n"
+            "  USE_CUSTOM_TELEMETRY: false",
+        )
+    )
+    config = AgentConfig.load(a2a_dir)
+    with caplog.at_level(logging.WARNING, logger="esmeralda.serve"):
+        serve.a2a_server(config)
+    assert any(
+        "GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY" in rec.message and "USE_CUSTOM_TELEMETRY" in rec.message
+        for rec in caplog.records
+    )
+
+
+def _in_memory_tracer_provider():
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    provider = trace.get_tracer_provider()
+    if not isinstance(provider, TracerProvider):
+        provider = TracerProvider()
+        trace.set_tracer_provider(provider)
+    exporter = InMemorySpanExporter()
+    processor = SimpleSpanProcessor(exporter)
+    provider.add_span_processor(processor)
+    return provider, exporter, processor
+
+
+def _remove_span_processor(provider, processor) -> None:
+    multi = getattr(provider, "_active_span_processor", None)
+    if multi is not None and hasattr(multi, "_span_processors"):
+        with multi._lock:
+            multi._span_processors = tuple(p for p in multi._span_processors if p is not processor)
+
+
+def _send_a2a_message(asgi, *, headers: dict[str, str], metadata: dict | None = None):
+    payload = {
+        "message": {
+            "messageId": "msg-1",
+            "role": "ROLE_USER",
+            "content": [{"text": "hello"}],
+        },
+        "configuration": {"blocking": True},
+        "metadata": metadata or {},
+    }
+
+    async def _post():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi)) as client:
+            return await client.post(
+                "http://localhost:8080/api/a2a/v1/message:send",
+                json=payload,
+                headers=headers,
+            )
+
+    return asyncio.run(_post())
+
+
+def _assert_a2a_completed(response: httpx.Response) -> None:
+    assert response.status_code == 200, response.text
+    body = response.json()
+    task = body.get("task", body)
+    state = (task.get("status") or {}).get("state", "")
+    assert "COMPLETED" in str(state).upper(), body
+
+
+def test_a2a_server_records_message_send_spans_with_agent_engine_traceparent_and_span_link(a2a_dir, monkeypatch):
+    provider, exporter, processor = _in_memory_tracer_provider()
+    try:
+        monkeypatch.setenv("GOOGLE_CLOUD_AGENT_ENGINE_ID", "engine-42")
+        monkeypatch.setenv("USE_IN_MEMORY_SESSIONS", "1")
+        asgi = serve.a2a_server(AgentConfig.load(a2a_dir))
+
+        platform_trace_id = "00000000000000001111111111111111"
+        platform_span_id = "2222222222222222"
+        platform_tp = f"00-{platform_trace_id}-{platform_span_id}-00"  # unsampled platform header
+
+        ae_trace_id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        ae_span_id = "bbbbbbbbbbbbbbbb"
+        ae_tp = f"00-{ae_trace_id}-{ae_span_id}-01"  # sampled Agent Engine traceparent
+
+        orch_trace_id = "cccccccccccccccccccccccccccccccc"
+        orch_span_id = "dddddddddddddddd"
+        orch_tp = f"00-{orch_trace_id}-{orch_span_id}-01"
+
+        response = _send_a2a_message(
+            asgi,
+            headers={
+                "traceparent": platform_tp,
+                "Google-Agent-Engine-Traceparent": ae_tp,
+            },
+            metadata={
+                "caller_context": {"project_id": "cx-proj", "agent_name": "support_assistant"},
+                "traceparent": orch_tp,
+                "tracestate": "esmeralda=orch",
+            },
+        )
+        _assert_a2a_completed(response)
+
+        spans = exporter.get_finished_spans()
+        names = [s.name for s in spans]
+        assert "POST /api/a2a/v1/message:send" in names, names
+        assert any(name == "invocation" or name.startswith("invoke_agent") for name in names), names
+
+        # Every recorded span belongs to Google-Agent-Engine-Traceparent, not the unsampled platform traceparent.
+        assert all(format(s.context.trace_id, "032x") == ae_trace_id for s in spans), [
+            (s.name, format(s.context.trace_id, "032x")) for s in spans
+        ]
+
+        # Top server span carries supportID from TopSpanProcessor and parents from ae_span_id.
+        server_span = next(s for s in spans if s.name == "POST /api/a2a/v1/message:send")
+        assert server_span.parent is not None
+        assert format(server_span.parent.span_id, "016x") == ae_span_id
+        assert server_span.attributes.get("supportID") == platform_tp
+        assert server_span.attributes.get("http.response.status_code") == 200
+
+        # Only the top span gets supportID; ADK spans carry caller.* from BaggageSpanProcessor.
+        non_server = [s for s in spans if s is not server_span]
+        assert all("supportID" not in s.attributes for s in non_server)
+        assert any(
+            s.attributes.get("caller.project_id") == "cx-proj"
+            and s.attributes.get("caller.agent_name") == "support_assistant"
+            for s in non_server
+        )
+
+        # Because Agent Runtime re-rooted the trace (ae_trace_id != orch_trace_id), a span link connects back.
+        linked = [
+            (s.name, format(link.context.trace_id, "032x"), format(link.context.span_id, "016x"))
+            for s in spans
+            for link in s.links
+        ]
+        assert any(tid == orch_trace_id and sid == orch_span_id for _, tid, sid in linked), linked
+    finally:
+        exporter.clear()
+        _remove_span_processor(provider, processor)
+
+
+def test_a2a_server_records_spans_on_agent_runtime_with_only_unsampled_traceparent(a2a_dir, monkeypatch):
+    provider, exporter, processor = _in_memory_tracer_provider()
+    try:
+        monkeypatch.setenv("GOOGLE_CLOUD_AGENT_ENGINE_ID", "engine-42")
+        monkeypatch.setenv("USE_IN_MEMORY_SESSIONS", "1")
+        asgi = serve.a2a_server(AgentConfig.load(a2a_dir))
+
+        platform_trace_id = "00000000000000003333333333333333"
+        platform_tp = f"00-{platform_trace_id}-4444444444444444-00"
+
+        response = _send_a2a_message(asgi, headers={"traceparent": platform_tp})
+        _assert_a2a_completed(response)
+
+        spans = exporter.get_finished_spans()
+        names = [s.name for s in spans]
+        assert "POST /api/a2a/v1/message:send" in names, names
+        assert any(name == "invocation" or name.startswith("invoke_agent") for name in names), names
+        server_span = next(s for s in spans if s.name == "POST /api/a2a/v1/message:send")
+        assert format(server_span.context.trace_id, "032x") != platform_trace_id
+        assert server_span.attributes.get("supportID") == platform_tp
+    finally:
+        exporter.clear()
+        _remove_span_processor(provider, processor)
+
+
+def test_a2a_server_no_redundant_span_link_when_trace_id_matches(a2a_dir, monkeypatch):
+    provider, exporter, processor = _in_memory_tracer_provider()
+    try:
+        monkeypatch.delenv("GOOGLE_CLOUD_AGENT_ENGINE_ID", raising=False)
+        asgi = serve.a2a_server(AgentConfig.load(a2a_dir))
+
+        shared_trace_id = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        http_tp = f"00-{shared_trace_id}-1234567890abcdef-01"
+        meta_tp = f"00-{shared_trace_id}-fedcba0987654321-01"
+
+        response = _send_a2a_message(
+            asgi,
+            headers={"traceparent": http_tp},
+            metadata={"traceparent": meta_tp},
+        )
+        _assert_a2a_completed(response)
+
+        spans = exporter.get_finished_spans()
+        assert spans and all(format(s.context.trace_id, "032x") == shared_trace_id for s in spans)
+        assert not [link for s in spans for link in s.links]
+    finally:
+        exporter.clear()
+        _remove_span_processor(provider, processor)
+
+
+def test_a2a_server_force_flushes_tracer_and_logger_providers_off_event_loop(a2a_dir, monkeypatch, caplog):
+    import logging
+    import threading
+
+    from opentelemetry import _logs
+    from opentelemetry.sdk._logs import LoggerProvider
+
+    provider, exporter, processor = _in_memory_tracer_provider()
+    logger_provider = LoggerProvider()
+    monkeypatch.setattr(_logs, "get_logger_provider", lambda: logger_provider)
+
+    loop_thread_id: list[int] = []
+    tracer_flush_calls: list[tuple[int, bool]] = []
+    logger_flush_calls: list[int] = []
+    real_tracer_flush = provider.force_flush
+
+    def spy_tracer_flush(*args, **kwargs):
+        # The HTTP server span must already be ended before force_flush drains the batch queue.
+        server_ended = any(s.name == "POST /api/a2a/v1/message:send" for s in exporter.get_finished_spans())
+        tracer_flush_calls.append((threading.get_ident(), server_ended))
+        return real_tracer_flush(*args, **kwargs)
+
+    def spy_logger_flush(*args, **kwargs):
+        logger_flush_calls.append(threading.get_ident())
+        return True
+
+    monkeypatch.setattr(provider, "force_flush", spy_tracer_flush)
+    monkeypatch.setattr(logger_provider, "force_flush", spy_logger_flush)
+
+    try:
+        asgi = serve.a2a_server(AgentConfig.load(a2a_dir))
+
+        async def _run_on_loop():
+            loop_thread_id.append(threading.get_ident())
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=asgi)) as client:
+                return await client.post(
+                    "http://localhost:8080/api/a2a/v1/message:send",
+                    json={
+                        "message": {"messageId": "m-flush", "role": "ROLE_USER", "content": [{"text": "hi"}]},
+                        "configuration": {"blocking": True},
+                    },
+                )
+
+        resp = asyncio.run(_run_on_loop())
+        assert resp.status_code == 200
+        assert len(tracer_flush_calls) == 1
+        assert len(logger_flush_calls) == 1
+        assert tracer_flush_calls[0][0] != loop_thread_id[0], "tracer force_flush must run off the event loop"
+        assert logger_flush_calls[0] != loop_thread_id[0], "logger force_flush must run off the event loop"
+        assert tracer_flush_calls[0][1] is True, "server span must end before force_flush runs"
+
+        # A failing flush must never break the A2A response.
+        def failing_flush(*args, **kwargs):
+            raise RuntimeError("transient telemetry network error")
+
+        monkeypatch.setattr(provider, "force_flush", failing_flush)
+        with caplog.at_level(logging.WARNING, logger="esmeralda.serve"):
+            resp_err = asyncio.run(_run_on_loop())
+        assert resp_err.status_code == 200
+        assert any("force_flush failed" in rec.message for rec in caplog.records)
+    finally:
+        exporter.clear()
+        _remove_span_processor(provider, processor)
+        logger_provider.shutdown()
 
 
 def test_a2a_server_installs_request_metrics_middleware(a2a_dir, monkeypatch):

@@ -332,6 +332,33 @@ def test_mcp_toolset(minted):
     assert toolset.tool_name_prefix == "dms"
 
 
+def test_mcp_headers_inject_traceparent_and_tracestate(minted):
+    from opentelemetry import context as otel_context
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+
+    assert "traceparent" not in mcp.headers_for("http://localhost:8003/mcp")
+
+    provider = TracerProvider()
+    tracer = provider.get_tracer("test-mcp")
+    parent = TraceContextTextMapPropagator().extract(
+        {
+            "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+            "tracestate": "rojo=00f067aa0ba902b7",
+        }
+    )
+    tok = otel_context.attach(parent)
+    try:
+        with tracer.start_as_current_span("execute_tool") as span:
+            sc = span.get_span_context()
+            headers = mcp.headers_for("https://orders.esmeralda.internal/mcp")
+            assert headers["traceparent"] == f"00-{sc.trace_id:032x}-{sc.span_id:016x}-01"
+            assert headers["tracestate"] == "rojo=00f067aa0ba902b7"
+    finally:
+        otel_context.detach(tok)
+        provider.shutdown()
+
+
 # ---- a2a ------------------------------------------------------------------------------------
 
 
@@ -358,6 +385,49 @@ def test_a2a_auth_hook(minted):
     local = httpx.Request("POST", "http://localhost:8081/v1/message:send")
     asyncio.run(a2a._auth_hook("http://localhost:8081", None)(local))
     assert "Authorization" not in local.headers
+
+
+def test_a2a_auth_hook_and_request_metadata_propagate_trace_context(minted):
+    from opentelemetry import context as otel_context
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+
+    provider = TracerProvider()
+    tracer = provider.get_tracer("test-a2a")
+    parent = TraceContextTextMapPropagator().extract(
+        {
+            "traceparent": "00-11112222333344445555666677778888-1122334455667788-01",
+            "tracestate": "congo=t61rcWkgMzE",
+        }
+    )
+    tok = otel_context.attach(parent)
+    try:
+        with tracer.start_as_current_span("invoke_agent") as span:
+            sc = span.get_span_context()
+            expected_tp = f"00-{sc.trace_id:032x}-{sc.span_id:016x}-01"
+
+            req = httpx.Request("POST", "https://specialist.esmeralda.internal/v1/message:send")
+            asyncio.run(a2a._auth_hook("https://specialist.esmeralda.internal", None)(req))
+            assert req.headers["traceparent"] == expected_tp
+            assert req.headers["tracestate"] == "congo=t61rcWkgMzE"
+
+            # Preserves traceparent already injected by httpx client instrumentation.
+            preset = "00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01"
+            req_preset = httpx.Request(
+                "POST",
+                "https://specialist.esmeralda.internal/v1/message:send",
+                headers={"traceparent": preset},
+            )
+            asyncio.run(a2a._auth_hook("https://specialist.esmeralda.internal", None)(req_preset))
+            assert req_preset.headers["traceparent"] == preset
+
+            ic = SimpleNamespace(session=SimpleNamespace(state={}), run_config=None)
+            meta = a2a.request_metadata(ic)
+            assert meta["traceparent"] == expected_tp
+            assert meta["tracestate"] == "congo=t61rcWkgMzE"
+    finally:
+        otel_context.detach(tok)
+        provider.shutdown()
 
 
 def test_a2a_auth_hook_sends_access_token_to_listed_hosts(minted, minted_access, monkeypatch):

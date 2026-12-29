@@ -113,7 +113,7 @@ Plugin name: `esmeralda_telemetry`. Callbacks:
 
 | Callback | Behavior |
 |---|---|
-| `before_run_callback` | Runs `finalize`. Reads the caller context (`context.from_invocation`) and, if present, attaches it as baggage for the run. Starts the invocation's latency clock and token roll-up |
+| `before_run_callback` | Runs `finalize`. Reads the caller context (`context.from_invocation`) and, if present, attaches it as baggage for the run. If A2A metadata carries a caller W3C `traceparent` with a different `trace_id` (for example after Agent Runtime re-roots the trace), adds a span link to it on the active invocation span. Starts the invocation's latency clock and token roll-up |
 | `after_run_callback` | Emits `agent.invocation` (latency, token roll-up, `status=error` if a model call failed) and detaches the baggage of that invocation |
 | `before_tool_callback` | Records the tool start time |
 | `after_tool_callback` | Emits `tool.call` with `status=ok` (and legacy `mcp_tool_execution` with `status=SUCCESS`) |
@@ -188,6 +188,8 @@ A frozen dataclass.
 | `user_token(ctx)` | The end user's token for the invocation, or `None`. `ctx` is an invocation context or a callback, tool or readonly context. Reads `temp:<USER_AUTH_ID>` session state first, then `run_config.custom_metadata["a2a_metadata"]["user_auth_token"]`. A secret: forward it only through `esmeralda.user_credential`, never log it |
 | `user_token_state_key()` | `temp:<USER_AUTH_ID>` (default `temp:user_auth_token`) |
 | `from_invocation(invocation_context)` | Returns a `CallerContext`, or `None`. Reads the session state key `temp:caller_context` first, then `run_config.custom_metadata["a2a_metadata"]["caller_context"]` |
+| `caller_trace_context(invocation_context)` | Reads W3C `traceparent` / `tracestate` from `run_config.custom_metadata["a2a_metadata"]`, or `{}` |
+| `caller_span_context(invocation_context)` | Extracts a validated remote OpenTelemetry `SpanContext` from `caller_trace_context(invocation_context)`, or `None` |
 | `attach_baggage(caller) -> token` | Sets the baggage entries `caller.project_id` and `caller.agent_name` in the current context |
 | `detach_baggage(token) -> None` | Restores the previous context. Skipped if the run was closed from another asyncio task |
 
@@ -198,6 +200,8 @@ A frozen dataclass.
 | `CALLER_CONTEXT_KEY` | `caller_context` |
 | `STATE_KEY` | `temp:caller_context` |
 | `A2A_METADATA_KEY` | `a2a_metadata` |
+| `TRACEPARENT_KEY` | `traceparent` |
+| `TRACESTATE_KEY` | `tracestate` |
 | `BAGGAGE_PROJECT_ID` | `caller.project_id` |
 | `BAGGAGE_AGENT_NAME` | `caller.agent_name` |
 
@@ -223,7 +227,7 @@ A frozen dataclass.
 | Name | Description |
 |---|---|
 | `toolset(url, *, prefix, api_key=None, auth_provider=None, timeout=30.0, sse_read_timeout=300.0, token=None, **kwargs)` | An ADK `McpToolset` (streamable HTTP) for the server at `url`. Tool names get `<prefix>_`. `token` (`"id"` or `"access"`) overrides `auth.token_kind(url)`. Extra `kwargs` go to `McpToolset` (for example `tool_filter`) |
-| `headers_for(url, ctx=None, *, api_key=None, token=None, auth_provider=None)` | The headers of one request: `Accept`, `Content-Type`, `X-API-Key` (`api_key`, else `AGENT_NAME`), `Authorization: Bearer <token>` (kind from `token`, else `auth.token_kind(url)`; not for local URLs; skipped with a logged error if no token can be minted), the user credential header (`user_credential.outgoing_headers`: only when `url`'s host is listed in `ESMERALDA_USER_CREDENTIAL_TARGETS`, in its configured header, default `X-User-Token`, with the value from `auth_manager.resolve_user_token(ctx, auth_provider=...)`), and `X-Agent-Spiffe-Id` (when `auth_manager.spiffe_id()` is present) |
+| `headers_for(url, ctx=None, *, api_key=None, token=None, auth_provider=None)` | The headers of one request: `Accept`, `Content-Type`, `X-API-Key` (`api_key`, else `AGENT_NAME`), `Authorization: Bearer <token>` (kind from `token`, else `auth.token_kind(url)`; not for local URLs; skipped with a logged error if no token can be minted), the user credential header (`user_credential.outgoing_headers`: only when `url`'s host is listed in `ESMERALDA_USER_CREDENTIAL_TARGETS`, in its configured header, default `X-User-Token`, with the value from `auth_manager.resolve_user_token(ctx, auth_provider=...)`), `X-Agent-Spiffe-Id` (when `auth_manager.spiffe_id()` is present), and W3C `traceparent` / `tracestate` of the active span (`models.trace_headers()`) |
 
 ## `esmeralda.auth_manager`
 
@@ -277,8 +281,8 @@ The catalog caller guard: it maps the platform-verified caller to a catalog call
 
 | Name | Description |
 |---|---|
-| `remote_agent(name, *, url, description="", api_key=None, timeout=60.0, token=None)` | An ADK `RemoteA2aAgent` for the agent at `url`. Card from `<url>/v1/card`, with every RPC address pinned to `url` before ADK's checks. Every request gets a bearer token for `url` (kind from `token`, else `auth.token_kind(url)`; not for local URLs) and `X-API-Key` |
-| `request_metadata(invocation_context, a2a_message=None, *, url=None)` | The A2A request metadata: `caller_context`, plus `user_auth_token` when the invocation has one and `url`'s host is listed in `ESMERALDA_USER_CREDENTIAL_TARGETS` (never without `url`) |
+| `remote_agent(name, *, url, description="", api_key=None, timeout=60.0, token=None)` | An ADK `RemoteA2aAgent` for the agent at `url`. Card from `<url>/v1/card`, with every RPC address pinned to `url` before ADK's checks. Every request gets a bearer token for `url` (kind from `token`, else `auth.token_kind(url)`; not for local URLs), `X-API-Key`, and active W3C `traceparent` / `tracestate` (via `setdefault`, preserving any header set by `HTTPXClientInstrumentor`) |
+| `request_metadata(invocation_context, a2a_message=None, *, url=None)` | The A2A request metadata: `caller_context`, active W3C `traceparent` / `tracestate` (for callee span linking when Agent Runtime re-roots HTTP traces), plus `user_auth_token` when the invocation has one and `url`'s host is listed in `ESMERALDA_USER_CREDENTIAL_TARGETS` (never without `url`) |
 | `request_metadata_for(url)` | `request_metadata` bound to `url`; usable as `a2a_request_meta_provider` (`remote_agent` uses it) |
 | `request_converter(request, part_converter=None)` | ADK's A2A request converter, with `user_auth_token` moved from the request metadata (which ADK copies into every stored event) into `temp:<USER_AUTH_ID>` state. `esmeralda serve` uses it (`A2aAgentExecutorConfig(request_converter=...)`) |
 
@@ -409,7 +413,7 @@ esmeralda serve [--agent-dir DIR] [--host HOST] [--port PORT] [--local | --local
 | `--local` | off | Apply `local_env` (workstation runs). Without it, only `env` is applied, as defaults |
 | `--local-mcp` | off | `--local`, plus the local MCP servers up while the agent serves: starts the servers whose `localhost:<port>` URLs are in `local_env` (as `query --local-mcp`), and stops them when the server stops, also on Ctrl+C. Servers already running are reused and left running. Exit code `1` if a server doesn't start |
 | `--web` | off | ADK dev UI (`adk web`) instead of the API server. ADK agents only |
-| `--otel-to-cloud` | off | Export traces and logs to Google Cloud (`--otel_to_cloud` for ADK; the GCP exporters for A2A) |
+| `--otel-to-cloud` | off | Export traces, logs, and metrics to Google Cloud (`--otel_to_cloud` for ADK; for A2A, GCP exporters, GenAI/httpx/gRPC instrumentation, `Google-Agent-Engine-Traceparent` context propagation + `TopSpanProcessor`, and per-request off-loop flush) |
 
 ADK agents: replaces itself with `adk api_server <dir> --host --port --no-reload --gemini_enterprise_app_name agent [--otel_to_cloud]` (with `--local-mcp`, runs it as a child process instead, so the MCP servers can be stopped afterwards). A2A agents: runs uvicorn with `esmeralda.serve.a2a_server(config)`. Exit code `2` for a usage or configuration error.
 
@@ -544,7 +548,7 @@ The functions behind the operational CLI subcommands and `esmeralda mcp`, usable
 |---|---|
 | `serve(config, *, host="0.0.0.0", port=None, local=False, web=False, otel_to_cloud=False)` | Serves the agent, as the CLI does |
 | `adk_command(config, *, host, port, web=False, otel_to_cloud=False)` | The `adk` command line for an ADK agent |
-| `a2a_server(config, *, otel_to_cloud=False)` | The FastAPI app for an A2A agent: the package's `app` behind the A2A REST transport, mounted at `/`, `/a2a` and `/api/a2a`. Uses the package's `a2a_task_store_builder` if it has one, else `InMemoryTaskStore` (warns if `resources.max_instances > 1` without a custom builder) |
+| `a2a_server(config, *, otel_to_cloud=False)` | The FastAPI app for an A2A agent: the package's `app` behind the A2A REST transport, mounted at `/`, `/a2a` and `/api/a2a`. Uses the package's `a2a_task_store_builder` if it has one, else `InMemoryTaskStore` (warns if `resources.max_instances > 1` without a custom builder, or if ADK-only `GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY` / `USE_CUSTOM_TELEMETRY` env vars are set). Propagates incoming trace context via ADK's `get_propagated_context` (`Google-Agent-Engine-Traceparent`) with `TopSpanProcessor`, force-flushes tracer and logger providers off the event loop per request, and with `otel_to_cloud=True` enables GCP exporters, GenAI SDK / httpx / gRPC instrumentation, and request-driven metrics |
 | `agent_card(config)` | The A2A `AgentCard` from `agent.yaml` `agent_card`. `A2A_AGENT_URL` overrides `url`; missing fields get defaults |
 | `session_service()` | `VertexAiSessionService` when `GOOGLE_CLOUD_AGENT_ENGINE_ID` is set and `USE_IN_MEMORY_SESSIONS` isn't `1`; else `InMemorySessionService` |
 | `install_caller_guard(server) -> bool` | Adds `attribution.CallerGuard` when `ESMERALDA_CALLER_ALLOWLIST` is set, except on Agent Runtime (the container never sees the caller's credential; the Agent Gateway record attributes those calls). Called by `a2a_server` |

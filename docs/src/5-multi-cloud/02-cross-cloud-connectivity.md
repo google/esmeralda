@@ -87,7 +87,7 @@ Because both are plain HTTPS with JSON payloads, an agent written in LangGraph o
 
 Two supporting standards keep the conversation observable and governable across the boundary:
 
-* **W3C Trace Context (`traceparent`)** travels on every A2A and MCP request through standard OpenTelemetry HTTP instrumentation, so a request that starts on another cloud and ends in an Esmeralda MCP server shares one `trace_id`. That id is also the join key for usage records ([5.3](./03-unified-observability-and-chargeback.md)).
+* **W3C Trace Context (`traceparent` / `tracestate`)** is sent on every outbound A2A request (in both HTTP headers and A2A message metadata via `esmeralda.a2a`) and on every outbound MCP request (injected per call by `esmeralda.mcp.headers_for()`, because MCP SDK 2.x uses `httpx2` rather than auto-instrumented `httpx` 1.x). Off Agent Runtime (or whenever the edge forwards `traceparent` unchanged), caller and callee share one `trace_id`; across the Agent Runtime A2A edge, where the platform may re-root the incoming HTTP trace (`Google-Agent-Engine-Traceparent`), the A2A callee adds a **span link** to the caller's W3C trace context from A2A metadata so a query can still be followed across agents, while downstream MCP servers continue the specialist's `trace_id`. That `trace_id` is also the join key for usage records ([5.3](./03-unified-observability-and-chargeback.md)).
 * **Agent cards and tool specifications** registered in the Agent Registry make remote agents and tools discoverable and governable, just like local ones.
 
 > [!TIP]

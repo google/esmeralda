@@ -20,6 +20,8 @@ request carries an access token or ID token for the host, see ``esmeralda.auth.t
 carries A2A metadata with:
 
 * ``caller_context``: this agent's identity, for the callee's telemetry;
+* ``traceparent`` (and ``tracestate`` when present): the active W3C trace context, so the callee
+  can link its span back to this caller even when Agent Runtime re-roots HTTP trace headers;
 * ``user_auth_token``: the end user's token, when the invocation has one **and** the target's host
   is listed in ``$ESMERALDA_USER_CREDENTIAL_TARGETS`` (see ``esmeralda.user_credential``). It is
   the invocation's own token: a token brokered by Auth Manager is scoped to this agent's tools,
@@ -37,7 +39,7 @@ import logging
 import os
 from typing import Any
 
-from esmeralda import auth, context, user_credential
+from esmeralda import auth, context, models, user_credential
 
 logger = logging.getLogger(__name__)
 
@@ -47,9 +49,12 @@ API_KEY_HEADER = "X-API-Key"
 def request_metadata(invocation_context: Any, a2a_message: Any = None, *, url: str | None = None) -> dict[str, Any]:
     """A2A request metadata for a call to ``url`` made during ``invocation_context``.
 
-    The user's token is added only when ``url``'s host accepts it; without ``url`` it never is.
+    Always carries ``caller_context`` plus the active W3C ``traceparent`` / ``tracestate`` when
+    inside a span. The user's token is added only when ``url``'s host accepts it; without ``url``
+    it never is.
     """
     metadata: dict[str, Any] = context.outgoing_metadata()
+    metadata.update(models.trace_headers())
     if url is not None and user_credential.accepts(url):
         token = context.user_token(invocation_context)
         if token:
@@ -102,6 +107,8 @@ def _auth_hook(url: str, api_key: str | None, token: str | None = None):
         request.headers[API_KEY_HEADER] = api_key or os.environ.get("AGENT_NAME") or "esmeralda-agent"
         if authenticated:
             request.headers["Authorization"] = f"Bearer {await auth.bearer_token_async(url, token)}"
+        for key, value in models.trace_headers().items():
+            request.headers.setdefault(key, value)
 
     return add_headers
 

@@ -35,6 +35,10 @@ from typing import Any
 
 ADK = "google-adk"
 A2A = "a2a"
+A2A_UNUSED_TELEMETRY_ENV_VARS = (
+    "GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY",
+    "USE_CUSTOM_TELEMETRY",
+)
 
 
 @dataclass(frozen=True)
