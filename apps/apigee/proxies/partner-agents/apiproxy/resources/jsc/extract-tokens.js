@@ -5,12 +5,16 @@
  *
  * Extracts LLM token usage and model name across three dialects:
  *   1. ADK :streamQuery / A2A message/stream (usage_metadata.prompt_token_count, etc.)
+ *      Sums across multiple agent turns in NDJSON or SSE streams (each ADK turn emits its own
+ *      non-cumulative usage_metadata block).
  *   2. Vertex AI Gemini (usageMetadata.promptTokenCount, etc.)
  *   3. Anthropic Messages API (message_start + message_delta)
  * Also supports non-streaming JSON responses when invoked on response.content.
  */
 (function () {
-  var raw = context.getVariable('response.event.current.content');
+  var eventRaw = context.getVariable('response.event.current.content');
+  var isEventStream = Boolean(eventRaw);
+  var raw = eventRaw;
   var contentType = String(context.getVariable('response.header.Content-Type') || '');
   if (!raw && contentType.toLowerCase().indexOf('text/event-stream') === -1) {
     raw = context.getVariable('response.content');
@@ -19,6 +23,23 @@
   context.setVariable('isFinal', false);
   if (!raw) {
     return;
+  }
+
+  function toIntVar(val) {
+    var rounded = Math.round(Number(val));
+    if (typeof java !== 'undefined' && java.lang && java.lang.Integer) {
+      return java.lang.Integer.valueOf(rounded);
+    }
+    return rounded;
+  }
+
+  function numVar(name) {
+    var v = context.getVariable(name);
+    if (v == null || v === '') {
+      return 0;
+    }
+    var n = Number(v);
+    return isFinite(n) ? n : 0;
   }
 
   function parsePayloadStrings(input) {
@@ -128,6 +149,13 @@
 
   try {
     var payloads = parsePayloadStrings(raw);
+    // For buffered response.content (NDJSON / JSON), start fresh so EV-ExtractTokenCount is never
+    // added twice. For SSE EventFlow (one invocation per event), carry totals across events.
+    var adkPromptAcc = isEventStream ? numVar('adk.acc.promptTokenCount') : 0;
+    var adkCandAcc = isEventStream ? numVar('adk.acc.candidatesTokenCount') : 0;
+    var adkThoughtsAcc = isEventStream ? numVar('adk.acc.thoughtsTokenCount') : 0;
+    var adkCachedAcc = isEventStream ? numVar('adk.acc.cachedTokenCount') : 0;
+
     for (var idx = 0; idx < payloads.length; idx++) {
       var p = JSON.parse(payloads[idx]);
       var detectedModel = findModel(p);
@@ -143,45 +171,73 @@
       var adkUsage = findAdkUsageMetadata(p);
       var geminiUsage = p.usageMetadata || (p.result && p.result.usageMetadata);
 
-      // Cached (subset of input) and thinking (reported apart from candidates) token counts.
-      var detail = adkUsage || geminiUsage;
-      if (detail) {
-        var cachedTok =
-          detail.cached_content_token_count != null
-            ? detail.cached_content_token_count
-            : detail.cachedContentTokenCount;
-        var thoughtsTok =
-          detail.thoughts_token_count != null ? detail.thoughts_token_count : detail.thoughtsTokenCount;
-        if (cachedTok != null) {
-          context.setVariable('llm.cachedTokenCount', Number(cachedTok));
-        }
-        if (thoughtsTok != null) {
-          context.setVariable('llm.thoughtsTokenCount', Number(thoughtsTok));
-        }
-      }
-
       if (adkUsage) {
-        if (adkUsage.prompt_token_count != null || adkUsage.input_tokens != null) {
-          inTok = Number(
-            adkUsage.prompt_token_count != null ? adkUsage.prompt_token_count : adkUsage.input_tokens
-          );
+        var turnPrompt =
+          adkUsage.prompt_token_count != null
+            ? Number(adkUsage.prompt_token_count)
+            : adkUsage.input_tokens != null
+              ? Number(adkUsage.input_tokens)
+              : null;
+        var turnCand =
+          adkUsage.candidates_token_count != null
+            ? Number(adkUsage.candidates_token_count)
+            : adkUsage.output_tokens != null
+              ? Number(adkUsage.output_tokens)
+              : null;
+        var turnCached =
+          adkUsage.cached_content_token_count != null
+            ? Number(adkUsage.cached_content_token_count)
+            : adkUsage.cachedContentTokenCount != null
+              ? Number(adkUsage.cachedContentTokenCount)
+              : null;
+        var turnThoughts =
+          adkUsage.thoughts_token_count != null
+            ? Number(adkUsage.thoughts_token_count)
+            : adkUsage.thoughtsTokenCount != null
+              ? Number(adkUsage.thoughtsTokenCount)
+              : null;
+
+        if (turnCached != null) {
+          adkCachedAcc += turnCached;
+          context.setVariable('llm.cachedTokenCount', toIntVar(adkCachedAcc));
+          if (isEventStream) {
+            context.setVariable('adk.acc.cachedTokenCount', adkCachedAcc);
+          }
         }
-        if (adkUsage.candidates_token_count != null || adkUsage.output_tokens != null) {
-          outTok = Number(
-            adkUsage.candidates_token_count != null
-              ? adkUsage.candidates_token_count
-              : adkUsage.output_tokens
-          );
+        if (turnThoughts != null) {
+          adkThoughtsAcc += turnThoughts;
+          context.setVariable('llm.thoughtsTokenCount', toIntVar(adkThoughtsAcc));
+          if (isEventStream) {
+            context.setVariable('adk.acc.thoughtsTokenCount', adkThoughtsAcc);
+          }
         }
-        if (inTok != null || outTok != null) {
-          var promptVal = inTok != null ? inTok : 0;
-          var candVal = outTok != null ? outTok : 0;
-          totalTok = promptVal + candVal;
-          inTok = promptVal;
-          outTok = candVal;
+        if (turnPrompt != null || turnCand != null) {
+          adkPromptAcc += turnPrompt != null ? turnPrompt : 0;
+          adkCandAcc += turnCand != null ? turnCand : 0;
+          inTok = adkPromptAcc;
+          outTok = adkCandAcc;
+          totalTok = adkPromptAcc + adkCandAcc;
+          if (isEventStream) {
+            context.setVariable('adk.acc.promptTokenCount', adkPromptAcc);
+            context.setVariable('adk.acc.candidatesTokenCount', adkCandAcc);
+          }
           fin = true;
         }
       } else if (geminiUsage) {
+        var cachedTok =
+          geminiUsage.cached_content_token_count != null
+            ? geminiUsage.cached_content_token_count
+            : geminiUsage.cachedContentTokenCount;
+        var thoughtsTok =
+          geminiUsage.thoughts_token_count != null
+            ? geminiUsage.thoughts_token_count
+            : geminiUsage.thoughtsTokenCount;
+        if (cachedTok != null) {
+          context.setVariable('llm.cachedTokenCount', toIntVar(cachedTok));
+        }
+        if (thoughtsTok != null) {
+          context.setVariable('llm.thoughtsTokenCount', toIntVar(thoughtsTok));
+        }
         if (geminiUsage.promptTokenCount != null) {
           inTok = Number(geminiUsage.promptTokenCount);
         }
@@ -218,14 +274,6 @@
         inTok = Number(savedIn != null ? savedIn : 0);
         totalTok = inTok + outTok;
         fin = true;
-      }
-
-      function toIntVar(val) {
-        var rounded = Math.round(Number(val));
-        if (typeof java !== 'undefined' && java.lang && java.lang.Integer) {
-          return java.lang.Integer.valueOf(rounded);
-        }
-        return rounded;
       }
 
       if (inTok != null) {

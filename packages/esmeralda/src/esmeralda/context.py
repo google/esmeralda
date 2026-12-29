@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -41,6 +42,10 @@ logger = logging.getLogger(__name__)
 CALLER_CONTEXT_KEY = "caller_context"
 STATE_KEY = f"temp:{CALLER_CONTEXT_KEY}"
 A2A_METADATA_KEY = "a2a_metadata"
+TRACEPARENT_KEY = "traceparent"
+TRACESTATE_KEY = "tracestate"
+
+_TRACEPARENT_RE = re.compile(r"^[0-9a-f]{2}-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$")
 
 BAGGAGE_PROJECT_ID = "caller.project_id"
 BAGGAGE_AGENT_NAME = "caller.agent_name"
@@ -101,6 +106,43 @@ def from_invocation(invocation_context: Any) -> CallerContext | None:
         if isinstance(a2a_metadata, Mapping):
             return CallerContext.from_mapping(a2a_metadata.get(CALLER_CONTEXT_KEY))
     return None
+
+
+def trace_context_from_invocation(invocation_context: Any) -> dict[str, str]:
+    """Reads validated W3C ``traceparent``/``tracestate`` carried in A2A metadata, if present.
+
+    Agent Runtime's A2A frontend replaces the HTTP ``traceparent`` header with its own 64-bit
+    trace id; propagating ``traceparent`` inside ``a2a_metadata`` keeps delegated sub-agents on
+    the caller's distributed trace.
+    """
+    run_config = getattr(invocation_context, "run_config", None)
+    custom_metadata = getattr(run_config, "custom_metadata", None)
+    if not isinstance(custom_metadata, Mapping):
+        return {}
+    a2a_metadata = custom_metadata.get(A2A_METADATA_KEY)
+    if not isinstance(a2a_metadata, Mapping):
+        return {}
+    raw_tp = a2a_metadata.get(TRACEPARENT_KEY)
+    if not isinstance(raw_tp, str):
+        return {}
+    tp = raw_tp.strip().lower()
+    match = _TRACEPARENT_RE.fullmatch(tp)
+    if not match or set(match.group(1)) == {"0"} or set(match.group(2)) == {"0"}:
+        return {}
+    carrier = {TRACEPARENT_KEY: tp}
+    raw_ts = a2a_metadata.get(TRACESTATE_KEY)
+    if isinstance(raw_ts, str) and raw_ts.strip():
+        carrier[TRACESTATE_KEY] = raw_ts.strip()[:512]
+    return carrier
+
+
+def attach_trace_context(carrier: Mapping[str, str]) -> object | None:
+    """Attaches a W3C trace context carrier to OpenTelemetry; returns a detach token (or None)."""
+    if not carrier or TRACEPARENT_KEY not in carrier:
+        return None
+    from opentelemetry import context, propagate
+
+    return context.attach(propagate.extract(dict(carrier)))
 
 
 def attach_baggage(caller: CallerContext) -> object:

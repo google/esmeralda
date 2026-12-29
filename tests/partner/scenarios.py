@@ -143,6 +143,17 @@ def _orchestrator(
     )
 
 
+# ~2.6k prompt tokens per call (plus system prompt -> ~3.4k tokens/call) so Probe 5 reliably
+# exhausts the standard 50,000-token/hour product quota within 25 single-turn calls.
+QUOTA_PROBE_MESSAGE = (
+    "Quota exhaustion probe {request_id}. Reply with only the single word OK and do not call any tools.\n\n"
+    + " ".join(
+        f"Record {i:03d}: Garimpo vintage catalog archival note verifying partner token metering budget."
+        for i in range(1, 181)
+    )
+)
+
+
 def _mcp_rpc(method: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     rpc: Dict[str, Any] = {"jsonrpc": "2.0", "id": 1, "method": method}
     if params is not None:
@@ -281,7 +292,7 @@ SCENARIOS: Tuple[Scenario, ...] = (
         path=STREAM_PATH,
         expect=frozenset({429}),
         headers=JSON,
-        body={"class_method": "async_stream_query", "input": {"message": "Quota probe", "user_id": "{user_id}"}},
+        body={"class_method": "async_stream_query", "input": {"message": QUOTA_PROBE_MESSAGE, "user_id": "{user_id}"}},
         destructive=True,
         weight=1,
         timeout=60.0,

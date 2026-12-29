@@ -360,6 +360,28 @@ def test_a2a_auth_hook(minted):
     assert "Authorization" not in local.headers
 
 
+def test_a2a_auth_hook_propagates_traceparent(minted):
+    from opentelemetry.sdk.trace import TracerProvider
+
+    provider = TracerProvider()
+    tracer = provider.get_tracer("test-a2a")
+    with tracer.start_as_current_span("orchestrator") as span:
+        expected_trace = format(span.get_span_context().trace_id, "032x")
+        req = httpx.Request("POST", "https://specialist.esmeralda.internal/v1/message:send")
+        asyncio.run(a2a._auth_hook("https://specialist.esmeralda.internal", None)(req))
+        assert req.headers["traceparent"].startswith(f"00-{expected_trace}-")
+
+        preset = "00-11111111111111111111111111111111-2222222222222222-01"
+        req_preset = httpx.Request(
+            "POST", "https://specialist.esmeralda.internal/v1/message:send", headers={"traceparent": preset}
+        )
+        asyncio.run(a2a._auth_hook("https://specialist.esmeralda.internal", None)(req_preset))
+        assert req_preset.headers["traceparent"] == preset
+        meta = a2a.request_metadata(SimpleNamespace(session=SimpleNamespace(state={}), run_config=None))
+        assert meta["traceparent"].startswith(f"00-{expected_trace}-")
+    provider.shutdown()
+
+
 def test_a2a_auth_hook_sends_access_token_to_listed_hosts(minted, minted_access, monkeypatch):
     monkeypatch.setenv("ACCESS_TOKEN_HOSTS", "specialist.esmeralda.internal")
     request = httpx.Request("POST", "https://specialist.esmeralda.internal/v1/message:send")

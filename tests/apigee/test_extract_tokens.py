@@ -249,3 +249,121 @@ def test_ndjson_stream_query_response() -> None:
     assert state["llm.candidatesTokenCount"] == 25
     assert state["llm.totalTokenCount"] == 328
 
+
+def test_ndjson_multi_turn_stream_query_sums_tokens_and_thoughts() -> None:
+    """Multi-turn ADK :streamQuery NDJSON sums prompt, candidates, and thoughts across all turns."""
+    ndjson_body = "\n".join(
+        [
+            json.dumps(
+                {
+                    "author": "support_assistant",
+                    "model_version": "gemini-3.7-flash",
+                    "usage_metadata": {
+                        "prompt_token_count": 779,
+                        "candidates_token_count": 27,
+                        "thoughts_token_count": 78,
+                        "total_token_count": 884,
+                    },
+                }
+            ),
+            json.dumps({"author": "support_assistant", "content": {"parts": [{"functionResponse": {"name": "kb"}}]}}),
+            json.dumps(
+                {
+                    "author": "support_assistant",
+                    "model_version": "gemini-3.7-flash",
+                    "usage_metadata": {
+                        "prompt_token_count": 1096,
+                        "candidates_token_count": 22,
+                        "thoughts_token_count": 16,
+                        "total_token_count": 1134,
+                    },
+                }
+            ),
+            json.dumps({"author": "support_assistant", "content": {"parts": [{"functionResponse": {"name": "kb"}}]}}),
+            json.dumps(
+                {
+                    "author": "support_assistant",
+                    "model_version": "gemini-3.7-flash",
+                    "usage_metadata": {
+                        "prompt_token_count": 1791,
+                        "candidates_token_count": 158,
+                        "thoughts_token_count": 18,
+                        "total_token_count": 1967,
+                    },
+                }
+            ),
+        ]
+    )
+    state = _run_apigee_js(
+        EXTRACT_TOKENS_JS,
+        {
+            "response.header.Content-Type": "application/json",
+            "response.content": ndjson_body,
+            # Simulates EV-ExtractTokenCount pre-populating values before JS-extract-tokens runs:
+            "llm.promptTokenCount": 779,
+            "llm.candidatesTokenCount": 27,
+            "llm.totalTokenCount": 806,
+        },
+    )
+    assert state["isFinal"] is True
+    assert state["llm.model"] == "gemini-3.7-flash"
+    assert state["llm.promptTokenCount"] == 3666
+    assert state["llm.candidatesTokenCount"] == 207
+    assert state["llm.thoughtsTokenCount"] == 112
+    assert state["llm.totalTokenCount"] == 3873
+
+
+def test_adk_multi_turn_sse_event_stream_accumulates_across_events() -> None:
+    """Multi-turn ADK SSE stream accumulates usage_metadata across separate EventFlow invocations."""
+    chunks = [
+        'data: {"model_version":"gemini-3.7-flash","usage_metadata":{"prompt_token_count":100,"candidates_token_count":20,"thoughts_token_count":10,"cached_content_token_count":30}}\n\n',
+        'data: {"content":{"parts":[{"text":"calling tool"}]}}\n\n',
+        'data: {"model_version":"gemini-3.7-flash","usage_metadata":{"prompt_token_count":250,"candidates_token_count":45,"thoughts_token_count":15,"cached_content_token_count":50}}\n\n',
+    ]
+    state: dict[str, Any] = {"response.header.Content-Type": "text/event-stream"}
+    for chunk in chunks:
+        state["response.event.current.content"] = chunk
+        state = _run_apigee_js(EXTRACT_TOKENS_JS, state)
+
+    assert state["isFinal"] is True
+    assert state["llm.promptTokenCount"] == 350
+    assert state["llm.candidatesTokenCount"] == 65
+    assert state["llm.thoughtsTokenCount"] == 25
+    assert state["llm.cachedTokenCount"] == 80
+    assert state["llm.totalTokenCount"] == 415
+
+
+def test_ensure_traceparent_generates_and_preserves() -> None:
+    """ensure-traceparent.js synthesizes a valid W3C traceparent when absent/invalid and preserves valid ones."""
+    import re
+
+    script = (
+        REPO_ROOT
+        / "apps"
+        / "apigee"
+        / "proxies"
+        / "partner-agents"
+        / "apiproxy"
+        / "resources"
+        / "jsc"
+        / "ensure-traceparent.js"
+    )
+    tp_re = re.compile(r"^00-([0-9a-f]{32})-([0-9a-f]{16})-01$")
+
+    for bad in (None, "", "garbage", f"00-{'0' * 32}-00f067aa0ba902b7-01", f"00-{'a' * 32}-{'0' * 16}-01"):
+        initial: dict[str, Any] = {} if bad is None else {"request.header.traceparent": bad}
+        state = _run_apigee_js(script, initial)
+        generated = state["request.header.traceparent"]
+        match = tp_re.fullmatch(generated)
+        assert match is not None, f"invalid generated traceparent {generated!r} for input {bad!r}"
+        assert set(match.group(1)) != {"0"} and set(match.group(2)) != {"0"}
+
+    valid = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+    preserved = _run_apigee_js(script, {"request.header.traceparent": valid})
+    assert preserved["request.header.traceparent"] == valid
+
+    # Must generate unique trace ids per request even when Apigee's pod-static system.uuid is set.
+    first = _run_apigee_js(script, {"system.uuid": "fa8c8842-b7e9-471d-a1c9-9d462ffad687"})["request.header.traceparent"]
+    second = _run_apigee_js(script, {"system.uuid": "fa8c8842-b7e9-471d-a1c9-9d462ffad687"})["request.header.traceparent"]
+    assert first != second
+    assert "fa8c8842b7e9471da1c99d462ffad687" not in first

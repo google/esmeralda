@@ -195,8 +195,43 @@ def a2a_server(config: AgentConfig, *, otel_to_cloud: bool = False) -> Any:
     for path in A2A_MOUNTS:
         server.mount(path, rest)
     maybe_install_request_metrics_middleware(server, otel_to_cloud=otel_to_cloud)
+    server.add_middleware(_TraceContextMiddleware)
     install_caller_guard(server)
     return server
+
+
+class _TraceContextMiddleware:
+    """ASGI middleware that attaches incoming W3C ``traceparent``/``tracestate`` to the OTel context.
+
+    ``adk api_server`` instruments FastAPI automatically, whereas the A2A REST FastAPI app does not.
+    Attaching the extracted context per HTTP request keeps delegated A2A calls (and their model and
+    tool spans) on the same ``trace_id`` as the caller without buffering streaming responses.
+    """
+
+    def __init__(self, app: Any):
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        token = None
+        try:
+            from opentelemetry import context as otel_context
+            from opentelemetry import propagate
+
+            carrier = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers") or ()}
+            if "traceparent" in carrier:
+                token = otel_context.attach(propagate.extract(carrier))
+        except Exception:  # noqa: BLE001 - tracing must never break an A2A request
+            logger.debug("Could not extract trace context from incoming A2A request", exc_info=True)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            if token is not None:
+                from opentelemetry import context as otel_context
+
+                otel_context.detach(token)
 
 
 def install_caller_guard(server: Any) -> bool:

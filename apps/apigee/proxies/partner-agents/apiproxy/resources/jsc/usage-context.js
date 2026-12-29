@@ -33,7 +33,11 @@
 
   function prop(name) {
     var value = props[name];
-    return value == null ? '' : String(value).trim();
+    if (value == null || typeof value === 'undefined') {
+      return '';
+    }
+    var text = String(value).trim();
+    return text === 'undefined' ? '' : text;
   }
 
   function str(name) {

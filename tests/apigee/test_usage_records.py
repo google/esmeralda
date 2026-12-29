@@ -277,11 +277,12 @@ def test_hostile_principal_is_json_escaped(validator: jsonschema.Draft202012Vali
 
 
 def test_partner_chargeback_view_selects_exactly_the_partner_records() -> None:
-    """vw_partner_apigee_chargeback reads the partner proxies' records (gateway.request) and never the
-    LLM gateway's llm.call records, which are internal agent usage billed in vw_usage_billable."""
+    """vw_partner_apigee_chargeback emits partner rows only from gateway.request (never standalone
+    llm.call rows); llm.call records are joined on trace_id only to enrich partner-agents tokens."""
     sql = (REPO_ROOT / "infrastructure/modules/4-governance/sql/vw_partner_apigee_chargeback.sql.tpl").read_text(
         encoding="utf-8"
     )
+    contract = sql[sql.index("partner_gateway_requests AS") : sql.index("apigee_app_teams AS")]
     flow = _base_flow(
         **{
             "verifyapikey.VAK-Verify-Partner-Key.app.name": "partner-smoke-test",
@@ -292,9 +293,13 @@ def test_partner_chargeback_view_selects_exactly_the_partner_records() -> None:
     )
     for bundle in ("partner-agents", "partner-mcp", "usage-metering"):
         record = _record(bundle, flow)
-        assert f"AND event = '{record['event']}'" in sql, bundle
-        assert f"AND source = '{record['source']}'" in sql, bundle
-        assert f"AND gateway_product = '{record['gateway']['product']}'" in sql, bundle
+        assert f"AND event = '{record['event']}'" in contract, bundle
+        assert f"AND source = '{record['source']}'" in contract, bundle
+        assert f"AND gateway_product = '{record['gateway']['product']}'" in contract, bundle
     model_hop = _record("llm-gateway", _base_flow(**{"llmgw.caller.principal": "sa@example.iam.gserviceaccount.com"}))
     assert model_hop["event"] == "llm.call"
-    assert f"event = '{model_hop['event']}'" not in sql
+    assert f"event = '{model_hop['event']}'" not in contract
+    # Token enrichment joins deduplicated llm.call totals once per trace_id for partner-agents only.
+    assert "LEFT JOIN trace_tokens AS tt" in contract
+    assert "g.trace_join_rank = 1" in contract
+    assert "gateway_name = 'partner-agents'" in contract

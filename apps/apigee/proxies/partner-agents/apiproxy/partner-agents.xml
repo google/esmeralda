@@ -14,6 +14,7 @@
     <Policy>AM-set-user-var</Policy>
     <Policy>EV-ExtractTokenCount</Policy>
     <Policy>FC-Cross-Cloud</Policy>
+    <Policy>JS-Ensure-Traceparent</Policy>
     <Policy>JS-extract-tokens</Policy>
     <Policy>JS-rewrite-target-path</Policy>
     <Policy>JS-Usage-Context</Policy>
@@ -31,6 +32,7 @@
     <ProxyEndpoint>default</ProxyEndpoint>
   </ProxyEndpoints>
   <Resources>
+    <Resource>jsc://ensure-traceparent.js</Resource>
     <Resource>jsc://extract-tokens.js</Resource>
     <Resource>jsc://rewrite-target-path.js</Resource>
     <Resource>jsc://usage-context.js</Resource>
