@@ -89,6 +89,12 @@ variable "apigee_env_name" {
   default     = "esmeralda-dev"
 }
 
+variable "environment_enabled" {
+  description = "Whether to provision the billable Apigee environment, its attachments, analytics add-on, and southbound target server. Set to false (e.g., via `esmeralda apigee sleep`) to pause hourly PAYG environment charges while keeping the slow-to-provision organization, runtime instance, envgroup, PSC NEG, and proxy service account intact."
+  type        = bool
+  default     = true
+}
+
 variable "environment_type" {
   description = "Apigee PAYG environment tier: BASE, INTERMEDIATE, or COMPREHENSIVE."
   type        = string

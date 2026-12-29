@@ -50,8 +50,8 @@ Repository & platform operations (backed by ``esmeralda.ops``):
 * ``esmeralda state migrate [--bucket <name>] [--env all|shared|dev|prd] [--dry-run] [--yes] [--write-env]
   [--backup-dir <dir>] [--json]``
 * ``esmeralda catalog resolve [--env <env>|all] [--format json|hcl|terraform] [--write | --check]``
-* ``esmeralda catalog show [--env <env>] [--target <name>] [--caller <name>] [--provenance] [--inventory]
-  [--format table|tree] [--legend | --no-legend] [--json]``
+* ``esmeralda catalog show [--env <env>] [--target <name>] [--caller <name>] [--issues <kind>]
+  [--wide-open-threshold N] [--provenance] [--inventory] [--format table|tree] [--legend | --no-legend] [--json]``
 * ``esmeralda catalog sources [--env <env>] [--json]``
 * ``esmeralda catalog fetch --source <name>|all [--env <env>] [--dry-run] [--json]``
 * ``esmeralda catalog diff [--env <env>] [--live] [--json]``
@@ -514,15 +514,36 @@ def _format_guard(data: dict[str, Any]) -> str:
     if data.get("skipped"):
         return "⚠️  Sensitive-content scan skipped (SKIP_SENSITIVE_SCAN=1)."
     findings = data.get("findings") or []
+    notes: list[str] = []
+    for esc in data.get("escapes") or []:
+        value = f" {esc['kind']}" if esc.get("value") else " (no identifier on the line)"
+        notes.append(f"  • {esc['where']}: inline escape{value}: {esc.get('escape') or '(no reason given)'}")
+    if notes:
+        notes.insert(0, f"ℹ️  {len(notes)} reviewed inline escape(s) (guard allow comments):")
+    if data.get("gitleaks") == "not installed":
+        notes.append("ℹ️  gitleaks not on PATH: secret-entropy scan skipped (CI runs it).")
+    for ident in data.get("identifiers") or []:
+        notes.append(f"  ? {ident['count']:5d} {ident['kind']}: {ident['value']}")
     if not findings:
-        return f"✅ Guard passed ({data.get('mode')} mode, {data.get('scanned_files', 0)} file(s) checked)."
+        passed = f"✅ Guard passed ({data.get('mode')} mode, {data.get('scanned_files', 0)} file(s) checked)."
+        if "local_markers" in data and not data["local_markers"]:
+            passed += (
+                "\nℹ️  No local marker terms file configured "
+                "(ESMERALDA_GUARD_TERMS_FILE or ~/.config/esmeralda/guard-terms.txt)."
+            )
+        return "\n".join([passed, *notes])
     lines = [
         f"⛔ Sensitive-content check failed ({len(findings)} finding(s) in {data.get('mode')} mode):"
     ]
     for f in findings:
         snippet = f"  [{f['snippet']}]" if f.get("snippet") else ""
         lines.append(f"  • {f.get('where')}: {f.get('rule')}{snippet}")
-    return "\n".join(lines)
+    if any("allowlist" in str(f.get("rule")) for f in findings):
+        lines.append(
+            "  → synthetic or public value? add it to contracts/guard-allowlist.yaml (reviewed); "
+            "otherwise replace it with a placeholder."
+        )
+    return "\n".join(lines + notes)
 
 
 def _format_catalog_show(
@@ -702,6 +723,39 @@ def _catalog(args: argparse.Namespace) -> int:
                 ingress = repo.gateways_block(root, envs[0])
             except (OpsError, OSError):
                 ingress = {}
+            if args.issues:
+                from esmeralda.catalog.format import format_findings
+
+                found = catalog.findings(
+                    resolved,
+                    target=args.target,
+                    caller=args.caller,
+                    ingress=ingress,
+                    wide_open_threshold=args.wide_open_threshold,
+                )
+                filtered = found if args.issues == "all" else [f for f in found if f["kind"] == args.issues]
+                if args.json:
+                    payload: dict[str, Any] = {
+                        "env": resolved.env,
+                        "issue": args.issues,
+                        "findings": filtered,
+                    }
+                    if args.target:
+                        payload["target"] = args.target
+                    if args.caller:
+                        payload["caller"] = args.caller
+                    print(json.dumps(payload, indent=2))
+                else:
+                    print(
+                        format_findings(
+                            filtered,
+                            env=resolved.env,
+                            issue=args.issues,
+                            target=args.target,
+                            caller=args.caller,
+                        )
+                    )
+                return 0
             data = catalog.show(resolved, target=args.target, caller=args.caller, ingress=ingress,
                                 provenance=args.provenance)
             if args.json:
@@ -712,6 +766,83 @@ def _catalog(args: argparse.Namespace) -> int:
     except (catalog.CatalogError, OpsError, NotImplementedError) as exc:
         return _catalog_error(args, exc, 1 if args.catalog_cmd in ("sources", "fetch", "diff") else 2)
     return 0
+
+
+def _format_apigee_status(data: dict[str, Any]) -> str:
+    state = data.get("state", "unknown").upper()
+    icon = {"AWAKE": "🟢", "ASLEEP": "🌙", "NOT_DEPLOYED": "⚪"}.get(state, "❓")
+    lines = [
+        f"{icon} Apigee ({data['env']}): {state}  ({data['billing_type']} / {data['environment_type']})",
+        f"   org:         {data.get('org_id') or '-'}",
+        f"   environment: {data.get('apigee_env_id') or '(none — paused)'}",
+        f"   capabilities: {data.get('deployed_capabilities', 0)}/{len(data.get('capabilities') or [])} deployed",
+    ]
+    for cap in data.get("capabilities") or []:
+        mark = "✔" if cap.get("deployed") else "·"
+        count = cap.get("resources")
+        detail = f"({count} resources)" if count is not None else ("(deployed)" if cap.get("deployed") else "(not deployed)")
+        lines.append(f"     {mark} {cap['unit']} {detail}")
+    if data.get("note"):
+        lines.append(f"   {data['note']}")
+    return "\n".join(lines)
+
+
+def _format_apigee_action(data: dict[str, Any]) -> str:
+    action = data.get("action", "apigee")
+    prefix = "[dry-run] " if data.get("dry_run") else ""
+    icon = "✅" if data.get("ok") else "❌"
+    lines = [f"{icon} {prefix}apigee {action} ({data['env']}) — {data.get('seconds', 0)}s"]
+    for step in data.get("steps") or []:
+        st = step.get("status", "")
+        mark = {"destroyed": "✔", "asleep": "🌙", "applied": "✔", "dry-run": "·", "skipped": "⏭"}.get(st, "❌")
+        extra = ""
+        if step.get("seconds") is not None:
+            extra = f" ({step['seconds']}s)"
+        lines.append(f"  {mark} {step['step']}: {st}{extra}")
+        if step.get("reason"):
+            lines.append(f"      {step['reason']}")
+        if step.get("error"):
+            lines.append(f"      {step['error']}")
+    if data.get("note") and data.get("ok"):
+        lines.append(f"\nℹ️  {data['note']}")
+    return "\n".join(lines)
+
+
+def _apigee(args: argparse.Namespace) -> int:
+    from esmeralda.ops import apigee
+    from esmeralda.ops.repo import OpsError
+
+    try:
+        root = _resolve_root(getattr(args, "repo", None))
+        if args.apigee_cmd == "status":
+            data = apigee.apigee_status(root, args.env)
+            print(json.dumps(data, indent=2) if args.json else _format_apigee_status(data))
+            return 0
+        if args.apigee_cmd == "sleep":
+            data = apigee.sleep(
+                root,
+                args.env,
+                dry_run=args.dry_run,
+                allow_prd=args.allow_prd,
+                allow_local_state=args.allow_local_state,
+                timeout=args.timeout,
+            )
+            print(json.dumps(data, indent=2) if args.json else _format_apigee_action(data))
+            return int(data["exit_code"])
+        if args.apigee_cmd == "wake":
+            data = apigee.wake(
+                root,
+                args.env,
+                dry_run=args.dry_run,
+                allow_local_state=args.allow_local_state,
+                timeout=args.timeout,
+            )
+            print(json.dumps(data, indent=2) if args.json else _format_apigee_action(data))
+            return int(data["exit_code"])
+        raise OpsError(f"Unknown apigee command: {args.apigee_cmd}")
+    except OpsError as exc:
+        print(f"❌ {exc}", file=sys.stderr)
+        return 1
 
 
 def _ops_dispatch(args: argparse.Namespace) -> int:
@@ -899,6 +1030,8 @@ def _ops_dispatch(args: argparse.Namespace) -> int:
                 "model_armor": getattr(args, "model_armor", False),
                 "skip_catalog": getattr(args, "skip_catalog", False),
                 "catalog_strict": getattr(args, "catalog_strict", False),
+                "user_token": args.user_token,
+                "gcloud_user_token": args.gcloud_user_token,
             }
             if scenario == "factory":
                 verify_kwargs.update(
@@ -937,6 +1070,8 @@ def _ops_dispatch(args: argparse.Namespace) -> int:
                 mode=mode,
                 diff_range=args.diff,
                 message_file=args.message_file,
+                require_gitleaks=args.require_gitleaks,
+                identifiers_report=args.identifiers_report,
             )
             print(json.dumps(data, indent=2) if args.json else _format_guard(data))
             return 0 if data.get("ok") else 1
@@ -1560,6 +1695,15 @@ def _parser() -> argparse.ArgumentParser:
         help="fail verify on any catalog-drift finding (default: policy.verify.catalog_drift, warn)",
     )
     _add_common_ops_flags(verify, with_env=True)
+    verify.add_argument(
+        "--user-token",
+        help="end-user token for verification queries (default: $ESMERALDA_USER_TOKEN; prefer the environment to argv)",
+    )
+    verify.add_argument(
+        "--gcloud-user-token",
+        action="store_true",
+        help="dev only: obtain a missing user token with gcloud auth print-identity-token (opt-in)",
+    )
 
     logs_p = sub.add_parser(
         "logs",
@@ -1592,6 +1736,14 @@ def _parser() -> argparse.ArgumentParser:
     guard_mode.add_argument("--diff", metavar="RANGE", help="scan a git diff range (e.g. origin/main...HEAD)")
     guard_mode.add_argument("--all", action="store_true", help="scan all tracked files in the repository")
     guard_mode.add_argument("--message-file", help="scan a commit message file")
+    guard_p.add_argument(
+        "--require-gitleaks", action="store_true", help="fail when gitleaks is not on PATH (CI); default: skip it"
+    )
+    guard_p.add_argument(
+        "--identifiers-report",
+        action="store_true",
+        help="also list every identifier not on contracts/guard-allowlist.yaml with its count (calibration)",
+    )
     _add_common_ops_flags(guard_p, with_env=False)
 
     state_p = sub.add_parser(
@@ -1653,6 +1805,59 @@ def _parser() -> argparse.ArgumentParser:
     )
     _add_common_ops_flags(st_migrate, with_env=False)
 
+    apigee_p = sub.add_parser(
+        "apigee",
+        help="pause or resume Apigee PAYG environment billing (status, sleep, wake) while keeping org & instance intact",
+    )
+    apigee_sub = apigee_p.add_subparsers(dest="apigee_cmd", required=True)
+    ap_status = apigee_sub.add_parser(
+        "status",
+        help="show whether the Apigee environment is awake, asleep, or not deployed",
+    )
+    _add_common_ops_flags(ap_status, with_env=True)
+
+    ap_sleep = apigee_sub.add_parser(
+        "sleep",
+        help="pause hourly Apigee PAYG billing: destroy capability proxies and remove only the Apigee environment "
+        "(keeps org, runtime instance, KMS, PSC NEG, and API products intact)",
+    )
+    ap_sleep.add_argument("--dry-run", action="store_true", help="show steps and plan without destroying anything")
+    ap_sleep.add_argument(
+        "--allow-prd",
+        action="store_true",
+        help="explicitly permit sleeping prd (refused by default)",
+    )
+    ap_sleep.add_argument(
+        "--allow-local-state",
+        action="store_true",
+        help="override the local-state guard when the env uses local state despite a GCS bucket",
+    )
+    ap_sleep.add_argument(
+        "--timeout",
+        type=_positive_seconds,
+        default=900.0,
+        help="seconds allowed per Terragrunt command (default: 900)",
+    )
+    _add_common_ops_flags(ap_sleep, with_env=True)
+
+    ap_wake = apigee_sub.add_parser(
+        "wake",
+        help="resume Apigee: recreate the Apigee environment and re-apply enabled capability units (~2-4 min)",
+    )
+    ap_wake.add_argument("--dry-run", action="store_true", help="plan platform and capability units without applying")
+    ap_wake.add_argument(
+        "--allow-local-state",
+        action="store_true",
+        help="override the local-state guard when the env uses local state despite a GCS bucket",
+    )
+    ap_wake.add_argument(
+        "--timeout",
+        type=_positive_seconds,
+        default=900.0,
+        help="seconds allowed per Terragrunt command (default: 900)",
+    )
+    _add_common_ops_flags(ap_wake, with_env=True)
+
     catalog_p = sub.add_parser(
         "catalog",
         help="resolve, compile and inspect the catalog (catalog/: teams, callers, targets, policy)",
@@ -1701,6 +1906,17 @@ def _parser() -> argparse.ArgumentParser:
     )
     show_p.add_argument("--target", help="only this target")
     show_p.add_argument("--caller", help="only what this caller can call")
+    show_p.add_argument(
+        "--issues",
+        choices=["not-enforced", "unused", "wide-open", "unattributed", "route-mismatch", "example", "all"],
+        help="list catalog governance findings of this kind (or 'all')",
+    )
+    show_p.add_argument(
+        "--wide-open-threshold",
+        type=int,
+        default=50,
+        help="caller count above which a target is flagged as wide-open (default: 50)",
+    )
     show_p.add_argument("--provenance", action="store_true",
                         help="also show where each entry and external field came from (and the teams with their "
                         "projects)")
@@ -1746,7 +1962,7 @@ def _parser() -> argparse.ArgumentParser:
         "start one run, debugging (logs, look, conversations, inspect), and confirmed prompt unblock (keys)",
     )
     # Literal copies of esmeralda.ops.factory defaults (not imported here: it pulls in httpx); a test pins them.
-    factory_defaults = {"base_url": "http://127.0.0.1:8787", "skill_version": "1.4.0"}
+    factory_defaults = {"base_url": "http://127.0.0.1:8787", "skill_version": "1.5.0"}
     factory_sub = factory_p.add_subparsers(dest="factory_cmd", required=True)
     f_bootstrap = factory_sub.add_parser(
         "bootstrap",
@@ -2005,6 +2221,8 @@ def main(argv: list[str] | None = None) -> int:
         from esmeralda.ops import server
 
         return server.main(args.repo)
+    if args.cmd == "apigee":
+        return _apigee(args)
     if args.cmd == "catalog":
         return _catalog(args)
     if args.cmd == "factory":

@@ -170,7 +170,9 @@ def test_mcp_tools_list_matches_tools_json():
 
 
 def test_mcp_tool_call_initiate_refund():
-    with TestClient(app) as client:
+    # Business-response test; the served CallerGuard boundary is exercised with signed tokens
+    # in packages/esmeralda/tests/test_mcp_authz.py.
+    with TestClient(app.app) as client:
         response = client.post(
             "/mcp",
             headers=_mcp_headers(),

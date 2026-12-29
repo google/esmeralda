@@ -12,47 +12,52 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Zero-latency end-user and agent delegation claim guard for MCP tool servers.
+"""Verify Google end-user credentials independently of the workload's caller identity.
 
-Verifies the delegated user credential header (``X-User-Token`` by default, configurable with
-``$USER_CREDENTIAL_HEADER``; the legacy ``User-Auth-Token`` is still accepted) and
-``X-Agent-Spiffe-Id`` locally without making
-synchronous outbound calls to ``oauth2.googleapis.com/tokeninfo`` (which fail inside
-VPC Service Controls perimeters) and without hardcoding fictional user allowlists:
-
-* Rejects workload service account tokens (``*.gserviceaccount.com``) presented as
-  the user credential so an agent's own service account cannot masquerade as an end user.
-* Decodes JWT payload claims locally (or accepts opaque OAuth2 access tokens /
-  ``AUTHZ_MOCK_USER`` when configured).
-* Fails closed when ``MCP_ENFORCE_USER_AUTH=true`` and the user credential is missing,
-  expired, or belongs to a service account.
+ID tokens are signature-checked with cached Google certificates (or an offline certificate
+file). Optional OAuth access-token introspection is disabled by default. Neither decoded
+payloads, opaque credentials nor AUTHZ_MOCK_USER establish an authenticated user.
 """
 
 from __future__ import annotations
 
-import base64
+import hashlib
 import json
+import math
 import os
+import re
+import threading
 import time
+from collections import OrderedDict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from functools import lru_cache
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+from google.auth import jwt
 
 USER_TOKEN_HEADER = "X-User-Token"
-"""Default header of the delegated user credential (``esmeralda.user_credential.DEFAULT_HEADER``)."""
 LEGACY_USER_TOKEN_HEADER = "User-Auth-Token"
-"""Header used before the credential became opt-in per target; still accepted."""
 USER_TOKEN_HEADER_ENV = "USER_CREDENTIAL_HEADER"
-"""Server-side override: the header this server was configured (in the catalog) to read."""
 SPIFFE_ID_HEADER = "X-Agent-Spiffe-Id"
 ENFORCE_ENV = "MCP_ENFORCE_USER_AUTH"
-MOCK_USER_ENV = "AUTHZ_MOCK_USER"
 ALLOWED_DOMAINS_ENV = "MCP_ALLOWED_USER_DOMAINS"
-SPIFFE_PREFIXES = ("spiffe://", "principal://agents.global.")
+ALLOWED_AUDIENCES_ENV = "MCP_ALLOWED_USER_AUDIENCES"
+CERTS_FILE_ENV = "MCP_USER_TOKEN_CERTS_FILE"
+CERTS_JSON_ENV = "MCP_USER_TOKEN_CERTS_JSON"
+ALLOW_ACCESS_TOKENS_ENV = "MCP_ALLOW_ACCESS_TOKENS"
+GCLOUD_AUDIENCE = "32555940559.apps.googleusercontent.com"
+GOOGLE_CERTS_URL = "https://www.googleapis.com/oauth2/v1/certs"
+TOKENINFO_URL = "https://oauth2.googleapis.com/tokeninfo"
+ISSUERS = ("accounts.google.com", "https://accounts.google.com")
+MAX_TOKEN_BYTES = 16384
 
 
 class AuthorizationError(PermissionError):
-    """Raised when an MCP tool request fails end-user or agent delegation verification."""
+    """A credential-free rejection suitable for returning to the caller."""
 
     def __init__(self, reason: str, *, status_code: int = 403) -> None:
         super().__init__(reason)
@@ -62,152 +67,209 @@ class AuthorizationError(PermissionError):
 
 @dataclass(frozen=True)
 class VerifiedCaller:
-    """Verified end-user and agent delegation context extracted from MCP request headers."""
-
     user_identity: str | None = None
     email: str | None = None
+    # This header is a declaration only; CallerGuard authenticates the workload separately.
     agent_spiffe_id: str | None = None
-    claims: Mapping[str, Any] = field(default_factory=dict)
+    claims: Mapping[str, Any] = field(default_factory=dict, repr=False)
     enforced: bool = False
 
 
 def is_service_account_email(value: str | None) -> bool:
-    """True if ``value`` is a Google Cloud service account identifier or email."""
-    if not isinstance(value, str):
-        return False
-    cleaned = value.strip().lower()
-    if cleaned.startswith("serviceaccount:"):
-        cleaned = cleaned.removeprefix("serviceaccount:").strip()
-    return cleaned.endswith(".gserviceaccount.com") or cleaned.endswith("@gserviceaccount.com")
-
-
-def decode_jwt_claims(token: str) -> dict[str, Any] | None:
-    """Decodes the JSON payload of a 3-part JWT without network I/O; returns None for opaque tokens."""
-    parts = token.strip().split(".")
-    if len(parts) != 3 or not parts[0] or not parts[1]:
-        return None
-    try:
-        padded = parts[1] + "=" * (-len(parts[1]) % 4)
-        raw = base64.urlsafe_b64decode(padded.encode("ascii"))
-        payload = json.loads(raw.decode("utf-8"))
-        return payload if isinstance(payload, dict) else None
-    except Exception:
-        return None
-
-
-def _header(headers: Mapping[str, str] | None, name: str) -> str:
-    if not headers:
-        return ""
-    target = name.lower()
-    for k, v in headers.items():
-        if k.lower() == target and isinstance(v, str):
-            return v.strip()
-    return ""
-
-
-def _is_truthy(val: str | None) -> bool:
-    return (val or "").strip().lower() in ("1", "true", "yes", "on")
+    return isinstance(value, str) and value.strip().lower().endswith("gserviceaccount.com")
 
 
 def user_token_headers() -> list[str]:
-    """The headers the user credential is read from, in order: ``$USER_CREDENTIAL_HEADER`` (else
-    ``X-User-Token``), then the legacy ``User-Auth-Token``."""
     configured = os.environ.get(USER_TOKEN_HEADER_ENV, "").strip() or USER_TOKEN_HEADER
     return list(dict.fromkeys([configured, USER_TOKEN_HEADER, LEGACY_USER_TOKEN_HEADER]))
 
 
-def verify_request(
-    headers: Mapping[str, str] | None = None,
-    *,
-    enforce: bool | None = None,
-    allowed_domains: Iterable[str] | None = None,
-) -> VerifiedCaller:
-    """Verifies the user credential header (see ``user_token_headers``) and ``X-Agent-Spiffe-Id``.
+def _read_token(headers: Mapping[str, str] | Iterable[tuple[str, str]] | None) -> str:
+    names = {n.lower() for n in user_token_headers()}
+    items = headers.items() if isinstance(headers, Mapping) else headers or ()
+    values = [v.strip() for k, v in items if k.lower() in names and v.strip()]
+    values = [v[7:].strip() if v[:7].lower() == "bearer " else v for v in values]
+    if len(set(values)) > 1:
+        raise AuthorizationError("Conflicting user credential headers", status_code=401)
+    return values[0] if values else ""
 
-    Error messages never contain the credential itself.
+
+def _csv(value: str) -> tuple[str, ...]:
+    return tuple(v.strip() for v in value.split(",") if v.strip())
+
+
+class UserTokenVerifier:
+    """A process-local verifier. Certificate and introspection caches never store raw tokens.
+
+    ``certs``, ``certs_file`` and ``certs_json`` are mutually exclusive sources for a kid -> PEM
+    certificate/public-key mapping. Offline keys are operator-controlled and must be refreshed
+    when Google rotates them; restart the service after replacing a file. An offline source never
+    falls back to a network fetch.
     """
-    is_enforced = enforce if enforce is not None else _is_truthy(os.environ.get(ENFORCE_ENV))
-    spiffe = _header(headers, SPIFFE_ID_HEADER) or None
-    if spiffe and not spiffe.startswith(SPIFFE_PREFIXES):
-        raise AuthorizationError(f"Invalid {SPIFFE_ID_HEADER}: '{spiffe}'", status_code=403)
 
-    raw_token = ""
-    for name in user_token_headers():
-        raw_token = _header(headers, name)
-        if raw_token:
-            break
-    if raw_token.lower().startswith("bearer "):
-        raw_token = raw_token[7:].strip()
+    def __init__(
+        self, *, allowed_audiences: Iterable[str], allowed_domains: Iterable[str],
+        certs: Mapping[str, str] | None = None, certs_file: str = "", certs_json: str = "",
+        allow_access_tokens: bool = False,
+    ) -> None:
+        self.audiences = tuple(a.strip() for a in allowed_audiences if a.strip())
+        domains = {d.strip().lower().lstrip("@") for d in allowed_domains if d.strip()}
+        self.domains = frozenset(d for d in domains if re.fullmatch(
+            r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+", d))
+        self.allow_access_tokens = allow_access_tokens
+        if sum((certs is not None, bool(certs_file), bool(certs_json))) > 1:
+            raise ValueError("Configure only one offline certificate source")
+        self._certs = dict(certs) if certs is not None else None
+        self._static = certs is not None or bool(certs_file) or bool(certs_json)
+        if certs_file:
+            self._certs = json.loads(Path(certs_file).read_text())
+        elif certs_json:
+            self._certs = json.loads(certs_json)
+        self._certs_until = 0.0
+        self._keys_retry_after = 0.0
+        self._access: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
+        self._lock = threading.RLock()
 
-    if not raw_token:
-        mock_user = os.environ.get(MOCK_USER_ENV, "").strip()
-        if mock_user and not is_enforced:
-            if is_service_account_email(mock_user):
-                raise AuthorizationError("Service account cannot be used as AUTHZ_MOCK_USER", status_code=403)
-            return VerifiedCaller(
-                user_identity=mock_user,
-                email=mock_user if "@" in mock_user else None,
-                agent_spiffe_id=spiffe,
-                claims={"sub": mock_user},
-                enforced=False,
-            )
-        if is_enforced:
-            raise AuthorizationError(
-                f"Missing required user credential header ({user_token_headers()[0]})", status_code=401
-            )
-        return VerifiedCaller(agent_spiffe_id=spiffe, enforced=False)
+    def _keys(self) -> Mapping[str, str]:
+        with self._lock:
+            if self._static:
+                if not isinstance(self._certs, dict) or not self._certs:
+                    raise AuthorizationError("User token signing keys not configured", status_code=503)
+                return self._certs
+            if self._certs and time.monotonic() < self._certs_until:
+                return self._certs
+            if time.monotonic() < self._keys_retry_after:
+                raise AuthorizationError("User token signing keys unavailable", status_code=503)
+            try:
+                with urlopen(GOOGLE_CERTS_URL, timeout=5) as response:
+                    keys = json.loads(response.read(262145))
+                    cache_control = response.headers.get("Cache-Control", "")
+                if not isinstance(keys, dict) or not keys or not all(isinstance(v, str) for v in keys.values()):
+                    raise ValueError("Invalid certificates")
+                age = re.search(r"(?:^|[,\s])max-age=(\d+)", cache_control)
+                ttl = min(int(age.group(1)), 86400) if age else 300
+                self._certs, self._certs_until = keys, time.monotonic() + ttl
+                return keys
+            except Exception:
+                # Fail closed without queuing one outbound timeout per concurrent request.
+                self._keys_retry_after = time.monotonic() + 5
+                raise AuthorizationError("User token signing keys unavailable", status_code=503) from None
 
-    if is_service_account_email(raw_token):
-        raise AuthorizationError(
-            "Service account identities (*.gserviceaccount.com) cannot be used as User-Auth-Token",
-            status_code=403,
-        )
+    def _access_claims(self, token: str) -> dict[str, Any]:
+        if not self.allow_access_tokens:
+            raise AuthorizationError("OAuth access tokens are disabled", status_code=401)
+        key = hashlib.sha256(token.encode()).hexdigest()
+        with self._lock:
+            cached = self._access.get(key)
+            if cached and cached[0] > time.time():
+                self._access.move_to_end(key)
+                return dict(cached[1])
+        try:
+            request = Request(TOKENINFO_URL, data=urlencode({"access_token": token}).encode(), method="POST")
+            with urlopen(request, timeout=5) as response:
+                raw = json.loads(response.read(65537))
+            remaining = int(raw["expires_in"])
+            if remaining <= 0:
+                raise ValueError("Expired")
+            verified_email = raw.get("email_verified", raw.get("verified_email"))
+            claims = {
+                **raw, "iss": "https://accounts.google.com", "exp": time.time() + remaining,
+                "iat": time.time() - 1, "aud": raw.get("aud") or raw.get("audience"),
+                "sub": raw.get("sub") or raw.get("user_id"),
+                "email_verified": verified_email is True or verified_email == "true",
+            }
+            self._check_claims(claims)
+        except AuthorizationError:
+            raise
+        except Exception:
+            raise AuthorizationError("User access token validation failed", status_code=401) from None
+        with self._lock:
+            self._access[key] = (claims["exp"], claims)
+            self._access.move_to_end(key)
+            while len(self._access) > 256:
+                self._access.popitem(last=False)
+        return dict(claims)
 
-    claims = decode_jwt_claims(raw_token)
-    if claims is None:
-        return VerifiedCaller(
-            user_identity="oauth2:access_token",
-            agent_spiffe_id=spiffe,
-            claims={},
-            enforced=is_enforced,
-        )
+    def _check_claims(self, claims: Mapping[str, Any]) -> None:
+        now = time.time()
+        exp, issued = claims.get("exp"), claims.get("iat")
+        if (type(exp) not in (int, float) or not math.isfinite(exp) or exp <= now
+                or type(issued) not in (int, float) or not math.isfinite(issued) or issued > now):
+            raise AuthorizationError("Invalid or expired user token", status_code=401)
+        not_before = claims.get("nbf", issued)
+        if type(not_before) not in (int, float) or not math.isfinite(not_before) or not_before > now:
+            raise AuthorizationError("User token is not yet valid", status_code=401)
+        if claims.get("iss") not in ISSUERS or claims.get("aud") not in self.audiences:
+            raise AuthorizationError("Invalid user token issuer or audience", status_code=401)
+        email, subject = claims.get("email"), claims.get("sub")
+        if (not isinstance(subject, str) or not subject or not isinstance(email, str)
+                or email.count("@") != 1 or not email.partition("@")[0]):
+            raise AuthorizationError("User token requires a subject and email", status_code=401)
+        if is_service_account_email(email) or is_service_account_email(subject):
+            raise AuthorizationError("Service account tokens cannot represent end users", status_code=403)
+        if claims.get("email_verified") is not True:
+            raise AuthorizationError("User email is not verified", status_code=403)
+        domain = email.rpartition("@")[2].lower()
+        if domain not in self.domains:
+            raise AuthorizationError("User domain is not allowed", status_code=403)
 
-    email = str(claims.get("email") or claims.get("upn") or "").strip() or None
-    sub = str(claims.get("sub") or email or "").strip() or None
-    if is_service_account_email(email) or is_service_account_email(sub):
-        raise AuthorizationError(
-            "Service account tokens (*.gserviceaccount.com) cannot be used as User-Auth-Token",
-            status_code=403,
-        )
+    def verify(self, token: str) -> dict[str, Any]:
+        if not self.domains or not self.audiences:
+            raise AuthorizationError("User token domains and audiences must be configured", status_code=403)
+        if len(token) > MAX_TOKEN_BYTES:
+            raise AuthorizationError("User token is too large", status_code=401)
+        if token.count(".") != 2:
+            claims = self._access_claims(token)
+        else:
+            try:
+                # Never honor token-supplied jku/x5u or accept symmetric/unsigned algorithms.
+                header = jwt.decode_header(token)
+                if header.get("alg") != "RS256" or not isinstance(header.get("kid"), str):
+                    raise ValueError("Unsupported token")
+                keys = self._keys()
+                if header["kid"] not in keys:
+                    raise ValueError("Unknown signing key")
+                claims = jwt.decode(token, certs=keys, audience=list(self.audiences))
+            except AuthorizationError:
+                raise
+            except Exception:
+                raise AuthorizationError("Invalid user token signature or claims", status_code=401) from None
+        self._check_claims(claims)
+        return claims
 
-    exp = claims.get("exp")
-    if isinstance(exp, int | float) and exp < time.time():
-        raise AuthorizationError("User-Auth-Token JWT has expired", status_code=401)
 
-    domains = (
-        [d.strip().lower().lstrip("@") for d in allowed_domains if d.strip()]
-        if allowed_domains is not None
-        else [
-            d.strip().lower().lstrip("@")
-            for d in os.environ.get(ALLOWED_DOMAINS_ENV, "").split(",")
-            if d.strip()
-        ]
+@lru_cache(maxsize=16)
+def _verifier(
+    audiences: tuple[str, ...], domains: tuple[str, ...], certs_file: str, certs_json: str, access: bool,
+) -> UserTokenVerifier:
+    return UserTokenVerifier(allowed_audiences=audiences, allowed_domains=domains,
+                             certs_file=certs_file, certs_json=certs_json, allow_access_tokens=access)
+
+
+def verify_request(
+    headers: Mapping[str, str] | Iterable[tuple[str, str]] | None = None, *, enforce: bool | None = None,
+    allowed_domains: Iterable[str] | None = None, allowed_audiences: Iterable[str] | None = None,
+    verifier: UserTokenVerifier | None = None,
+) -> VerifiedCaller:
+    """Require a valid token when enforced; validate any credential present even in optional mode."""
+    required = enforce if enforce is not None else os.environ.get(ENFORCE_ENV, "").strip().lower() in (
+        "1", "true", "yes", "on"
     )
-    if domains:
-        user_domain = (email or "").rpartition("@")[2].lower()
-        if not user_domain or user_domain not in domains:
-            raise AuthorizationError(
-                f"User email domain '{user_domain or 'unknown'}' is not in allowed domains",
-                status_code=403,
-            )
-
-    if is_enforced and not (sub or email):
-        raise AuthorizationError("User-Auth-Token JWT is missing 'sub' and 'email' claims", status_code=401)
-
-    return VerifiedCaller(
-        user_identity=sub or email,
-        email=email,
-        agent_spiffe_id=spiffe,
-        claims=claims,
-        enforced=is_enforced,
-    )
+    token = _read_token(headers)
+    if not token:
+        if required:
+            raise AuthorizationError("Missing required user credential", status_code=401)
+        return VerifiedCaller(enforced=False)
+    if verifier is None:
+        audiences = tuple(allowed_audiences) if allowed_audiences is not None else _csv(
+            os.environ.get(ALLOWED_AUDIENCES_ENV, ""))
+        domains = tuple(allowed_domains) if allowed_domains is not None else _csv(
+            os.environ.get(ALLOWED_DOMAINS_ENV, ""))
+        try:
+            verifier = _verifier(audiences, domains, os.environ.get(CERTS_FILE_ENV, ""),
+                                 os.environ.get(CERTS_JSON_ENV, ""),
+                                 os.environ.get(ALLOW_ACCESS_TOKENS_ENV, "").lower() == "true")
+        except (OSError, ValueError):
+            raise AuthorizationError("User token verifier configuration is unavailable", status_code=503) from None
+    claims = verifier.verify(token)
+    return VerifiedCaller(user_identity=claims["sub"], email=claims["email"], claims=claims, enforced=required)

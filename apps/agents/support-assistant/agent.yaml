@@ -44,6 +44,7 @@ env:
   GOOGLE_CLOUD_LOCATION: "us-central1"
   KNOWLEDGE_BASE_MCP_URL: "https://knowledge-base.esmeralda.internal/mcp"
   A2A_AGENT_URL: "https://order-ops-specialist.esmeralda.internal"
+  ESMERALDA_USER_CREDENTIAL_TARGETS: '{"order-ops-specialist.esmeralda.internal": null}'
   # A2A client timeout for the specialist call (esmeralda.a2a). Above the specialist's worst case
   # so a slow answer is never cut client-side; the gateway path may still impose its own limit.
   A2A_TIMEOUT_SECONDS: "300"
@@ -61,6 +62,7 @@ env:
 # `make serve` start the five store MCP servers on these ports. Applied on top of `env`, and
 # never overrides a variable already set in the shell.
 local_env:
+  ESMERALDA_USER_CREDENTIAL_TARGETS: '{"localhost:8012": null, "localhost:8013": null, "localhost:8014": null, "localhost:8015": null}'
   LOCAL_MODE: "true"
   KNOWLEDGE_BASE_MCP_URL: "http://localhost:8011/mcp"
   ORDERS_MCP_URL: "http://localhost:8012/mcp"

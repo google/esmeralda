@@ -68,6 +68,108 @@ flowchart TD
 
 ---
 
+### Per-tool end-user authorization
+
+Cloud Run IAM and the catalog caller guard authenticate the calling workload. Before dispatching
+`tools/call`, the same pure ASGI guard also applies `tool_authorization` from the service's catalog
+entry, next to `user_credential`:
+
+```yaml
+user_credential:
+  accept: true
+  allowed_audiences: ["<frontend-oauth-client-id>.apps.googleusercontent.com"]
+  allowed_domains: ["example.org"]  # replace with the operator's actual allowed domains
+tool_authorization:
+  get_order: {mode: user_required, sensitive: true}
+  list_customer_orders: {mode: user_required, sensitive: true}
+  get_shipment_status: {mode: user_required, sensitive: true}
+```
+
+| Mode | Behavior after the workload caller check |
+|---|---|
+| `workload` | The admitted workload identity is sufficient; a user credential is not required. |
+| `user_optional` | No credential is required, but any supplied user credential must validate. |
+| `user_required` | A valid end-user credential is required before tool execution. |
+
+All tools on `orders`, `customers`, `refunds` and `notifications` require users in the sample
+catalog; `knowledge-base` (`search_policies`, `get_policy`) uses workload identity. Unknown tools
+and missing/unknown modes fail closed. Each service also declares sensitive tool names in code so
+missing catalog configuration cannot silently disable enforcement. Initialization and `tools/list`
+do not require an end-user credential, but still require an admitted workload when the caller
+allowlist is configured. JSON-RPC batches are rejected, and request bodies are bounded to 1 MiB.
+
+Google ID tokens are verified with Google's signing keys, an accepted issuer, expiry and issued-at
+times, an allowed audience, verified email and an exact allowed email domain. Service-account
+tokens cannot represent end users. The sample allowed-domain lists are intentionally **empty**:
+operators must set their own domains before required tools can run. Use the comma-separated
+`ESMERALDA_MCP_ALLOWED_USER_DOMAINS` override instead of editing the public catalog.
+`allowed_audiences` must list the OAuth client ID(s) of the frontend that obtains the user's ID
+token, **not** the individual MCP service URLs. The same user token is forwarded across services;
+the workload token has a separate audience. `ESMERALDA_MCP_ALLOWED_USER_AUDIENCES` overrides that
+list without changing the catalog. The gcloud CLI audience is permitted only by the `dev`
+overrides; catalog validation and the deployment module reject it in other environments, including
+operator overrides. No OAuth consent screen is needed for a development check with
+the operator's own `gcloud auth print-identity-token` credential.
+
+Both operator overrides are read by the dev/prd Terragrunt service units and the shared
+`esmeralda.local_mcp` launcher. Lists replace, rather than extend, catalog values. Unset variables
+use the catalog; an explicitly empty override denies user-token validation. For local runs, these
+overrides also take precedence over the lower-level `MCP_ALLOWED_USER_*` variables.
+Keep persistent operator settings in the existing user-local environment file, not in the repo:
+
+```text
+# ~/.config/esmeralda/env (chmod 600; plain KEY=VALUE, no quotes)
+ESMERALDA_MCP_ALLOWED_USER_DOMAINS=example.org,example.net
+# For production, use the actual frontend OAuth client ID(s):
+ESMERALDA_MCP_ALLOWED_USER_AUDIENCES=<frontend-oauth-client-id>.apps.googleusercontent.com
+```
+
+The CLI's deployment commands, Makefile and local MCP launcher load this file. For a direct
+Terragrunt invocation, export these variables in the calling environment. Use separate operator
+configuration for dev and prd (`ESMERALDA_ENV_FILE`) rather than sharing dev audiences.
+
+After editing the catalog, regenerate it with
+`uv run esmeralda catalog resolve --env all --write`. Layer 5 supplies the policy to each container
+as `ESMERALDA_TOOL_AUTHORIZATION`, together with these verifier settings. These are supplied
+even when `attribution.caller_guard = false`: Cloud Run IAM still admits workloads, and the
+tool's user policy remains enforced.
+
+| Variable | Purpose |
+|---|---|
+| `USER_CREDENTIAL_HEADER` | User header; default `X-User-Token`. The legacy `User-Auth-Token` is also read. Conflicting credentials are rejected. |
+| `MCP_ALLOWED_USER_AUDIENCES` | Comma-separated frontend OAuth client IDs that obtain user tokens; empty denies. Independent of the workload token's audience. |
+| `MCP_ALLOWED_USER_DOMAINS` | Comma-separated allowed email domains; empty denies. |
+| `MCP_USER_TOKEN_CERTS_FILE` | Optional operator-controlled JSON mapping of Google key IDs to PEM certificates/public keys. No network fallback when set. |
+| `MCP_USER_TOKEN_CERTS_JSON` | Alternatively, the same public certificate mapping as inline JSON (`user_credential.certs_json`). Supports deployments without egress or certificate files in images. Configure only one offline source. |
+| `MCP_ALLOW_ACCESS_TOKENS` | Default `false`. Explicitly opts into Google access-token `tokeninfo` validation. |
+
+Without an offline certificate source, Google signing certificates are fetched on a cache miss with
+a five-second timeout, cached according to their HTTP cache lifetime, and never used past that
+lifetime. Deployments without egress must supply and rotate the offline file or inline mapping,
+then restart the service. Certificate contents must come from Google's trusted certificate endpoint through the
+operator's trusted distribution process. They must not come from a request or token-supplied URL.
+
+Optional access-token introspection also has a five-second timeout. Validated claims are cached
+by a SHA-256 token digest until expiry, with at most 256 entries per verifier. An unavailable
+introspection endpoint denies a required call. Malformed JWTs are never retried as access tokens.
+`AUTHZ_MOCK_USER` does not bypass verification. Credentials are never placed in rejection messages.
+
+`make run-mcp-local` and `esmeralda query --local-mcp` load each service's policy
+from the resolved dev catalog. Explicit operator environment settings override those defaults.
+Restart already-running local servers after changing policy or operator settings; healthy servers
+are reused by the launcher without changing their environment.
+For a direct uvicorn run, set the same variables, including the JSON policy from the catalog.
+Workload caller enforcement retains its existing local behavior when
+`ESMERALDA_CALLER_ALLOWLIST` is unset; sensitive tool policies still fail closed. The specialist's
+local configuration explicitly opts the four user-required localhost service ports (`8012`–`8015`)
+into user-token forwarding.
+Pass the operator's own token through `ESMERALDA_USER_TOKEN` or `esmeralda query --user-token`;
+no service-account token is a substitute for this user credential.
+
+These checks establish the user and allow the configured tool. They do not implement ownership
+checks for individual customers or orders. A real system of record must additionally enforce
+its resource permissions; gateway intent constraints do not replace those permissions.
+
 ## 2. Why We Designed It This Way: Key Decisions & Trade-offs
 
 | Decision | Why We Made It | What We Avoided |
@@ -126,8 +228,6 @@ resource "google_agent_registry_service" "governance_mcp" {
 ```
 
 Once the registry entries exist, the `iap-egress` unit (`uv run esmeralda deploy iap-egress --env <env>`, or `make deploy-iap-egress`) grants `roles/iap.egressor` on those entries to the authorized agent principal sets.
-
-*(For local convenience, each module also invokes `apps/services/register_mcp.py`, which writes the Cloud Run URL into a local, gitignored `apps/services/mcp_registry.json` file without calling any external API.)*
 
 ---
 

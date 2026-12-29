@@ -212,7 +212,8 @@ Rather than building custom API key management into our agents, Layer 5 includes
 
 | Layer 5 Apigee Unit | Activated When | What It Deploys |
 | :--- | :--- | :--- |
-| **`apigee/platform`** & **`apigee/products`** | `governance.apigee.enabled = true` | Provisions (or attaches to a BYO) Apigee X organization/environment and defines tiered API Products (`bronze`, `silver`, `gold`) with per-product LLM token attributes. |
+| **`apigee/platform`** | `governance.apigee.enabled = true` | Provisions or attaches to an Apigee X organization and environment. |
+| **`apigee/products`** | Apigee enabled and `partner_access = "apigee"` | Defines tiered partner API products with per-product LLM token attributes. |
 | **`apigee/capabilities/partner-agents`** | `partner_access = "apigee"` | Deploys North-South Apigee proxy bundles exposing selected A2A/ADK agents to external partners with `VerifyAPIKey` / `OAuthV2` authentication. |
 | **`apigee/capabilities/partner-mcp`** | `partner_access = "apigee"` | Exposes curated MCP tool servers to authorized external partner agents with consumer credential verification and Southbound Google ID token minting to the internal entry point (`*.esmeralda.internal`). |
 | **`apigee/capabilities/token-quota`** | `token_quota = "apigee"` | Attaches the `LLMTokenQuota` shared flow (`EnforceOnly` / `CountOnly`) and Server-Sent Events (`EventFlow`) token extraction to enforce per-consumer LLM token budgets. |

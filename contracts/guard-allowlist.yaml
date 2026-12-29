@@ -1,0 +1,188 @@
+# Identifier allowlist for `esmeralda guard` (see docs: Repository Hygiene > Identifier allowlist).
+#
+# The guard extracts every identifier-shaped value (emails, hostnames and URL hosts, GCP project
+# ids in identifier contexts, 12-digit project numbers, billing account ids, organization/folder
+# ids) from added lines (and from every tracked file with --all) and fails on any value that
+# matches none of the patterns below. There is no denylist: a value is either known safe or it is
+# flagged.
+#
+# Patterns: shell-style globs, matched case-insensitively against the whole value, or `re:<regex>`
+# (full match). `any` applies to every kind. Only synthetic, placeholder or public values belong
+# here. To add one, put it under the narrowest kind and category, with a comment if it is not
+# obvious; a reviewer approves the change like any other code.
+
+skip_paths:
+  # Generated lock files and license texts: third-party hosts only, not edited by hand.
+  - uv.lock
+  - infrastructure/.terraform.lock.hcl
+  - "*LICENSE"
+  - "*LICENSE.txt"
+  # The identifier detector's own tests plant non-allowlisted values on purpose.
+  - packages/esmeralda/tests/test_guard_identifiers.py
+
+allow:
+  any:
+    # RFC 2606 / RFC 6761 reserved names.
+    - example.com
+    - example.org
+    - example.net
+    - "*.example.com"
+    - "*.example.org"
+    - "*.example.net"
+    - "*.example"
+    - "*.test"
+    - "*.invalid"
+    - localhost
+    - "*.localhost"
+
+  email:
+    - "*@example.com"
+    - "*@example.org"
+    - "*@example.net"
+    - "*@*.example.com"
+    - "*@*.example"
+    - "*@*.test"
+    # Synthetic service accounts in examples, mocks and tests.
+    - "*@example.iam.gserviceaccount.com"
+    - "*@example-*.iam.gserviceaccount.com"
+    - "*@mock.iam.gserviceaccount.com"
+    - "*@*-mock.iam.gserviceaccount.com"
+    - "*@demo-*.iam.gserviceaccount.com"
+    - "*@my-project.iam.gserviceaccount.com"
+    - "*@gov-project.iam.gserviceaccount.com"
+    - user@other.org  # foreign-domain user in an auth test
+    - "re:[a-z0-9-]+@esm-(dev|prd|cicd)-[a-z-]+\\.iam\\.gserviceaccount\\.com"
+    - "re:service-0{12}@[a-z-]+\\.iam\\.gserviceaccount\\.com"
+    - "*@x.iam"
+    - "*@demo.iam"
+    # The blueprint's private DNS zone.
+    - "*@esmeralda.internal"
+    - "*@*.esmeralda.internal"
+    - "*@secret.internal"
+    # Public project contacts and GitHub no-reply commit addresses.
+    - "*@users.noreply.github.com"
+    - agent@scion.dev
+    - "re:opensource@google\\.com"  # Code of Conduct contact
+
+  hostname:
+    # The blueprint's private DNS zone and test zones.
+    - esmeralda.internal
+    - "*.esmeralda.internal"
+    - "*.example.internal"
+    - example.internal
+    - knowledge-base.internal
+    - secret-host.internal
+    - secret.internal
+    - collector.telemetry.internal
+    - corp.internal
+    - "*.corp.internal"
+    - corp.example
+    - "*.corp.example"
+    - host.docker.internal
+    - metadata.google.internal
+    - "*.svc.cluster.local"
+    # Public Google API, identity and console hosts.
+    - googleapis.com
+    - "*.googleapis.com"
+    - accounts.google.com
+    - cloud.google.com
+    - docs.cloud.google.com
+    - console.cloud.google.com
+    - cla.developers.google.com
+    - bughunters.google.com
+    - developers.google.com
+    - opensource.google
+    - "*.gserviceaccount.com"
+    - gserviceaccount.com
+    - "*.apps.googleusercontent.com"
+    - system.id.goog
+    - "*.system.id.goog"
+    - "re:agents\\.global(\\.(org|proj)-(0+|1|42|111|123|123456|999999|123456789|1234567890|123456789012))?(\\.system\\.id\\.goog)?"
+    - "*.gke.io"
+    - run.app
+    - "*.run.app"
+    - "*.mtls.run.app"
+    - "re:(mock-[a-z0-9-]+|[a-z0-9-]+-mock(-[a-z0-9-]+)?|knowledge-base|[a-z-]+\\.example)(-0{12})?(\\.a)?(\\.us-central1)?\\.run\\.app"
+    # Public registries and package hosts.
+    - gcr.io
+    - "*.gcr.io"
+    - "*-docker.pkg.dev"
+    - "*.pkg.dev"
+    - ghcr.io
+    - docker.io
+    - download.docker.com
+    - pypi.org
+    - files.pythonhosted.org
+    - registry.terraform.io
+    - releases.hashicorp.com
+    - astral.sh
+    - docs.astral.sh
+    # Code hosting and docs sites referenced by the docs.
+    - github.com
+    - api.github.com
+    - docs.github.com
+    - github.com.helper  # git config key `credential.https://github.com.helper`
+    - "*.github.io"
+    - raw.githubusercontent.com
+    - img.shields.io
+    - www.apache.org
+    - www.w3.org
+    - json-schema.org
+    - schema.org
+    - opentelemetry.io
+    - spiffe.io
+    - a2a-protocol.org
+    - modelcontextprotocol.io
+    - locust.io
+    - backstage.io
+    - www.envoyproxy.io
+    - www.terraform.io
+    - developer.hashicorp.com
+    - terragrunt.gruntwork.io
+    - docs.terragrunt.com
+    - jqlang.org
+    - www.conventionalcommits.org
+    - www.contributor-covenant.org
+    - scion.dev
+    - scion.io
+    - containerd.io  # apt package name
+    # Label, annotation and JSON-path keys that look like hosts.
+    - esmeralda.dev
+    - "*.esmeralda.dev"
+    - "*.workload.cloud"
+    # Python module paths and attributes in docs and tests.
+    - esmeralda.query.run
+    - google.adk.apps.app
+    - main.app.app
+    # Kubernetes API groups and label domains.
+    - "*.k8s.io"
+    - "*.x-k8s.io"
+    - app.kubernetes.io
+    # Attacker / probe names used in security docs and tests.
+    - attacker.com
+    - googleapis.com.example.com
+
+  project id:
+    # Public image projects and synthetic project names in docs, mocks and tests.
+    - cloud-builders
+    - cloud-sql-connectors
+    - distroless
+    - "re:esm-(dev|prd|cicd)-[a-z-]+"
+    - "re:esm-cicd-test"
+    - "re:(demo|example|pid|test|gov|my)-[a-z0-9-]+"
+    - "re:[a-z-]+-project"
+    - "re:[a-z]+"
+
+  project number:
+    - "re:0{12}"
+    - "123456789012"
+
+  organization or folder id:
+    - "re:0+"
+    - "1234567890"
+    - "123456"
+
+  billing account id:
+    # The documented placeholders (also exempt in the built-in billing-id rule).
+    - "re:0{6}-0{6}-0{6}"
+    - "re:012345-6789AB-(CDEF01)"

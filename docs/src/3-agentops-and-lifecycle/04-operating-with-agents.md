@@ -63,7 +63,7 @@ Every operational subcommand accepts `--repo PATH` (defaults to `$ESMERALDA_REPO
 | `esmeralda factory <logs\|look\|conversations\|inspect> [<agent>] [--env dev\|prd] [--team <team>] [--json]` | — | Read-only debugging of factory agents without the Scion CLI: an agent's `agent.log` (`logs --tail N`), its current terminal (`look`, exit `1` when it is not running), the project's conversations, your hub notifications and each agent's initial task and creator (`conversations`), and a post-mortem of a stopped agent over IAP SSH (`inspect`: gemini-cli session history and workspace git state copied with `docker cp`, outside the repository, plus a summary). See [Debugging agents](../5-integrations/scion-bootstrap-runbook.md#7-debugging-agents). |
 | `esmeralda logs <target> [--env dev\|prd] [--minutes 30] [--severity DEFAULT] [--limit 50] [--json]` | `make logs TARGET_NAME=... ENV=dev` | Pulls recent Cloud Logging entries for an agent (Reasoning Engine) or MCP/gateway service (Cloud Run), collapsing multi-line Python tracebacks and deduplicating repeated messages with an `(xN)` counter. |
 | `esmeralda contracts [--section all\|entrypoint\|gateway_adapter\|agent_card\|env_yaml] [--json]` | — | Prints the architectural contracts (`entrypoint`, `gateway_adapter`, `agent_card`, `env_yaml`) and each environment's current `gateways` configuration so teams can verify interface compatibility before writing code. |
-| `esmeralda guard [--staged \| --diff <range> \| --all] [--json]` | `make guard` | Public-repository sensitive-content scanner across staged changes, a diff range, or all tracked files. Exits `1` if any secret, forbidden path, or internal/customer marker is detected. |
+| `esmeralda guard [--staged \| --diff <range> \| --all] [--json]` | `make guard` | Public-repository sensitive-content scanner across staged changes, a diff range, or all tracked files. Exits `1` if any secret, forbidden path, or local marker is detected. |
 | `esmeralda state <status\|migrate> [--bucket <name>] [--env all\|shared\|dev\|prd] [--dry-run] [--yes] [--write-env] [--json]` | — | Inspects the active Terraform state backend (`local` vs `gcs`) and safely migrates local `.local_states` units to a Layer 0 or BYO GCS bucket with an automatic pre-migration backup outside the repository. |
 
 ---
@@ -124,8 +124,8 @@ In a zero-trust multi-agent architecture, checking that a Terraform deployment s
 ### Running `esmeralda verify`
 
 ```bash
-# Run all internal entry point route probes + live queries to both specialist and orchestrator
-uv run esmeralda verify --env dev
+# Run all internal route probes + live queries with the operator's own user identity (dev only)
+uv run esmeralda verify --env dev --gcloud-user-token
 
 # Run only the fast gateway route probes (skipping LLM agent queries)
 uv run esmeralda verify --env dev --skip-query
@@ -133,6 +133,18 @@ uv run esmeralda verify --env dev --skip-query
 # When Apigee partner capabilities are enabled, run external B2B partner front-door probes
 uv run esmeralda verify --env dev --partner
 ```
+
+For a supplied user credential, use `ESMERALDA_USER_TOKEN` (preferred over `--user-token` to
+keep it out of process arguments). The explicit dev-only `--gcloud-user-token` fallback is
+used only when no credential is supplied; no fallback is enabled in prd. Configure the allowed
+domains and the frontend OAuth client ID audiences using the
+[MCP operator settings](../2-workloads-and-catalog/02-mcp-tool-servers.md#per-tool-end-user-authorization)
+before deployment. The same token is forwarded to the specialist, its follow-up and the
+orchestrator; it is not printed in verification results. `--partner` remains a separate check
+without a user credential: discovery succeeds, and a user-required tool must return 401.
+Internal verification fails on reported tool errors even if an agent also returns a textual answer.
+An `ESMERALDA_MCP_ALLOWED_USER_AUDIENCES` override replaces the dev defaults: include
+`32555940559.apps.googleusercontent.com` in that dev-only list when using `--gcloud-user-token`.
 
 Under the hood, `uv run esmeralda verify --env dev` executes three verification stages:
 1. **Gateway Route Probes (`scripts/vm/gateway_probes.sh`, run on the test VM over IAP SSH):** Connects from the internal test VM inside the Shared VPC to every host declared in `env.yaml`'s `catalog` (`customers.esmeralda.internal`, `orders.esmeralda.internal`, `notifications.esmeralda.internal`, `order-ops-specialist.esmeralda.internal`), verifying TLS against the internal Root CA, MCP `initialize` handshakes, and A2A agent card retrieval.
@@ -204,12 +216,75 @@ Every MCP tool is annotated with `read_only_hint = True` and `destructive_hint =
 
 Because Esmeralda is a public reference blueprint—and because enterprise teams frequently adapt blueprints alongside internal architecture notes—`make bootstrap` (or `make hooks`) configures Git's `core.hooksPath` to `.githooks`, wiring `esmeralda guard` directly into every commit and push:
 
-* **`.githooks/pre-commit`**: runs `uv run --frozen --package esmeralda esmeralda guard --staged` on staged diffs and file paths, blocking accidental commits of customer names, internal URLs, real GCP project suffixes, billing account IDs, `.env` files, or Terraform state files.
+* **`.githooks/pre-commit`**: runs `uv run --frozen --package esmeralda esmeralda guard --staged` on staged diffs and file paths, blocking accidental commits of internal URLs, real GCP project suffixes, billing account IDs, `.env` files, Terraform state files, or any local marker term.
 * **`.githooks/commit-msg`**: runs `uv run --frozen --package esmeralda esmeralda guard --message-file "$1"` to ensure commit messages stay clean of internal markers or bug IDs.
 * **`.githooks/pre-push`**: runs `uv run --frozen --package esmeralda esmeralda lock --check` (offline) to verify `uv.lock` is in sync before any branch is pushed.
 * **Full repository scan**: `make guard` (or `uv run esmeralda guard --all`) scans every tracked file in the repository on demand.
 
 You can also add local, untracked regex patterns (one case-insensitive regex per line, `#` comments) to `$(git rev-parse --git-common-dir)/info/sensitive-patterns` or point `ESMERALDA_SENSITIVE_PATTERNS_FILE` at a local file outside the repository. To bypass the hook once for a reviewed false positive, set `SKIP_SENSITIVE_SCAN=1`.
+
+### Identifier allowlist
+
+A denylist only catches the names someone thought of in advance. The guard works the other way
+around for environment identifiers: it extracts every value shaped like one and fails on any value
+that is not on the reviewed allowlist in
+[`contracts/guard-allowlist.yaml`](https://github.com/google/esmeralda/blob/main/contracts/guard-allowlist.yaml).
+
+| Detected shape | Examples of what is flagged |
+|---|---|
+| email (and `corporate email` for the company domain) | a real person's or team's address |
+| hostname or URL host (`internal hostname` for `corp`, `intranet`, `internal`, `lan` zones) | a company host, a real Cloud Run URL |
+| project id (after `projects/`, `project =`, `--project`, registry paths) | a real project id with its random suffix |
+| project number (12 digits after `projects/`, `project_number`, `service-`) | a real project number |
+| billing account id, organization or folder id | any real one |
+| monorepo path (`//depot/<path>`, `//<package>:<target>`) | paths from a private monorepo |
+
+The allowlist holds only synthetic, placeholder and public values: RFC 2606 names (`example.com`,
+`*.example`, `*.test`), the blueprint's private zone `*.esmeralda.internal`, the synthetic naming
+schemes (`esm-<env>-*`, `demo-*`, mock service accounts, all-zero numbers), public Google API and
+console hosts (`*.googleapis.com`), public registries and package hosts, documentation sites, and
+the fictional sample data. Generated lock files and license texts are skipped.
+
+* **A finding?** Replace the value with a placeholder (`<project-id>`, `example.com`) or a synthetic
+  value that already matches the allowlist.
+* **A value that is genuinely public or synthetic?** Add it to the narrowest kind in
+  `contracts/guard-allowlist.yaml` (a glob, or `re:<regex>` for a full-match regex), with a comment
+  if it is not obvious. The change is reviewed like any other code. Never add a real environment
+  value.
+* **A one-off on a single line?** End the line with a comment `guard: allow <reason>` (after `#`,
+  `//`, `--`, `;` or `<!--`). The line's
+  identifiers no longer fail the guard, but every escape is printed on each run (and in CI), so a
+  reviewer sees it.
+* **Calibrating?** `uv run --frozen esmeralda guard --all --identifiers-report` lists every value
+  not on the allowlist with its count, without masking (run it locally, not in CI).
+
+Findings print masked values, because CI logs are public.
+
+### Secret scanning with gitleaks
+
+When `gitleaks` is on `PATH`, `esmeralda guard` also runs it with the repository's
+`.gitleaks.toml` (the default gitleaks rules, plus one narrow allowlist entry for the synthetic leak
+canaries in tests): `gitleaks dir` for `--all`, `gitleaks git --log-opts <range>` for `--diff`, and
+the staged changes for `--staged`. Inline `gitleaks:allow` comments are ignored. Without the binary
+the guard prints a notice and skips it. The **Guards** workflow installs a pinned, checksum-verified
+gitleaks release and passes `--require-gitleaks`, so CI always runs it.
+
+### Local marker terms
+
+The built-in rules are generic (keys, tokens, shortlinks, id formats). Names and markers specific to
+your deployment (organization or team names, internal hostnames, project naming schemes) go in a
+**local terms file outside the repository**: `~/.config/esmeralda/guard-terms.txt`, or the path in
+`ESMERALDA_GUARD_TERMS_FILE`. One term or regex per line, `#` comments; each is matched
+case-insensitively as a whole word in added lines, file paths and commit messages. In Python files
+the guard also joins string literals concatenated with `+`, implicit adjacency, `str.join` or
+f-strings before matching, so a term split into fragments is still caught. Without the file the
+guard runs the built-in rules only (it says so, and `esmeralda doctor` reports it); a terms file
+inside the checkout is refused.
+
+!!! warning "Never put deployment-specific markers in the repository"
+    Deployment-specific markers belong in the local terms file, never in the repository, not even
+    split, concatenated or encoded. `tests/guards/test_guard_no_marker_lists.py` fails on a
+    hardcoded word list in the guard sources.
 
 ---
 

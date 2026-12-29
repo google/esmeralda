@@ -51,8 +51,9 @@ dependency "apigee" {
 
 locals {
   env_vars = read_terragrunt_config(find_in_parent_folders("env.yaml"))
-  name     = basename(get_terragrunt_dir())
-  callers  = try(local.env_vars.locals.catalog[local.name].callers, [])
+  name            = basename(get_terragrunt_dir())
+  callers         = try(local.env_vars.locals.catalog[local.name].callers, [])
+  user_credential = try(local.env_vars.locals.catalog[local.name].user_credential, {})
   agent_callers = [
     for caller in local.callers : caller
     if contains(["a2a", "adk"], try(local.env_vars.locals.catalog[caller].kind, ""))
@@ -97,6 +98,17 @@ inputs = {
     policy  = local.env_vars.locals.catalog_attribution.policy
     callers = try(local.env_vars.locals.catalog_attribution.allowlists[local.name], [])
   } : null
+  # Always enforce the catalog tool policy, including when caller attribution is disabled.
+  # Operator lists replace catalog defaults; an explicitly empty override still denies users.
+  tool_authorization = try(local.env_vars.locals.catalog[local.name].tool_authorization, {})
+  user_credential = merge(local.user_credential, {
+    allowed_domains = compact([for domain in split(",", get_env(
+      "ESMERALDA_MCP_ALLOWED_USER_DOMAINS", join(",", try(local.user_credential.allowed_domains, []))
+    )) : trimspace(domain)])
+    allowed_audiences = compact([for audience in split(",", get_env(
+      "ESMERALDA_MCP_ALLOWED_USER_AUDIENCES", join(",", try(local.user_credential.allowed_audiences, []))
+    )) : trimspace(audience)])
+  })
   identity_refs = merge(
     { for k, v in dependency.security.outputs : "layer-3-security:${k}" => v if can(regex("_sa_email$", k)) && v != null },
     {

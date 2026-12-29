@@ -58,6 +58,43 @@ DEV_MAP = {
 }
 ENV_MAPS = {"dev": DEV_MAP, "prd": LEGACY_MAP}
 
+
+def _routing_map(compiled):
+    return {
+        name: {k: v for k, v in target.items() if k not in ("tool_authorization", "user_credential", "description")}
+        for name, target in compiled.items()
+    }
+
+
+@pytest.mark.parametrize("env", ["dev", "prd"])
+def test_tool_policy_and_user_validation_reach_the_compiled_catalog(env):
+    compiled = catalog.compile_terraform(catalog.resolve(REPO, env))
+    for service, tool in (
+        ("orders", "get_order"),
+        ("customers", "get_customer"),
+        ("refunds", "check_refund_eligibility"),
+        ("notifications", "send_customer_update"),
+    ):
+        assert compiled[service]["tool_authorization"][tool] == {"mode": "user_required", "sensitive": True}
+        credential = compiled[service]["user_credential"]
+        assert credential["accept"] is True
+        assert credential["allowed_domains"] == []  # operator must configure domains; never a fictional allowlist
+        assert ("32555940559.apps.googleusercontent.com" in credential["allowed_audiences"]) == (env == "dev")
+    assert compiled["knowledge-base"]["tool_authorization"]["search_policies"]["mode"] == "workload"
+    assert compiled["knowledge-base"]["tool_authorization"]["get_policy"]["mode"] == "workload"
+
+
+def test_production_rejects_the_gcloud_cli_audience(repo):
+    path = repo / "catalog/environments/prd.yaml"
+    path.write_text(path.read_text().replace("overrides: {}", """overrides:
+  targets:
+    orders:
+      user_credential:
+        allowed_audiences: [32555940559.apps.googleusercontent.com]
+"""))
+    with pytest.raises(CatalogError, match="gcloud CLI.*only in dev"):
+        catalog.resolve(repo, "prd")
+
 # The per-target Agent Gateway lists, as catalog refs. Agents call out with their own Agent Identity
 # (no shared workload identity, no agent service account).
 _ORDER_OPS_ON_MCP = [
@@ -160,7 +197,7 @@ def test_repo_catalog_compiles_to_the_legacy_env_yaml_map(env):
     compiled = catalog.compile_terraform(resolved)
     # The legacy map, plus each entry's Agent Registry description (#220).
     assert all(entry["description"] for entry in compiled.values())
-    assert {n: {k: v for k, v in e.items() if k != "description"} for n, e in compiled.items()} == ENV_MAPS[env]
+    assert _routing_map(compiled) == ENV_MAPS[env]
     # Caller order is preserved (list attributes in the units).
     assert compiled["customers"]["callers"] == LEGACY_MAP["customers"]["callers"]
 
@@ -183,7 +220,7 @@ def test_examples_are_resolved_but_not_compiled():
 def test_policy_defaults_fill_the_resolved_view_only():
     resolved = catalog.resolve(REPO, "prd")
     assert resolved.targets["orders"]["gateway"] == "direct"
-    assert resolved.targets["orders"]["user_credential"] == {"accept": False}
+    assert resolved.targets["support-assistant"]["user_credential"] == {"accept": False}
     # Explicit values win over defaults.
     assert resolved.targets["order-ops-specialist"]["observability"]["usage_sources"] == ["gateway", "workload"]
     assert resolved.targets["order-ops-specialist"]["observability"]["sampling"] == 1.0
@@ -605,8 +642,7 @@ def test_environment_overrides_merge_maps_and_null_deletes(repo):
     assert compiled["orders"]["callers"] == ["order-ops-specialist"]
     assert compiled["support-assistant"]["timeout"] == 900
     assert compiled["support-assistant"]["token"] == "access"  # merged, not replaced
-    dev = catalog.compile_terraform(catalog.resolve(repo, "dev"))
-    assert {n: {k: v for k, v in e.items() if k != "description"} for n, e in dev.items()} == DEV_MAP
+    assert _routing_map(catalog.compile_terraform(catalog.resolve(repo, "dev"))) == DEV_MAP
 
 
 def test_override_is_validated(repo):
@@ -1020,3 +1056,25 @@ def test_envoy_agent_host_warning_in_resolve_and_doctor(repo):
     doctor_warnings = ops_repo._check_envoy_agent_hosts(repo, "dev")
     assert len(doctor_warnings) == 1
     assert "order-ops-specialist" in doctor_warnings[0] and "Agent Runtime" in doctor_warnings[0]
+
+
+def test_envoy_agent_host_warning_with_multiline_nested_host_rules(repo):
+    env_yaml = repo / "infrastructure/live/dev/env.yaml"
+    env_yaml.parent.mkdir(parents=True, exist_ok=True)
+    env_yaml.write_text(
+        "locals {\n"
+        "  gateways = {\n"
+        '    default = "direct"\n'
+        '    enabled = ["envoy"]\n'
+        "    host_rules = {\n"
+        '      "orders"               = "envoy" # -> orders.<domain> via Envoy\n'
+        '      "order-ops-specialist" = "envoy" # } brace in a comment\n'
+        "    }\n"
+        "    hybrid_agent_backend = true\n"
+        '    agent_backend        = "hybrid"\n'
+        "  }\n"
+        "}\n"
+    )
+    warnings = catalog.resolve(repo, "dev").gateway_warnings
+    assert len(warnings) == 1
+    assert "(order-ops-specialist)" in warnings[0] and "Agent Runtime" in warnings[0]

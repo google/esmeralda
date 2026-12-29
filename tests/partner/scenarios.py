@@ -99,7 +99,7 @@ class Scenario:
         """None when the response meets the expectation, else a short reason (never echoes headers)."""
         if status not in self.expect:
             return f"HTTP {status}, expected {'/'.join(str(c) for c in sorted(self.expect))}"
-        if self.contains and status < 300 and self.contains.lower() not in (text or "").lower():
+        if self.contains and self.contains.lower() not in (text or "").lower():
             return f"HTTP {status} without '{self.contains}' in the response"
         return None
 
@@ -239,17 +239,17 @@ SCENARIOS: Tuple[Scenario, ...] = (
     ),
     Scenario(
         name="mcp-tools-call-allowed",
-        description="Partner key -> MCP tools/call get_order (in allowed_mcp_tools) for ORD-2026-4102 -> 200",
+        description="Partner key -> product-allowed get_order without a verified end-user identity -> 401",
         proxy="partner-mcp",
         method="POST",
         path=f"{MCP_BASE}/orders/mcp",
-        expect=frozenset({200}),
+        expect=frozenset({401}),
         headers=MCP,
         body=_mcp_rpc("tools/call", {"name": "get_order", "arguments": {"order_id": "ORD-2026-4102"}}),
-        contains="ORD-2026-4102",
+        contains="User authorization denied",
         weight=2,
         probe=7,
-        label="Allowed MCP tool call answered (get_order)",
+        label="User-required MCP tool rejected without end-user identity (get_order)",
     ),
     # --- partner-agents: real orchestrator answers (SSE) ---------------------------------------
     _orchestrator(

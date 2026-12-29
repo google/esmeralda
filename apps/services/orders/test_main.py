@@ -127,7 +127,9 @@ def test_health_endpoint():
 
 
 def test_mcp_tools_list_and_call():
-    with TestClient(app) as client:
+    # Business-response test; the served CallerGuard boundary is exercised with signed tokens
+    # in packages/esmeralda/tests/test_mcp_authz.py.
+    with TestClient(main.app.app) as client:
         list_resp = client.post(
             "/mcp",
             headers=MCP_HEADERS,

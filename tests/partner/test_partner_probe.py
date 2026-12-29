@@ -59,7 +59,7 @@ class FakeFrontDoor(BaseHTTPRequestHandler):
             if body["method"] == "tools/call" and body["params"]["name"] != "get_order":
                 return self._reply(403, b'{"error":"tool_forbidden"}')
             if body["method"] == "tools/call":
-                return self._reply(200, b'{"result":{"content":[{"type":"text","text":"ORD-2026-4102"}]}}')
+                return self._reply(401, b'{"error":"User authorization denied"}')
             return self._reply(200, b'{"result":{"tools":[{"name":"get_order"}]}}')
         if self.path.endswith(":streamQuery?alt=sse"):
             if self.headers.get("Accept") != "text/event-stream":  # the quota probe (JSON route)
@@ -104,6 +104,7 @@ def test_every_probe_passes_against_a_conformant_front_door(server, capsys) -> N
     assert all(results), out
     assert "✅ Probe 4: Orchestrator SSE stream answered (TTFB=" in out
     assert "✅ Probe 5: Quota exhaustion rejected (HTTP 429)" in out
+    assert "✅ Probe 6:" in out and "✅ Probe 7:" in out
     assert {seen["host"] for seen in SEEN} == {"partner.example.internal"}
     assert KEY not in out
 
@@ -136,3 +137,11 @@ def test_wrong_status_fails_with_reason(server, capsys) -> None:
 def test_main_requires_configuration(capsys) -> None:
     assert probe.main({}) == 2
     assert "PARTNER_API_KEY" in capsys.readouterr().out
+
+
+def test_probe_7_rejects_gateway_401_instead_of_guard_denial(server, capsys) -> None:
+    p7 = next(s for s in sc.probes() if s.probe == 7)
+    assert not probe.run_probe(p7, _factory(server), "h", "wrong-key", quota=False)
+    out = capsys.readouterr().out
+    assert "Probe 7:" in out and "without 'User authorization denied'" in out
+    assert "wrong-key" not in out

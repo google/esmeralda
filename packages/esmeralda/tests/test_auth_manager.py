@@ -17,25 +17,17 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import io
 import json
-import time
 from types import SimpleNamespace
 
 import httpx
 import pytest
 
-from esmeralda import auth, auth_manager, cli, context, mcp, mcp_authz
+from esmeralda import auth, auth_manager, cli, context, mcp
 from esmeralda import query as q
 from esmeralda.config import AgentConfig
 from esmeralda.report import Report
-
-
-def _make_jwt(claims: dict) -> str:
-    header = base64.urlsafe_b64encode(json.dumps({"alg": "RS256", "typ": "JWT"}).encode()).decode().rstrip("=")
-    payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
-    return f"{header}.{payload}.signature"
 
 
 @pytest.fixture(autouse=True)
@@ -208,100 +200,7 @@ def test_mcp_headers_for_attaches_delegated_user_token_and_spiffe_id(monkeypatch
 # ---------------------------------------------------------------------------
 
 
-def test_mcp_authz_fails_closed_when_enforced_and_token_missing(monkeypatch):
-    monkeypatch.setenv("MCP_ENFORCE_USER_AUTH", "true")
-    with pytest.raises(mcp_authz.AuthorizationError) as exc_info:
-        mcp_authz.verify_request({"X-API-Key": "order_ops_specialist"})
-    assert exc_info.value.status_code == 401
-    assert "X-User-Token" in str(exc_info.value)
-
-    # The configured header, the default and the legacy header are all read.
-    monkeypatch.setenv("MCP_ENFORCE_USER_AUTH", "false")
-    jwt = _make_jwt({"sub": "u-1", "email": "user@example.org", "exp": int(time.time()) + 600})
-    for header in ("X-User-Token", "User-Auth-Token"):
-        assert mcp_authz.verify_request({header: jwt}).email == "user@example.org"
-    monkeypatch.setenv("USER_CREDENTIAL_HEADER", "X-Dms-User")
-    assert mcp_authz.verify_request({"X-Dms-User": jwt}).email == "user@example.org"
-    assert mcp_authz.user_token_headers() == ["X-Dms-User", "X-User-Token", "User-Auth-Token"]
-
-
-def test_mcp_authz_rejects_service_account_tokens_masquerading_as_user():
-    sa_jwt = _make_jwt(
-        {
-            "iss": "https://accounts.google.com",
-            "sub": "10987654321",
-            "email": "sa-esmeralda-mcp-invoker@my-project.iam.gserviceaccount.com",
-            "exp": int(time.time()) + 3600,
-        }
-    )
-    with pytest.raises(mcp_authz.AuthorizationError) as exc_info:
-        mcp_authz.verify_request({"User-Auth-Token": sa_jwt}, enforce=True)
-    assert exc_info.value.status_code == 403
-    assert "gserviceaccount.com" in str(exc_info.value)
-
-    # Also rejected when enforce=False (workload SAs must never masquerade as end-user tokens)
-    with pytest.raises(mcp_authz.AuthorizationError):
-        mcp_authz.verify_request({"User-Auth-Token": sa_jwt}, enforce=False)
-
-
-def test_mcp_authz_accepts_valid_human_user_jwt_and_spiffe_id():
-    spiffe_uri = (
-        "principal://agents.global.org-123456789.system.id.goog/"
-        "resources/aiplatform/projects/111222333/locations/us-central1/reasoningEngines/999"
-    )
-    user_jwt = _make_jwt(
-        {
-            "iss": "https://accounts.google.com",
-            "sub": "user-subject-123",
-            "email": "developer@example.org",
-            "exp": int(time.time()) + 3600,
-        }
-    )
-    verified = mcp_authz.verify_request(
-        {
-            "User-Auth-Token": f"Bearer {user_jwt}",
-            "X-Agent-Spiffe-Id": spiffe_uri,
-        },
-        enforce=True,
-    )
-    assert verified.enforced is True
-    assert verified.user_identity == "user-subject-123"
-    assert verified.email == "developer@example.org"
-    assert verified.agent_spiffe_id == spiffe_uri
-
-
-def test_mcp_authz_rejects_expired_jwt_and_invalid_spiffe_id():
-    expired_jwt = _make_jwt(
-        {
-            "sub": "user-1",
-            "email": "developer@example.org",
-            "exp": int(time.time()) - 60,
-        }
-    )
-    with pytest.raises(mcp_authz.AuthorizationError) as exc_info:
-        mcp_authz.verify_request({"User-Auth-Token": expired_jwt}, enforce=True)
-    assert exc_info.value.status_code == 401
-    assert "expired" in str(exc_info.value)
-
-    valid_jwt = _make_jwt({"sub": "user-1", "email": "developer@example.org", "exp": int(time.time()) + 600})
-    with pytest.raises(mcp_authz.AuthorizationError) as spiffe_exc:
-        mcp_authz.verify_request(
-            {"User-Auth-Token": valid_jwt, "X-Agent-Spiffe-Id": "https://not-a-spiffe-id"},
-            enforce=True,
-        )
-    assert spiffe_exc.value.status_code == 403
-
-
-def test_mcp_authz_supports_mock_user_when_not_enforced_and_domain_policy(monkeypatch):
-    monkeypatch.setenv("AUTHZ_MOCK_USER", "local.dev@example.org")
-    verified = mcp_authz.verify_request({}, enforce=False)
-    assert verified.user_identity == "local.dev@example.org"
-    assert verified.email == "local.dev@example.org"
-
-    # Domain restriction when explicitly configured via allowed_domains
-    user_jwt = _make_jwt({"sub": "u-1", "email": "user@other.org", "exp": int(time.time()) + 600})
-    with pytest.raises(mcp_authz.AuthorizationError):
-        mcp_authz.verify_request({"User-Auth-Token": user_jwt}, enforce=True, allowed_domains=["example.org"])
+# Cryptographic MCP validation and real tools/call regressions live in test_mcp_authz.py.
 
 
 # ---------------------------------------------------------------------------

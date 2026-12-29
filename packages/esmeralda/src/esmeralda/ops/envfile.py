@@ -49,6 +49,7 @@ PREFIX = "ESMERALDA_"
 DEFAULT_ENV_FILE = Path("~/.config/esmeralda/env")
 # Template of the env file, relative to the repository root (source of truth for the variables).
 EXAMPLE_FILE = "infrastructure/esmeralda.env.example"
+_EMPTY_LIST_OVERRIDES = frozenset({"ESMERALDA_MCP_ALLOWED_USER_DOMAINS", "ESMERALDA_MCP_ALLOWED_USER_AUDIENCES"})
 _KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -133,10 +134,12 @@ def read(environ: Mapping[str, str] | None = None) -> EnvFile:
 
 
 def apply(environ: MutableMapping[str, str], env_file: EnvFile | None = None) -> list[str]:
-    """Sets the env file's variables that ``environ`` lacks (empty counts as unset); returns their names."""
+    """Fill unset variables; explicit empty authorization lists deny users and must not be replaced."""
     env_file = read(environ) if env_file is None else env_file
     loaded = []
     for key, value in env_file.values.items():
+        if key in _EMPTY_LIST_OVERRIDES and key in environ:
+            continue
         if not (environ.get(key) or "").strip():
             environ[key] = value
             loaded.append(key)
@@ -146,7 +149,7 @@ def apply(environ: MutableMapping[str, str], env_file: EnvFile | None = None) ->
 def source(key: str, environ: Mapping[str, str] | None = None, env_file: EnvFile | None = None) -> str:
     """Where ``key`` comes from: ``env``, ``env-file`` or ``missing``."""
     environ = os.environ if environ is None else environ
-    if (environ.get(key) or "").strip():
+    if (environ.get(key) or "").strip() or (key in _EMPTY_LIST_OVERRIDES and key in environ):
         return "env"
     env_file = read(environ) if env_file is None else env_file
     if (env_file.values.get(key) or "").strip():

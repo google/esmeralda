@@ -14,6 +14,17 @@ callers:
   order-ops-specialist: {}
   test-vm: {}
 
+user_credential:
+  accept: true
+  # OAuth client ID(s) of the frontend obtaining the user's token, not MCP service URLs.
+  # The same user token is forwarded to each service. Empty denies until configured.
+  allowed_audiences: []
+  # Operators must configure their own domains; an empty list denies user-authorized calls.
+  allowed_domains: []
+tool_authorization:
+  check_refund_eligibility: { mode: user_required, sensitive: true }
+  initiate_refund: { mode: user_required, sensitive: true }
+
 observability:
   usage_sources: [workload]
   framework: custom

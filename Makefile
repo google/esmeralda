@@ -64,6 +64,10 @@ _esm_env_billing := $(ESMERALDA_BILLING_ACCOUNT)
 _esm_env_org := $(ESMERALDA_ORG_ID)
 _esm_env_alert := $(ESMERALDA_ALERT_EMAIL)
 _esm_env_state_bucket := $(ESMERALDA_STATE_BUCKET)
+_esm_domains_origin := $(origin ESMERALDA_MCP_ALLOWED_USER_DOMAINS)
+_esm_domains := $(ESMERALDA_MCP_ALLOWED_USER_DOMAINS)
+_esm_audiences_origin := $(origin ESMERALDA_MCP_ALLOWED_USER_AUDIENCES)
+_esm_audiences := $(ESMERALDA_MCP_ALLOWED_USER_AUDIENCES)
 -include $(ESMERALDA_ENV_FILE)
 ifneq ($(strip $(_esm_env_billing)),)
 ESMERALDA_BILLING_ACCOUNT := $(_esm_env_billing)
@@ -76,6 +80,19 @@ ESMERALDA_ALERT_EMAIL := $(_esm_env_alert)
 endif
 ifneq ($(strip $(_esm_env_state_bucket)),)
 ESMERALDA_STATE_BUCKET := $(_esm_env_state_bucket)
+endif
+# An explicitly empty authorization list is a deny-all override, not an unset value.
+ifneq ($(_esm_domains_origin),undefined)
+ESMERALDA_MCP_ALLOWED_USER_DOMAINS := $(_esm_domains)
+endif
+ifneq ($(_esm_audiences_origin),undefined)
+ESMERALDA_MCP_ALLOWED_USER_AUDIENCES := $(_esm_audiences)
+endif
+ifneq ($(origin ESMERALDA_MCP_ALLOWED_USER_DOMAINS),undefined)
+export ESMERALDA_MCP_ALLOWED_USER_DOMAINS
+endif
+ifneq ($(origin ESMERALDA_MCP_ALLOWED_USER_AUDIENCES),undefined)
+export ESMERALDA_MCP_ALLOWED_USER_AUDIENCES
 endif
 # Export only what is set (exporting an undefined variable would pass an empty string to Terragrunt).
 ifneq ($(strip $(ESMERALDA_BILLING_ACCOUNT)),)
@@ -282,10 +299,10 @@ build-service-notifications: ## Build and push the Notifications MCP image
 build-service-envoy: ## Build and push the Envoy gateway image (digest-pinned upstream Envoy, no custom code)
 	@$(ESM) build envoy-gateway $(BUILD_FLAGS)
 
-build-services: ## Build all MCP service + Envoy gateway images concurrently
+build-services: ## Build all MCP service images concurrently (and re-tag envoy-gateway if it already exists)
 	@$(ESM) build services $(BUILD_FLAGS)
 
-build-images: build-services build-agents ## Build every image deployed by Layer 5
+build-images: build-services build-agents ## Build or re-tag every image deployed by Layer 5
 
 # ==============================================================================
 # Layer 5: workloads (agents -> MCP services -> gateways -> entry point -> IAP egress), Terragrunt DAG order
@@ -352,10 +369,10 @@ verify: ## Run gateway conformance probes and remote specialist + orchestrator q
 logs: ## Fetch recent Cloud Logging entries for an agent or MCP service: TARGET_NAME=<target> ENV=<env>
 	@uv run esmeralda logs $(TARGET_NAME) --env $(ENV)
 
-guard: ## Scan all tracked files in the repository for secrets and forbidden internal strings
+guard: ## Scan all tracked files for secrets, identifiers not on contracts/guard-allowlist.yaml and forbidden strings (+ gitleaks if installed)
 	@uv run esmeralda guard --all
 
-guard-staged: ## Scan staged files for secrets and forbidden internal strings
+guard-staged: ## Scan staged changes for secrets, identifiers not on the allowlist and forbidden strings (+ gitleaks if installed)
 	@uv run esmeralda guard --staged
 
 build-package: ## Build a standalone wheel and sdist of the esmeralda package (as esmeralda-platform; not published on PyPI) into dist/ and verify contents

@@ -48,13 +48,14 @@ _EXCLUDE_GW_RE = re.compile(r'exclude\s*\{[^}]*gateways\.enabled\s*,\s*"([^"]+)"
 _EXCLUDE_CAP_RE = re.compile(
     r'exclude\s*\{[^}]*governance\.capabilities\.(\w+)\s*,\s*"([^"]*)"\s*\)\s*==\s*"apigee"', re.DOTALL
 )
-# Fallback when a unit's terragrunt.hcl has no parsable exclude block: Apigee capability unit
+# Fallback when a unit's terragrunt.hcl has no parsable exclude block: Apigee unit
 # (directory name) -> env.yaml `governance.capabilities` key (see modules/4-governance/capabilities.tf).
 APIGEE_CAPABILITY_KEYS = {
     "cross-cloud": "cross_cloud",
     "llm-gateway": "model_gateway",
     "partner-agents": "partner_access",
     "partner-mcp": "partner_access",
+    "products": "partner_access",
     "token-quota": "token_quota",
     "usage-metering": "usage_metering",
 }
@@ -119,7 +120,7 @@ def unit_dependencies(root: Path, env: str, unit: str) -> list[str]:
 
 
 def apigee_capability_key(hcl_path: Path, unit: str) -> tuple[str, str | None]:
-    """The ``governance.capabilities`` key (and its default) that gates an Apigee capability unit.
+    """The ``governance.capabilities`` key (and its default) that gates an Apigee unit.
 
     Read from the unit's own ``exclude`` block, so ``units``/``plan --all`` follow the same condition
     Terragrunt does (``partner-agents`` and ``partner-mcp`` are both gated by ``partner_access``).
@@ -141,7 +142,7 @@ def unit_enabled(root: Path, env: str, unit: str) -> bool:
             apigee_enabled = bool((gov.get("apigee") or {}).get("enabled", False))
             if not apigee_enabled:
                 return False
-            if unit.startswith("layer-5-workloads/apigee/capabilities/"):
+            if unit == "layer-5-workloads/apigee/products" or unit.startswith("layer-5-workloads/apigee/capabilities/"):
                 cap_key, default = apigee_capability_key(hcl_path, unit)
                 caps = gov.get("capabilities") or {}
                 return caps.get(cap_key, default) == "apigee"
@@ -449,6 +450,7 @@ def plan_unit(
     all_units: bool = False,
     timeout: float = 900.0,
     directory: Path | None = None,
+    extra_args: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Read-only plan of one unit (``-lock=false``) or ``--all`` enabled units, summarised."""
     if all_units or unit == "--all":
@@ -458,7 +460,7 @@ def plan_unit(
     out.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
     planned = repo.run(
-        repo.terragrunt_cmd("plan", "-lock=false", "-input=false", "-no-color", f"-out={out}"),
+        repo.terragrunt_cmd("plan", "-lock=false", "-input=false", "-no-color", f"-out={out}", *extra_args),
         cwd=directory,
         timeout=timeout,
         what=f"terragrunt plan ({unit})",
@@ -520,6 +522,7 @@ def apply_unit(
     allow_local_state: bool = False,
     timeout: float = 900.0,
     directory: Path | None = None,
+    extra_args: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Plans ``unit`` to a planfile first, enforces the destroy guard, and applies the saved planfile.
 
@@ -534,7 +537,7 @@ def apply_unit(
         refusal = state.local_state_refusal(root, env, resolved)
         if refusal:
             return refusal
-    planned = plan_unit(root, env, resolved, timeout=timeout, directory=directory)
+    planned = plan_unit(root, env, resolved, timeout=timeout, directory=directory, extra_args=extra_args)
     counts = planned.get("counts") or {}
     destroy_count = int(counts.get("destroy", 0)) + int(counts.get("replace", 0))
     if destroy_count > 0 and not allow_destroy:

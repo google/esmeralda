@@ -153,20 +153,80 @@ def backend(root: Path, env: str) -> str:
     return "gcs" if bucket else "local"
 
 
+def _strip_hcl_comments(text: str) -> str:
+    """``text`` without ``#``, ``//`` and ``/* */`` comments; comment markers inside strings are kept."""
+    out: list[str] = []
+    i, n, in_string = 0, len(text), False
+    while i < n:
+        char = text[i]
+        if in_string:
+            if char == "\\" and i + 1 < n:
+                out.append(text[i : i + 2])
+                i += 2
+                continue
+            in_string = char != '"'
+            out.append(char)
+            i += 1
+        elif char == '"':
+            in_string = True
+            out.append(char)
+            i += 1
+        elif char == "#" or text.startswith("//", i):
+            end = text.find("\n", i)
+            i = n if end < 0 else end
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            i = n if end < 0 else end + 2
+            out.append(" ")
+        else:
+            out.append(char)
+            i += 1
+    return "".join(out)
+
+
+def _hcl_block_body(text: str, key: str) -> str | None:
+    """The body of the first ``key = { ... }`` map in comment-free ``text``, matched by brace depth.
+
+    Nested maps (such as a multi-line ``host_rules = { ... }``) stay inside the body; braces inside
+    strings are ignored. ``None`` when the key is absent or its map is never closed.
+    """
+    start = re.search(rf"(?<![\w-]){key}\s*=\s*\{{", text)
+    if not start:
+        return None
+    depth, in_string = 1, False
+    i = start.end()
+    while i < len(text):
+        char = text[i]
+        if in_string:
+            if char == "\\":
+                i += 1
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start.end() : i]
+        i += 1
+    return None
+
+
 def gateways_block(root: Path, env: str) -> dict[str, Any]:
     """The ``gateways = { enabled, default, host_rules }`` block of env.yaml, parsed."""
-    text = env_locals(root, env)
-    match = re.search(r"^\s*gateways\s*=\s*\{(.*?)^\s*\}", text, re.MULTILINE | re.DOTALL)
-    if not match:
+    body = _hcl_block_body(_strip_hcl_comments(env_locals(root, env)), "gateways")
+    if body is None:
         return {}
-    body = re.sub(r"#.*", "", match.group(1))
-    enabled = re.search(r"enabled\s*=\s*\[([^\]]*)\]", body)
-    default = re.search(r'default\s*=\s*"([^"]*)"', body)
-    rules = re.search(r"host_rules\s*=\s*\{([^}]*)\}", body)
+    rules = _hcl_block_body(body, "host_rules")
+    top_level = body.replace(rules, "") if rules else body
+    enabled = re.search(r"(?<![\w-])enabled\s*=\s*\[([^\]]*)\]", top_level)
+    default = re.search(r'(?<![\w-])default\s*=\s*"([^"]*)"', top_level)
     return {
         "enabled": re.findall(r'"([^"]+)"', enabled.group(1)) if enabled else [],
         "default": default.group(1) if default else None,
-        "host_rules": dict(re.findall(r'"?([\w.-]+)"?\s*=\s*"([^"]+)"', rules.group(1))) if rules else {},
+        "host_rules": dict(re.findall(r'"?([\w.-]+)"?\s*=\s*"([^"]+)"', rules)) if rules else {},
     }
 
 
@@ -186,17 +246,22 @@ def governance_block(root: Path, env: str) -> dict[str, Any]:
         idx += 1
     body = text[start_match.end() : idx - 1]
     apigee_match = re.search(r"apigee\s*=\s*\{([^}]*)\}", body, re.DOTALL)
-    apigee_enabled = False
+    apigee_cfg: dict[str, Any] = {"enabled": False}
     if apigee_match:
-        en_match = re.search(r"enabled\s*=\s*(true|false)", apigee_match.group(1))
+        apigee_body = apigee_match.group(1)
+        en_match = re.search(r"\benabled\s*=\s*(true|false)", apigee_body)
         if en_match:
-            apigee_enabled = en_match.group(1) == "true"
+            apigee_cfg["enabled"] = en_match.group(1) == "true"
+        for str_key in ("environment_type", "billing_type"):
+            m = re.search(rf'\b{str_key}\s*=\s*"([^"]+)"', apigee_body)
+            if m:
+                apigee_cfg[str_key] = m.group(1)
     caps_match = re.search(r"capabilities\s*=\s*\{([^}]*)\}", body, re.DOTALL)
     capabilities: dict[str, str] = {}
     if caps_match:
         capabilities = dict(re.findall(r'([\w_]+)\s*=\s*"([^"]+)"', caps_match.group(1)))
     return {
-        "apigee": {"enabled": apigee_enabled},
+        "apigee": apigee_cfg,
         "capabilities": capabilities,
     }
 
@@ -827,6 +892,23 @@ def doctor(root: Path, env: str = "dev") -> dict[str, Any]:
 
     checks.append(state.doctor_check(root, env))
 
+    from esmeralda.ops import guard
+
+    terms = guard.terms_status(root)
+    checks.append(
+        {
+            "name": "guard_local_markers",
+            "status": "warn" if terms.get("error") else "ok",
+            "required": False,
+            "detail": terms.get("error")
+            or (
+                f"{terms['terms']} local marker term(s) in {terms['path']}"
+                if terms["configured"]
+                else f"no local marker terms file ({terms['path']}); esmeralda guard runs the built-in rules only"
+            ),
+        }
+    )
+
     envoy_warnings = _check_envoy_agent_hosts(root, env)
     checks.append(
         {
@@ -884,7 +966,10 @@ _HINTS = [
         "plan layers 0-1; deploy layer by layer",
     ),
     (
-        r"permission[_ ]denied|\b403\b|does not have .*permission",
+        # A bare "403" also matches the milliseconds of a Terragrunt timestamp ("19:45:29.403 STDOUT ..."):
+        # only a status code named as one ("googleapi: Error 403", "HTTP 403", "403 Forbidden") counts.
+        r"permission[_ ]denied|\b(?:error|http|status|code|forbidden)[\s:=]+403\b|\b403 forbidden\b"
+        r"|does not have .*permission",
         "permission denied: check the active account (`gcloud auth list`) and its IAM roles on the project",
     ),
     (r"error acquiring the state lock", "state is locked by another run: wait for it, or check for a stuck lock"),
@@ -926,7 +1011,8 @@ def error_lines(text: str, limit: int = 6) -> list[str]:
 
     Terragrunt v1 prints ``error occurred:`` followed by the causes as ``* ...`` bullets that carry
     no ``Error:`` marker: those bullets are kept, the generic ``TIP (...)`` lines are dropped, and
-    absolute paths up to ``infrastructure/live/`` are shortened to the unit path.
+    absolute paths up to ``infrastructure/live/`` are shortened to the unit path. Lines are kept whole:
+    provider errors put their cause at the end of a long line ("... both failed. Final error: ...").
     """
     lines = []
     for raw in text.splitlines():
@@ -943,7 +1029,7 @@ def error_lines(text: str, limit: int = 6) -> list[str]:
         if re.search(r"\bError:|\bERROR:|failed", line) or (after_tg_error and line.startswith("* ")):
             errors.append(line)
     picked = errors or [line for line in lines if re.search(r"error", line, re.I)] or lines
-    return [line[:300] for line in picked[-limit:]]
+    return picked[-limit:]
 
 
 def failure(what: str, result: subprocess.CompletedProcess[str]) -> OpsError:

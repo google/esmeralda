@@ -429,10 +429,9 @@ EOF
   notification_channels = local.email_channel_names
 }
 
-# 8. Entry point health: no synthetic uptime check. A public uptime check can't reach the internal
-# entry point (a private one, with VPC checkers and an OIDC token, could: a follow-up). The ingress
-# dashboard charts the entry point's request rate by response code class (internal ALB metrics), and
-# `make test-gateway` probes every catalog host from inside the VPC.
+# 8. Entry point health: the layer-5 test VM probes the private listener independently of traffic.
+# The ingress dashboard charts the entry point's request rate by response code class (internal
+# ALB metrics), and `make test-gateway` probes every catalog host from inside the VPC.
 
 # 8a. Alert Policy: Ingress Gateway 5xx Ratio (Envoy gateway only; skipped when gateway_service_name is empty)
 # Only when the Envoy adapter is enabled (gateways.enabled): the built-in direct backend has no proxy

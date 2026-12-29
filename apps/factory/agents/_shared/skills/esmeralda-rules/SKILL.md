@@ -18,6 +18,8 @@ Esmeralda is a public open-source blueprint. Never write any of the following in
 
 If you discover sensitive content anywhere in the working tree or git history, stop immediately and escalate to a human maintainer via `sciontool status ask_user`.
 
+**Run `make guard-staged` before every commit** (it runs `esmeralda guard --staged`; the pre-commit hook runs it too). The guard fails on any identifier (email, hostname, project id or number, billing, organization or folder id) that is not on `contracts/guard-allowlist.yaml`: replace it with a placeholder or a synthetic value. Never add a real value to the allowlist, never add a `guard: allow` escape comment yourself, and never bypass the hook with `SKIP_SENSITIVE_SCAN`; if you believe a value is safe and public, ask a human via `sciontool status ask_user`.
+
 ## 2. Python & Dependency Discipline
 
 - The factory container image sets `UV_FROZEN=1` (and `Makefile` exports `UV_FROZEN := 1`), so `uv run` never re-locks `uv.lock`. Inside the container, run tests and guards via flagless `Makefile` targets (`make test-file T=<path[::test]>`, `make test`, `make test-guards`, `make guard`, `make guard-staged`) and flagless `uv run <tool>` instead of passing `--frozen` on the command line: `make test-file` installs the full locked CI workspace environment (`--all-packages --all-extras`), avoiding missing-extra `ImportError`s (such as `sse-starlette` in A2A tests), while keeping `--*` flags off the command line so `gemini-cli` does not pause on false-positive `Untrusted Command Flags Detected` prompts when a flag also appears inside fetched issue or PR text.
@@ -46,7 +48,7 @@ Before marking any implementation or review task complete, run the repository's 
 
 1. `make test`
 2. `make test-guards`
-3. `make guard` (and `make guard-staged` before committing; both run `esmeralda guard` with `UV_FROZEN=1`)
+3. `make guard` (and `make guard-staged` before every commit, without exception; both run `esmeralda guard` with `UV_FROZEN=1`)
 
 If a check fails, fix the root cause or report the exact failure output. Never skip or silence a failing test or guard.
 

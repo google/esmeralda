@@ -57,6 +57,7 @@ library only, so services that don't depend on the ``esmeralda`` package can ven
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import contextvars
 import json
@@ -77,6 +78,9 @@ IDENTITY_HEADERS = ("x-serverless-authorization", "authorization")
 CLOUD_RUN_IAM = "cloud_run_iam"
 """``token_validated_by`` value: Cloud Run IAM validated the identity header before the request arrived."""
 DEFAULT_EXEMPT_PATHS = ("/health", "/healthz")
+TOOL_AUTHORIZATION_ENV = "ESMERALDA_TOOL_AUTHORIZATION"
+AUTHORIZATION_MODES = ("workload", "user_optional", "user_required")
+MAX_MCP_BODY = 1048576
 
 DENY, FLAG = "deny", "flag"
 REJECT, BILL_OWN_TEAM = "reject", "bill_own_team"
@@ -337,14 +341,63 @@ def _ensure_decision_logging() -> None:
         logger.propagate = False
 
 
+class _InvalidToolRequest(Exception):
+    def __init__(self, status: int, reason: str):
+        super().__init__(reason)
+        self.status, self.reason = status, reason
+
+
+async def _read_mcp_call(receive: Callable[..., Any]) -> tuple[str | None, Callable[..., Any]]:
+    """Read a bounded JSON-RPC request and replay its exact bytes to the MCP transport."""
+    chunks, size = [], 0
+    while True:
+        message = await receive()
+        if message["type"] == "http.disconnect":
+            raise ConnectionError("Client disconnected")
+        chunk = message.get("body", b"")
+        size += len(chunk)
+        if size > MAX_MCP_BODY:
+            raise _InvalidToolRequest(413, "MCP request too large")
+        chunks.append(chunk)
+        if not message.get("more_body", False):
+            break
+    body = b"".join(chunks)
+    tool = None
+    try:
+        request = json.loads(body)
+        if not isinstance(request, dict):
+            raise ValueError("JSON-RPC batches are not supported")
+        if request.get("method") == "tools/call":
+            params = request.get("params")
+            if not isinstance(params, dict) or not isinstance(params.get("name"), str):
+                raise ValueError("Missing tool name")
+            tool = params["name"]
+    except (ValueError, UnicodeError, RecursionError):
+        raise _InvalidToolRequest(400, "Invalid MCP request") from None
+    replayed = False
+
+    async def replay() -> dict[str, Any]:
+        nonlocal replayed
+        if not replayed:
+            replayed = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        return await receive()
+
+    return tool, replay
+
+
 class CallerGuard:
     """ASGI middleware enforcing the allowlist on every HTTP request but ``exempt_paths``.
 
-    ``allowlist`` defaults to ``Allowlist.from_env()``; with no allowlist configured the guard is a
-    pass-through (logged once), so local runs keep working. Denied requests get a JSON body with the
+    ``allowlist`` defaults to ``Allowlist.from_env()``. Without one, the workload check is disabled
+    (logged once) for local runs; configured tool policies and sensitive
+    tool checks still apply. Denied requests get a JSON body with the
     reason (never the token). Allowed requests carry the decision in ``scope["state"]`` and in
     :func:`current`; when the call is attributed to a team the response says so in
     ``X-Esmeralda-Billed-Team``.
+
+    ``user_verifier(headers, enforce=...)`` receives the original header pairs, including repeated
+    headers. It owns credential parsing and raises PermissionError to reject a user credential.
     """
 
     def __init__(
@@ -354,36 +407,65 @@ class CallerGuard:
         *,
         exempt_paths: Iterable[str] = DEFAULT_EXEMPT_PATHS,
         principal_reader: Callable[[Iterable[tuple[str, str]]], str | None] | None = None,
+        tool_authorization: Mapping[str, Mapping[str, Any]] | None = None,
+        sensitive_tools: Iterable[str] = (),
+        user_verifier: Callable[..., Any] | None = None,
+        route_tools: Mapping[str, str] | None = None,
     ):
         self.app = app
         self.allowlist = allowlist if allowlist is not None else Allowlist.from_env()
         self.exempt_paths = tuple(exempt_paths)
         validated_by = self.allowlist.token_validated_by if self.allowlist is not None else None
         self.principal_reader = principal_reader or (lambda h: verified_principal(h, validated_by=validated_by))
+        self.tool_authorization = dict(tool_authorization) if tool_authorization is not None else json.loads(
+            os.environ.get(TOOL_AUTHORIZATION_ENV, "{}"))
+        if not isinstance(self.tool_authorization, dict):
+            raise ValueError("Tool authorization must be a mapping")
+        self.sensitive_tools = frozenset(sensitive_tools)
+        self.user_verifier = user_verifier
+        self.route_tools = dict(route_tools or {})
         if self.allowlist is None:
             logger.info("Caller guard off: %s is not set", ALLOWLIST_ENV)
         else:
             _ensure_decision_logging()
 
     async def __call__(self, scope: dict[str, Any], receive: Callable[..., Any], send: Callable[..., Any]) -> None:
-        if scope.get("type") != "http" or self.allowlist is None or scope.get("path") in self.exempt_paths:
+        path = scope.get("path", "")
+        root = scope.get("root_path", "").rstrip("/")
+        if root and (path == root or path.startswith(root + "/")):
+            path = path[len(root):] or "/"
+        if scope.get("type") != "http" or path in self.exempt_paths:
             await self.app(scope, receive, send)
             return
         headers = [(k.decode("latin-1"), v.decode("latin-1")) for k, v in scope.get("headers", ())]
         declared = next((v for k, v in headers if k.lower() == DECLARED_COST_CENTER_HEADER.lower()), None)
-        decision = decide(self.allowlist, self.principal_reader(headers), declared)
-        _log(decision, scope.get("path"), identity_evidence(headers) if decision.reason == "unverified" else None)
-        if not decision.allowed:
+        decision = decide(self.allowlist, self.principal_reader(headers), declared) if self.allowlist else None
+        if decision:
+            _log(decision, path, identity_evidence(headers) if decision.reason == "unverified" else None)
+        if decision is not None and not decision.allowed:
             body = json.dumps({"error": "caller not allowed", "reason": decision.reason}).encode()
             await send({"type": "http.response.start", "status": decision.status,
                         "headers": [(b"content-type", b"application/json"),
                                     (b"content-length", str(len(body)).encode())]})
             await send({"type": "http.response.body", "body": body})
             return
+        # Discovering tools does not execute them; authorize only the actual invocation.
+        tool = self.route_tools.get(path)
+        if (scope.get("method") == "POST" and path.rstrip("/") == "/mcp"
+                and (self.tool_authorization or self.sensitive_tools)):
+            try:
+                tool, receive = await _read_mcp_call(receive)
+            except ConnectionError:
+                return
+            except _InvalidToolRequest as exc:
+                await self._deny(send, exc.status, exc.reason)
+                return
+        if tool is not None and not await self._authorize_tool(tool, headers, decision, scope, send):
+            return
         scope.setdefault("state", {})["esmeralda.caller"] = decision
 
         async def send_with_team(message: dict[str, Any]) -> None:
-            if message.get("type") == "http.response.start" and decision.verified and decision.team:
+            if message.get("type") == "http.response.start" and decision and decision.verified and decision.team:
                 message = {**message, "headers": [*message.get("headers", []),
                                                   (BILLED_TEAM_HEADER.lower().encode(), decision.team.encode())]}
             await send(message)
@@ -393,3 +475,41 @@ class CallerGuard:
             await self.app(scope, receive, send_with_team)
         finally:
             _current.reset(token)
+
+    async def _authorize_tool(
+        self, tool: str, headers: list[tuple[str, str]], decision: Decision | None,
+        scope: dict[str, Any], send: Callable[..., Any],
+    ) -> bool:
+        rule = self.tool_authorization.get(tool, {})
+        mode = rule.get("mode") if isinstance(rule, Mapping) else None
+        if mode not in AUTHORIZATION_MODES:
+            await self._deny(send, 403, "Tool authorization is not configured safely")
+            return False
+        # Attribution's flag rollout must never authorize an unknown caller to execute a tool.
+        if decision is not None and decision.reason in ("unverified", "unmapped"):
+            await self._deny(send, 403, "Tool caller is not allowed")
+            return False
+        if mode == "workload":
+            return True
+        if self.user_verifier is None:
+            await self._deny(send, 503, "User token verifier is not configured")
+            return False
+        try:
+            # Cold key fetches / optional introspection are bounded and run off the event loop.
+            # Preserve repeated headers so the verifier can reject conflicting credentials.
+            user = await asyncio.to_thread(self.user_verifier, headers, enforce=mode == "user_required")
+        except PermissionError as exc:
+            await self._deny(send, getattr(exc, "status_code", 403), "User authorization denied")
+            return False
+        scope.setdefault("state", {})["esmeralda.user"] = user
+        return True
+
+    @staticmethod
+    async def _deny(send: Callable[..., Any], status: int, reason: str) -> None:
+        logger.warning(json.dumps({"event": "esmeralda.tool_authorization", "decision": "deny",
+                                   "status": status, "reason": reason}))
+        body = json.dumps({"error": reason}).encode()
+        await send({"type": "http.response.start", "status": status,
+                    "headers": [(b"content-type", b"application/json"),
+                                (b"content-length", str(len(body)).encode())]})
+        await send({"type": "http.response.body", "body": body})

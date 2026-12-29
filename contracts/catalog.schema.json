@@ -181,7 +181,25 @@
       "properties": {
         "accept": {"type": "boolean", "default": false},
         "header": {"type": "string", "pattern": "^[A-Za-z0-9-]+$"},
-        "max_ttl_seconds": {"type": "integer", "minimum": 1}
+        "max_ttl_seconds": {"type": "integer", "minimum": 1},
+        "allowed_audiences": {"$ref": "#/$defs/strings"},
+        "allowed_domains": {"$ref": "#/$defs/strings"},
+        "certs_file": {"type": "string"},
+        "certs_json": {"type": "string"},
+        "allow_access_tokens": {"type": "boolean", "default": false}
+      }
+    },
+    "tool_authorization": {
+      "description": "Authorization for each MCP tools/call; absent or invalid modes fail closed.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["mode"],
+        "properties": {
+          "mode": {"enum": ["workload", "user_optional", "user_required"]},
+          "sensitive": {"type": "boolean", "default": false}
+        }
       }
     },
     "observability": {
@@ -229,6 +247,7 @@
           "additionalProperties": {"$ref": "#/$defs/target_caller"}
         },
         "user_credential": {"$ref": "#/$defs/user_credential"},
+        "tool_authorization": {"$ref": "#/$defs/tool_authorization"},
         "models": {"$ref": "#/$defs/strings"},
         "google_apis": {"$ref": "#/$defs/google_apis", "description": "Agents (a2a, adk) only: the Google APIs this agent calls through the Agent Gateway, beyond policy.agent_gateway.google_apis.baseline. Compiled into its own roles/iap.egressor grant on each API's Agent Registry entry; an API no agent declares is not registered, so the gateway denies it."},
         "observability": {"$ref": "#/$defs/observability"},

@@ -186,17 +186,17 @@ def test_products_creates_mcp_tool_scoping_quota_attributes_and_secrets() -> Non
 
 @pytest.mark.parametrize("env", LIVE_ENVS)
 def test_live_terragrunt_units_excluded_by_default_and_define_partner_tiers(env: str) -> None:
-    """Verify live dev/prd Terragrunt units exist, exclude when Apigee is disabled, and define partner tiers."""
+    """The platform needs Apigee enabled; partner products also need partner access."""
     base_dir = REPO_ROOT / "infrastructure" / "live" / env / "layer-5-workloads" / "apigee"
     platform_hcl = (base_dir / "platform" / "terragrunt.hcl").read_text(encoding="utf-8")
     products_hcl = (base_dir / "products" / "terragrunt.hcl").read_text(encoding="utf-8")
 
-    expected_exclude = (
-        '!try(local.env.governance.apigee.enabled, false) && '
-        '!contains(try(local.env.gateways.enabled, []), "apigee")'
-    )
-    assert expected_exclude in platform_hcl
-    assert expected_exclude in products_hcl
+    assert '!try(local.env.governance.apigee.enabled, false)' in platform_hcl
+    assert (
+        '!(try(local.env.governance.apigee.enabled, false) && '
+        'try(local.env.governance.capabilities.partner_access, "none") == "apigee")'
+    ) in products_hcl
+    assert "gateways.enabled" not in platform_hcl + products_hcl
 
     assert "esmeralda-partner-standard" in products_hcl
     assert "esmeralda-partner-premium" in products_hcl
@@ -219,3 +219,26 @@ def test_products_key_rotation_keeper_replaces_the_app_and_its_secret_version() 
         "secret_data = sensitive(google_apigee_developer_app.consumer[each.key].credentials[0].consumer_key)"
         in main_tf
     )
+
+
+def test_platform_environment_enabled_toggle_and_moved_blocks() -> None:
+    """environment_enabled gates only the billable environment resources (leaving org/instance/PSC/SA
+    intact) and includes moved blocks so existing state migrates with zero churn."""
+    main_tf = (PLATFORM_MODULE_DIR / "main.tf").read_text(encoding="utf-8")
+    variables_tf = (PLATFORM_MODULE_DIR / "variables.tf").read_text(encoding="utf-8")
+    outputs_tf = (PLATFORM_MODULE_DIR / "outputs.tf").read_text(encoding="utf-8")
+
+    assert 'variable "environment_enabled"' in variables_tf
+    assert "from = google_apigee_environment.env" in main_tf
+    assert "to   = google_apigee_environment.env[0]" in main_tf
+    assert "from = google_apigee_envgroup_attachment.env_to_group" in main_tf
+    assert "from = google_apigee_target_server.entrypoint" in main_tf
+    assert "count = var.environment_enabled ? 1 : 0" in main_tf
+    assert "count = var.environment_enabled && !var.byo_apigee_org ? 1 : 0" in main_tf
+    assert 'output "apigee_env_enabled"' in outputs_tf
+
+    for env in LIVE_ENVS:
+        hcl = (
+            REPO_ROOT / "infrastructure" / "live" / env / "layer-5-workloads" / "apigee" / "platform" / "terragrunt.hcl"
+        ).read_text(encoding="utf-8")
+        assert "environment_enabled = try(local.env.governance.apigee.environment_enabled, true)" in hcl

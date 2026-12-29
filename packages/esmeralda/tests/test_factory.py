@@ -27,18 +27,13 @@ import httpx
 import pytest
 
 from esmeralda import cli
-from esmeralda.ops import envfile, factory, scion_hub
+from esmeralda.ops import factory, scion_hub
 from esmeralda.ops.repo import OpsError
 from esmeralda.ops.scion_hub import HubClient, HubError
 
 PUBLIC = "https://hub.example.test"
 FACTORY_PROJECT = "esm-dev-factory-mock"
 TOKEN = "scion_pat_" + "x" * 24  # synthetic
-
-
-@pytest.fixture(autouse=True)
-def _no_user_env_file(tmp_path, monkeypatch):
-    monkeypatch.setenv(envfile.ENV_FILE_VAR, str(tmp_path / "no-such-env-file"))
 
 
 # ------------------------------------------------------------------------------------------

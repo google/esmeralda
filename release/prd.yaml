@@ -1,5 +1,5 @@
 # Release manifest: the exact image bytes this environment deploys.
-# Written by `make promote VERSION=vX.Y.Z SOURCE=dev-<sha>` (scripts/promote_release.sh);
+# Written by `esmeralda release promote --version vX.Y.Z --source dev-<sha>` (make promote);
 # do not edit by hand. Merge it by PR, then deploy; roll back by reverting that PR.
 #
 # Schema (version 1):
@@ -18,19 +18,21 @@
 #                   Deployed as <release repository URL>/<image>@<digest>.
 
 schema_version: 1
-version: "v1.3.0"
-source_tag: "dev-0dcd306"
-source_commit: "0dcd306bdcaa48c7970507faf278ef067fc53c12"
-promoted_at: "2026-11-17T03:53:26Z"
+version: "v1.4.0"
+source_tag: "dev-ebffccaf"
+source_commit: "ebffccafb40d82c0c7db2c8af216618fba0e842f"
+promoted_at: "2026-12-28T18:31:47Z"
 repository: "release"
 verified:
   environment: "dev"
-  date: "2026-11-17"
+  date: "2026-12-28"
   result: "PASS"
 images:
-  ai-coe-mortgage-specialist: "sha256:d19d1e117cd69340edb48ab5adf6d003abcb28a004b206951b2a22d71b4ff48d"
-  corporate-email: "sha256:d85b0364ea61a704367307612db156eb5c313f1bad73155ccb49d44d2689b357"
-  cx-mortgage-orchestrator: "sha256:0739b10ac1ea28f78df1a172e738776239af5abc91f9df14a106c5dd972c0157"
-  envoy-gateway: "sha256:d8a0ea7474880e7171a66ae756bcd9f179385d39742f3c56fde293f34778ae70"
-  income-verification-api: "sha256:ea6efdea947b7497277397d77df29e583031e4087de56eae583707edc8050992"
-  legacy-dms: "sha256:d3c8fa7cf2f1739ff9eba85a9d6bdb351a0d49225d97657c6c33b7e6d3a0ee61"
+  customers: "sha256:40072f6f4796abd90305b702b4399b636a2eb1460afda6f6985ef5ea55227bbe"
+  envoy-gateway: "sha256:9c92ad3ab3d555d4c406e3246b06aa39118bb74e528292a2631e416071c6e3ea"
+  knowledge-base: "sha256:e7194c5ffc1d51e5169b9bc00987ff63fad91154518f93d65a0a851416c62262"
+  notifications: "sha256:9ff82fb459467e1baeea3956c8ddd25b8a2ea2d252d7d945ec003f1fe8eb3f0c"
+  order-ops-specialist: "sha256:54141774785b58eb4ab1c89d5ebd0f48b47262516fd1d57860a15c1d905c0235"
+  orders: "sha256:39721219be24b1b35f96339c9ffb0f8bf5f2d7cf392630e41dbb8ecc31114cf4"
+  refunds: "sha256:9abed9e05c14d1f6bdab2de141f3cdac8750d9615380780eab12392c2ab1e557"
+  support-assistant: "sha256:cd03c9e62b1ef308ee012a9f35775510406adb5f78e3a0565b6c627269094f2a"
