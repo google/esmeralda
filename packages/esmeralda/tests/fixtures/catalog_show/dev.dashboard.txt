@@ -16,7 +16,6 @@ Billing      calling team pays · 8 teams · 9 cost centers
 ⚠️ Needs attention                                             list them with
    2 grants declared but not enforced                          --issues not-enforced
    1 target with no callers (support-assistant)                --issues unused
-   5 route mismatches (gateway != ingress)                     --issues route-mismatch
    1 example or not-compiled entry (example-legacy-warehouse)  --issues example
 
 Drill down: --target <name> · --caller <name> · --format table|tree · --issues <kind>
