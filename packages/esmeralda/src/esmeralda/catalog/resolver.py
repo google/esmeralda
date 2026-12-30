@@ -1887,6 +1887,7 @@ def findings(
     caller: str | None = None,
     ingress: dict[str, Any] | None = None,
     wide_open_threshold: int = 50,
+    shown: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Return governance findings over ``resolved`` (empty list when clean).
 
@@ -1897,17 +1898,21 @@ def findings(
 
     When ``target`` and/or ``caller`` are given, both are validated identically
     to :func:`show` and results are scoped to matching targets/grants while
-    keeping each target's full caller count for ``wide-open`` detection.
+    keeping each target's full caller count for ``wide-open`` detection. Pass
+    ``shown`` to reuse a prior :func:`show` result instead of computing it again.
     """
     if wide_open_threshold < 0:
         raise CatalogError("--wide-open-threshold must be non-negative")
     _validate_show_filters(resolved, target=target, caller=caller)
     # Keep full caller lists when filtering by caller so wide-open counts stay accurate.
-    shown = show(resolved, target=target, ingress=ingress)
+    if shown is None:
+        shown = show(resolved, target=target, ingress=ingress)
     out: list[dict[str, Any]] = []
     unattributed_by_caller: dict[str, dict[str, Any]] = {}
     for row in shown["targets"]:
         row_target = row["target"]
+        if target and row_target != target:
+            continue
         callers = row["callers"]
         if caller:
             matched_callers = [c for c in callers if c["caller"] == caller]

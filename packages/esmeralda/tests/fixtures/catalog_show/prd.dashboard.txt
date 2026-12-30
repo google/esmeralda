@@ -1,0 +1,21 @@
+📇 Catalog 'prd' · policy: unmapped_caller=deny, declared_mismatch=reject
+   2 agents · 5 MCP servers · 1 model · 1 http · 8 teams · 17 grants
+
+Who calls whom (grants, caller team → owner team)
+   caller \ owner    ai-coe  platform  total
+   ai-coe                 5         2      7
+   platform               6         —      6
+   cx                     2         1      3
+   payments-partner       —         1      1
+
+Routes       direct 15 · apigee 2 · agent_gateway 0
+Enforcement  15 enforced · 2 declared only
+Billing      calling team pays · 8 teams · 9 cost centers
+             top payers: ai-coe 7 grants · platform 6 grants · cx 3 grants
+
+⚠️ Needs attention                                             list them with
+   2 grants declared but not enforced                          --issues not-enforced
+   1 target with no callers (support-assistant)                --issues unused
+   1 example or not-compiled entry (example-legacy-warehouse)  --issues example
+
+Drill down: --target <name> · --caller <name> · --format table|tree · --issues <kind>

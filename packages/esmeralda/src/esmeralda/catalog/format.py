@@ -12,16 +12,64 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""Human-readable formatters for ``esmeralda catalog show`` (``table`` and ``tree``)."""
+"""Human-readable formatters for ``esmeralda catalog show`` (``dashboard``, ``table``, and ``tree``)."""
 
 from __future__ import annotations
 
 import os
+import re
 import sys
+import unicodedata
+from collections import Counter, defaultdict
 from typing import Any
 
 MAX_WIDTH = 120
 _CALLER_HEADERS = ("caller", "identity", "via", "pays (team / cost centers)", "extras")
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+_DASHBOARD_MAX_TEAMS = 8
+_DASHBOARD_INLINE_BILLING_MAX_TEAMS = 6
+_UNMAPPED_TEAM = "(unmapped)"
+_FINDING_ORDER = (
+    ("not-enforced", "grant declared but not enforced", "grants declared but not enforced"),
+    ("unused", "target with no callers", "targets with no callers"),
+    ("wide-open", "target above wide-open threshold", "targets above wide-open threshold"),
+    ("unattributed", "caller with no team / cost center mapping", "callers with no team / cost center mapping"),
+    ("route-mismatch", "route mismatch (gateway != ingress)", "route mismatches (gateway != ingress)"),
+    ("example", "example or not-compiled entry", "example or not-compiled entries"),
+)
+
+
+def _display_width(text: str) -> int:
+    """Estimate terminal display width, counting ANSI codes as 0 and wide/emoji chars as 2."""
+    plain = _ANSI_RE.sub("", text)
+    width = 0
+    i = 0
+    length = len(plain)
+    while i < length:
+        ch = plain[i]
+        if (
+            ch in ("\ufe0e", "\ufe0f", "\u200d")
+            or unicodedata.combining(ch)
+            or unicodedata.category(ch) in ("Mn", "Me", "Cf")
+        ):
+            i += 1
+            continue
+        if i + 1 < length and plain[i + 1] == "\ufe0f":
+            # Emoji presentation selector (VS16) promotes the preceding symbol to 2 columns.
+            width += 2
+            i += 2
+            continue
+        if i + 1 < length and plain[i + 1] == "\ufe0e":
+            # Text presentation selector (VS15) keeps the preceding symbol at 1 column.
+            width += 1
+            i += 2
+            continue
+        if unicodedata.east_asian_width(ch) in ("W", "F") or ord(ch) >= 0x1F000:
+            width += 2
+        else:
+            width += 1
+        i += 1
+    return width
 
 
 def use_color(color: bool | None = None) -> bool:
@@ -444,10 +492,14 @@ def format_show(
     fmt: str = "table",
     legend: bool = True,
     color: bool | None = None,
+    limit: int | None = None,
+    show_all: bool = False,
 ) -> str:
     """Format the output of :func:`esmeralda.catalog.show` for humans."""
     if fmt not in ("table", "tree"):
         raise ValueError(f"unsupported catalog show format: {fmt!r}")
+    if limit is not None and limit < 0:
+        raise ValueError(f"limit must be non-negative, got {limit}")
     use_ansi = use_color(color)
     policy = data.get("policy") or {}
     env_label = f"Catalog {data.get('env')!r}"
@@ -459,38 +511,405 @@ def format_show(
         f"declared_mismatch={policy.get('declared_mismatch', '-')}"
     )
     lines: list[str] = [header]
-    targets = data.get("targets") or []
+    all_targets = data.get("targets") or []
+    truncated = 0
+    if limit is not None and not show_all and len(all_targets) > limit:
+        targets = all_targets[:limit]
+        truncated = len(all_targets) - limit
+    else:
+        targets = all_targets
     mismatches = 0
 
-    if not targets:
+    if not all_targets:
         lines.append("")
         lines.append(_paint("   (no matching targets)", "2", color=use_ansi))
     elif fmt == "tree":
         for idx, t in enumerate(targets):
             lines.append("")
-            block, mismatch = _format_target_tree(t, is_last=idx == len(targets) - 1, color=use_ansi)
-            mismatches += int(mismatch)
+            block, _ = _format_target_tree(t, is_last=idx == len(targets) - 1, color=use_ansi)
             lines += block
     else:
         for t in targets:
             lines.append("")
             lines.append(_target_header(t, color=use_ansi))
-            segments, mismatch = _detail_segments(t, color=use_ansi)
-            mismatches += int(mismatch)
+            segments, _ = _detail_segments(t, color=use_ansi)
             lines += _pack_segments(segments, "   ", color=use_ansi)
             if t.get("provenance"):
                 lines += format_provenance(t["provenance"], color=use_ansi)
             lines += _format_callers_table(t.get("callers") or [], color=use_ansi)
+
+    # Count route mismatches across ALL matching targets so the Summary line stays
+    # accurate even when the rendered list is truncated by --limit.
+    mismatches = sum(
+        1
+        for t in all_targets
+        if t.get("ingress_backend") is not None and t.get("ingress_backend") != t.get("gateway")
+    )
+
+    if truncated:
+        lines.append("")
+        lines.append(
+            _paint(
+                f"… and {truncated} more · narrow with --target <name> or --caller <name> · or use --all",
+                "2",
+                color=use_ansi,
+            )
+        )
 
     if data.get("teams"):
         lines.append("")
         lines += _format_teams(data["teams"], color=use_ansi)
 
     lines.append("")
-    lines.append(_format_summary(targets, mismatches, color=use_ansi))
+    lines.append(_format_summary(all_targets, mismatches, color=use_ansi))
     if legend:
         lines.append("")
         lines += _format_legend(color=use_ansi)
+    return "\n".join(lines)
+
+
+def _format_num(value: int) -> str:
+    return f"{value:,}"
+
+
+def _plural(count: int, singular: str, plural: str | None = None) -> str:
+    word = singular if count == 1 else (plural or f"{singular}s")
+    return f"{_format_num(count)} {word}"
+
+
+def _format_team_matrix(
+    caller_owner: dict[tuple[str, str], int],
+    *,
+    color: bool,
+) -> list[str]:
+    caller_out: Counter[str] = Counter()
+    owner_in: Counter[str] = Counter()
+    for (ct, ot), count in caller_owner.items():
+        if count <= 0:
+            continue
+        caller_out[ct] += count
+        owner_in[ot] += count
+    if not caller_out:
+        return [_paint("Who calls whom: (no grants)", "2", color=color)]
+
+    # Rows are caller teams (outbound > 0, sorted by outbound desc, name asc).
+    # Columns are owner teams (inbound > 0, sorted by inbound desc, name asc).
+    # Synthetic "(unmapped)" is kept separate so it never inflates real team or "other (N)" counts.
+    real_callers = sorted(
+        ((t, c) for t, c in caller_out.items() if t != _UNMAPPED_TEAM and c > 0),
+        key=lambda item: (-item[1], item[0]),
+    )
+    has_unmapped_row = caller_out.get(_UNMAPPED_TEAM, 0) > 0
+    real_owners = sorted(
+        ((t, c) for t, c in owner_in.items() if t != _UNMAPPED_TEAM and c > 0),
+        key=lambda item: (-item[1], item[0]),
+    )
+    has_unmapped_col = owner_in.get(_UNMAPPED_TEAM, 0) > 0
+
+    top_callers = [name for name, _ in real_callers[:_DASHBOARD_MAX_TEAMS]]
+    other_callers_count = len(real_callers) - len(top_callers)
+    other_row_label = f"other ({other_callers_count})" if other_callers_count > 0 else None
+    row_labels = list(top_callers)
+    if other_row_label is not None:
+        row_labels.append(other_row_label)
+    if has_unmapped_row:
+        row_labels.append(_UNMAPPED_TEAM)
+
+    top_owners = [name for name, _ in real_owners[:_DASHBOARD_MAX_TEAMS]]
+    other_owners_count = len(real_owners) - len(top_owners)
+    other_col_label = f"other ({other_owners_count})" if other_owners_count > 0 else None
+    col_labels = list(top_owners)
+    if other_col_label is not None:
+        col_labels.append(other_col_label)
+    if has_unmapped_col:
+        col_labels.append(_UNMAPPED_TEAM)
+
+    row_bucket = {name: name for name in top_callers}
+    if has_unmapped_row:
+        row_bucket[_UNMAPPED_TEAM] = _UNMAPPED_TEAM
+    col_bucket = {name: name for name in top_owners}
+    if has_unmapped_col:
+        col_bucket[_UNMAPPED_TEAM] = _UNMAPPED_TEAM
+
+    matrix: dict[tuple[str, str], int] = defaultdict(int)
+    row_totals: Counter[str] = Counter()
+    for (ct, ot), count in caller_owner.items():
+        if count <= 0:
+            continue
+        rb = row_bucket.get(ct, other_row_label or ct)
+        cb = col_bucket.get(ot, other_col_label or ot)
+        matrix[(rb, cb)] += count
+        row_totals[rb] += count
+
+    # Size columns so the entire matrix always fits within MAX_WIDTH.
+    indent = "   "
+    gap = "  "
+    row_header = "caller \\ owner"
+    row_w = max(len(row_header), *(len(lbl) for lbl in row_labels))
+    total_w = max(len("total"), *(len(_format_num(row_totals[lbl])) for lbl in row_labels))
+
+    # Reserve space for indent, row label, gaps, and total column.
+    n_cols = len(col_labels)
+    max_col_total = MAX_WIDTH - len(indent) - row_w - total_w - (n_cols + 1) * len(gap)
+    min_cell_w = max(
+        3,
+        max(
+            (len(_format_num(matrix[(r, c)])) for r in row_labels for c in col_labels),
+            default=3,
+        ),
+    )
+    cap = max(min_cell_w, max_col_total // max(1, n_cols)) if max_col_total > 0 else min_cell_w
+    # If labels still exceed available width, trim row_w first down to a sensible floor.
+    if max_col_total < n_cols * min_cell_w:
+        row_w = max(12, min(row_w, MAX_WIDTH - len(indent) - total_w - (n_cols + 1) * len(gap) - n_cols * min_cell_w))
+        max_col_total = MAX_WIDTH - len(indent) - row_w - total_w - (n_cols + 1) * len(gap)
+        cap = max(min_cell_w, max_col_total // max(1, n_cols))
+
+    col_headers = [_clip(lbl, cap) for lbl in col_labels]
+    col_widths = [
+        max(
+            len(col_headers[i]),
+            *(len(_format_num(matrix[(r, col_labels[i])])) if matrix[(r, col_labels[i])] else 1 for r in row_labels),
+        )
+        for i in range(n_cols)
+    ]
+
+    if other_callers_count > 0 and other_owners_count > 0:
+        title_suffix = f", top {_DASHBOARD_MAX_TEAMS} teams"
+    elif other_callers_count > 0:
+        title_suffix = f", top {_DASHBOARD_MAX_TEAMS} callers"
+    elif other_owners_count > 0:
+        title_suffix = f", top {_DASHBOARD_MAX_TEAMS} owners"
+    else:
+        title_suffix = ""
+    lines = [_paint(f"Who calls whom (grants, caller team → owner team{title_suffix})", "1", color=color)]
+    hdr = (
+        indent
+        + _pad(_clip(row_header, row_w), row_w)
+        + gap
+        + gap.join(col_headers[i].rjust(col_widths[i]) for i in range(n_cols))
+        + gap
+        + "total".rjust(total_w)
+    )
+    lines.append(_paint(hdr, "2", color=color))
+
+    for r_lbl in row_labels:
+        row_cells = []
+        for i, c_lbl in enumerate(col_labels):
+            val = matrix[(r_lbl, c_lbl)]
+            cell = _format_num(val) if val else "—"
+            row_cells.append(cell.rjust(col_widths[i]))
+        line = (
+            indent
+            + _pad(_clip(r_lbl, row_w), row_w)
+            + gap
+            + gap.join(row_cells)
+            + gap
+            + _format_num(row_totals[r_lbl]).rjust(total_w)
+        )
+        lines.append(line)
+    return lines
+
+
+def format_dashboard(
+    data: dict[str, Any],
+    *,
+    findings_list: list[dict[str, Any]],
+    teams: dict[str, Any] | None = None,
+    targets_raw: dict[str, Any] | None = None,
+    wide_open_threshold: int = 50,
+    color: bool | None = None,
+) -> str:
+    """Format the bounded overview dashboard for ``esmeralda catalog show``."""
+    use_ansi = use_color(color)
+    policy = data.get("policy") or {}
+    targets = data.get("targets") or []
+    env = data.get("env") or "-"
+
+    n_agents = 0
+    n_mcps = 0
+    n_tools = 0
+    n_models = 0
+    n_http = 0
+    n_grants = 0
+    n_enforced = 0
+    routes: Counter[str] = Counter()
+    caller_owner: dict[tuple[str, str], int] = defaultdict(int)
+    team_out: Counter[str] = Counter()
+    team_ccs: dict[str, set[str]] = defaultdict(set)
+    all_teams: set[str] = set()
+
+    for t in targets:
+        kind = t.get("kind") or ""
+        owner_team = t.get("owner_team") or ""
+        if owner_team and owner_team != _UNMAPPED_TEAM:
+            all_teams.add(owner_team)
+        if kind in ("a2a", "adk"):
+            n_agents += 1
+        elif kind == "mcp":
+            n_mcps += 1
+            raw = (targets_raw or {}).get(t.get("target") or "") or {}
+            n_tools += len(t.get("tools") or raw.get("tools") or [])
+        elif kind == "model":
+            n_models += 1
+        elif kind == "http":
+            n_http += 1
+        for c in t.get("callers") or []:
+            n_grants += 1
+            if c.get("enforced"):
+                n_enforced += 1
+            route = c.get("gateway") or t.get("gateway") or "direct"
+            routes[route] += 1
+            pays = c.get("pays") or {}
+            raw_ct = pays.get("team")
+            ct = raw_ct if raw_ct else _UNMAPPED_TEAM
+            if raw_ct and raw_ct != _UNMAPPED_TEAM:
+                all_teams.add(raw_ct)
+                for cc in pays.get("cost_centers") or []:
+                    team_ccs[raw_ct].add(str(cc))
+                team_out[raw_ct] += 1
+            caller_owner[(ct, owner_team or "-")] += 1
+
+    # Also include teams defined in the catalog with no grants yet.
+    for t_name, t_info in (teams or {}).items():
+        if t_name and t_name != _UNMAPPED_TEAM:
+            all_teams.add(t_name)
+            for cc in (t_info or {}).get("cost_centers") or []:
+                team_ccs[t_name].add(str(cc))
+    for t_row in data.get("teams") or []:
+        t_name = t_row.get("team")
+        if t_name and t_name != _UNMAPPED_TEAM:
+            all_teams.add(t_name)
+            for cc in t_row.get("cost_centers") or []:
+                team_ccs[t_name].add(str(cc))
+
+    env_label = f"Catalog {env!r}"
+    header_1 = (
+        f"📇 {_paint(env_label, '1', color=use_ansi)}"
+        f"{_paint(' · ', '2', color=use_ansi)}"
+        f"{_paint('policy:', '2', color=use_ansi)} "
+        f"unmapped_caller={policy.get('unmapped_caller', '-')}, "
+        f"declared_mismatch={policy.get('declared_mismatch', '-')}"
+    )
+    mcp_part = f"{_plural(n_mcps, 'MCP server')}"
+    if n_tools:
+        mcp_part += f" ({_plural(n_tools, 'tool')})"
+    summary_parts = [
+        _plural(n_agents, "agent"),
+        mcp_part,
+        _plural(n_models, "model"),
+        f"{_format_num(n_http)} http",
+        _plural(len(all_teams), "team"),
+        _plural(n_grants, "grant"),
+    ]
+    header_2 = "   " + " · ".join(summary_parts)
+
+    lines: list[str] = [header_1, header_2, ""]
+    lines += _format_team_matrix(caller_owner, color=use_ansi)
+    lines.append("")
+
+    # Routes (1 line)
+    route_keys = ["direct", "apigee", "agent_gateway"]
+    extra_routes = sorted(k for k in routes if k not in route_keys)
+    route_parts = [f"{k} {_format_num(routes[k])}" for k in (*route_keys, *extra_routes)]
+    route_line = f"{_paint('Routes', '1', color=use_ansi)}       " + " · ".join(route_parts)
+    if _display_width(route_line) > MAX_WIDTH:
+        route_line = f"{_paint('Routes', '1', color=use_ansi)}       " + _clip(" · ".join(route_parts), MAX_WIDTH - 13)
+    lines.append(route_line)
+
+    # Enforcement (1 line)
+    n_declared = n_grants - n_enforced
+    lines.append(
+        f"{_paint('Enforcement', '1', color=use_ansi)}  "
+        f"{_format_num(n_enforced)} enforced · {_format_num(n_declared)} declared only"
+    )
+
+    # Billing (<= 3 lines)
+    all_ccs = {cc for ccs in team_ccs.values() for cc in ccs}
+    if len(all_teams) <= _DASHBOARD_INLINE_BILLING_MAX_TEAMS:
+        ordered_teams = sorted(all_teams)
+        entries = []
+        for t_name in ordered_teams:
+            ccs = sorted(team_ccs.get(t_name) or ())
+            entries.append(f"{t_name} → {', '.join(ccs) if ccs else '-'}")
+        inline = " · ".join(entries)
+        line = f"{_paint('Billing', '1', color=use_ansi)}      calling team pays: {inline}"
+        if _display_width(line) <= MAX_WIDTH:
+            lines.append(line)
+        else:
+            lines.append(
+                f"{_paint('Billing', '1', color=use_ansi)}      "
+                f"calling team pays · {_plural(len(all_teams), 'team')} · {_plural(len(all_ccs), 'cost center')}"
+            )
+            lines.append("             " + _clip(inline, MAX_WIDTH - 13))
+    else:
+        lines.append(
+            f"{_paint('Billing', '1', color=use_ansi)}      "
+            f"calling team pays · {_plural(len(all_teams), 'team')} · {_plural(len(all_ccs), 'cost center')}"
+        )
+        top_payers = sorted(team_out.items(), key=lambda item: (-item[1], item[0]))[:3]
+        if top_payers:
+            payer_text = " · ".join(f"{name} {_plural(cnt, 'grant')}" for name, cnt in top_payers)
+            lines.append("             " + _clip(f"top payers: {payer_text}", MAX_WIDTH - 13))
+
+    # Needs attention (<= 8 lines)
+    lines.append("")
+    finding_counts = Counter(f["kind"] for f in findings_list)
+    active_findings = [(k, sing, plur) for k, sing, plur in _FINDING_ORDER if finding_counts[k] > 0]
+    if not active_findings:
+        lines.append(_paint("✅ Needs attention: none", "32", color=use_ansi))
+    else:
+        single_findings: dict[str, dict[str, Any]] = {}
+        for f in findings_list:
+            k = f["kind"]
+            if finding_counts[k] == 1:
+                single_findings[k] = f
+
+        max_right_len = max(len("list them with"), *(len(f"--issues {k}") for k, _, _ in active_findings))
+        max_label_w = MAX_WIDTH - max_right_len
+        rows: list[tuple[str, str]] = []
+        for kind, sing, plur in active_findings:
+            count = finding_counts[kind]
+            desc = (
+                f"{_format_num(count)} target{'s' if count != 1 else ''} with more than {wide_open_threshold} callers"
+                if kind == "wide-open"
+                else f"{_format_num(count)} {sing if count == 1 else plur}"
+            )
+            if count == 1 and kind in single_findings:
+                item = single_findings[kind]
+                if kind == "unattributed":
+                    name = item.get("caller") or item.get("target") or ""
+                elif kind == "not-enforced":
+                    name = f"{item['caller']} → {item['target']}" if item.get("caller") else item.get("target") or ""
+                else:
+                    name = item.get("target") or ""
+                if name:
+                    # Leave 3 chars indent, 3 chars for " ()", and 2 chars gap before --issues column.
+                    room = max_label_w - 3 - _display_width(desc) - 5
+                    if room > 4:
+                        desc = f"{desc} ({_clip(str(name), room)})"
+            rows.append((f"   {desc}", f"--issues {kind}"))
+
+        label_w = min(
+            max_label_w,
+            max(56, *(_display_width(left) + 2 for left, _ in rows)),
+        )
+        hdr_left = "⚠️ Needs attention"
+        lines.append(
+            _paint(hdr_left, "33;1", color=use_ansi)
+            + " " * max(2, label_w - _display_width(hdr_left))
+            + _paint("list them with", "2", color=use_ansi)
+        )
+        for left, right in rows:
+            pad_len = max(2, label_w - _display_width(left))
+            lines.append(left + " " * pad_len + right)
+
+    # Drill down (1 line)
+    lines.append("")
+    lines.append(
+        _paint("Drill down: ", "2", color=use_ansi)
+        + "--target <name> · --caller <name> · --format table|tree · --issues <kind>"
+    )
     return "\n".join(lines)
 
 
@@ -552,36 +971,56 @@ def format_findings(
     target: str | None = None,
     caller: str | None = None,
     color: bool | None = None,
+    limit: int | None = None,
+    show_all: bool = False,
 ) -> str:
     """Format ``catalog show --issues <kind>`` findings within 120 columns."""
+    if limit is not None and limit < 0:
+        raise ValueError(f"limit must be non-negative, got {limit}")
     use_ansi = use_color(color)
     header, header_code = _format_findings_header(
         findings_list, env=env, issue=issue, target=target, caller=caller
     )
     if not findings_list:
         return _paint(header, header_code, color=use_ansi)
+    total = len(findings_list)
+    truncated = 0
+    if limit is not None and not show_all and total > limit:
+        shown_findings = findings_list[:limit]
+        truncated = total - limit
+    else:
+        shown_findings = findings_list
     lines = [_paint(header, header_code, color=use_ansi)]
-    headers = ("issue", "target", "kind", "owner", "caller", "via", "detail")
-    caps = (14, 24, 6, 12, 22, 13, 39)
-    clipped = [
-        (
-            _clip(str(f["kind"]), caps[0]),
-            _finding_target_display(f, caps[1]),
-            _clip(str(f["target_kind"]), caps[2]),
-            _clip(str(f["owner_team"]), caps[3]),
-            _clip(str(f.get("caller") or "-"), caps[4]),
-            _clip(str(f.get("via") or "-"), caps[5]),
-            _clip(str(f["detail"]), caps[6]),
+    if shown_findings:
+        headers = ("issue", "target", "kind", "owner", "caller", "via", "detail")
+        caps = (14, 24, 6, 12, 22, 13, 39)
+        clipped = [
+            (
+                _clip(str(f["kind"]), caps[0]),
+                _finding_target_display(f, caps[1]),
+                _clip(str(f["target_kind"]), caps[2]),
+                _clip(str(f["owner_team"]), caps[3]),
+                _clip(str(f.get("caller") or "-"), caps[4]),
+                _clip(str(f.get("via") or "-"), caps[5]),
+                _clip(str(f["detail"]), caps[6]),
+            )
+            for f in shown_findings
+        ]
+        widths = [max(len(h), *(len(r[i]) for r in clipped)) for i, h in enumerate(headers)]
+        # Ensure total line width (3 spaces indent + columns + 2 spaces between cols) <= MAX_WIDTH.
+        while 3 + sum(widths) + 2 * (len(widths) - 1) > MAX_WIDTH and widths[-1] > 10:
+            widths[-1] -= 1
+        clipped = [tuple(_clip(r[i], widths[i]) for i in range(len(widths))) for r in clipped]
+        hdr = "   " + "  ".join(_pad(h, widths[i]) for i, h in enumerate(headers))
+        lines.append(_paint(hdr, "2", color=use_ansi))
+        for r in clipped:
+            lines.append("   " + "  ".join(_pad(r[i], widths[i]) for i in range(len(widths))))
+    if truncated:
+        lines.append(
+            _paint(
+                f"… and {truncated} more · narrow with --issues <kind> · or use --all",
+                "2",
+                color=use_ansi,
+            )
         )
-        for f in findings_list
-    ]
-    widths = [max(len(h), *(len(r[i]) for r in clipped)) for i, h in enumerate(headers)]
-    # Ensure total line width (3 spaces indent + columns + 2 spaces between cols) <= MAX_WIDTH.
-    while 3 + sum(widths) + 2 * (len(widths) - 1) > MAX_WIDTH and widths[-1] > 10:
-        widths[-1] -= 1
-    clipped = [tuple(_clip(r[i], widths[i]) for i in range(len(widths))) for r in clipped]
-    hdr = "   " + "  ".join(_pad(h, widths[i]) for i, h in enumerate(headers))
-    lines.append(_paint(hdr, "2", color=use_ansi))
-    for r in clipped:
-        lines.append("   " + "  ".join(_pad(r[i], widths[i]) for i in range(len(widths))))
     return "\n".join(lines)

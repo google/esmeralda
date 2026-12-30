@@ -51,7 +51,8 @@ Repository & platform operations (backed by ``esmeralda.ops``):
   [--backup-dir <dir>] [--json]``
 * ``esmeralda catalog resolve [--env <env>|all] [--format json|hcl|terraform] [--write | --check]``
 * ``esmeralda catalog show [--env <env>] [--target <name>] [--caller <name>] [--issues <kind>]
-  [--wide-open-threshold N] [--provenance] [--inventory] [--format table|tree] [--legend | --no-legend] [--json]``
+  [--wide-open-threshold N] [--provenance] [--inventory] [--format dashboard|table|tree] [--limit N] [--all]
+  [--legend | --no-legend] [--json]``
 * ``esmeralda catalog sources [--env <env>] [--json]``
 * ``esmeralda catalog fetch --source <name>|all [--env <env>] [--dry-run] [--json]``
 * ``esmeralda catalog diff [--env <env>] [--live] [--json]``
@@ -552,10 +553,12 @@ def _format_catalog_show(
     fmt: str = "table",
     legend: bool = True,
     color: bool | None = None,
+    limit: int | None = None,
+    show_all: bool = False,
 ) -> str:
     from esmeralda.catalog.format import format_show
 
-    return format_show(data, fmt=fmt, legend=legend, color=color)
+    return format_show(data, fmt=fmt, legend=legend, color=color, limit=limit, show_all=show_all)
 
 
 def _format_provenance(prov: dict[str, Any]) -> list[str]:
@@ -723,6 +726,8 @@ def _catalog(args: argparse.Namespace) -> int:
                 ingress = repo.gateways_block(root, envs[0])
             except (OpsError, OSError):
                 ingress = {}
+            if args.limit is not None and args.limit < 0:
+                raise catalog.CatalogError(f"--limit must be non-negative, got {args.limit}")
             if args.issues:
                 from esmeralda.catalog.format import format_findings
 
@@ -746,6 +751,7 @@ def _catalog(args: argparse.Namespace) -> int:
                         payload["caller"] = args.caller
                     print(json.dumps(payload, indent=2))
                 else:
+                    eff_limit = None if args.show_all else args.limit
                     print(
                         format_findings(
                             filtered,
@@ -753,15 +759,53 @@ def _catalog(args: argparse.Namespace) -> int:
                             issue=args.issues,
                             target=args.target,
                             caller=args.caller,
+                            limit=eff_limit,
+                            show_all=args.show_all,
                         )
                     )
                 return 0
+            if not args.json and args.format == "dashboard" and (args.target or args.caller):
+                raise catalog.CatalogError(
+                    "--format dashboard cannot be combined with --target or --caller; "
+                    "use --format table or --format tree"
+                )
             data = catalog.show(resolved, target=args.target, caller=args.caller, ingress=ingress,
                                 provenance=args.provenance)
             if args.json:
                 print(json.dumps(data, indent=2))
             else:
-                print(_format_catalog_show(data, fmt=args.format, legend=args.legend))
+                effective_fmt = args.format
+                if effective_fmt is None:
+                    effective_fmt = "table" if (args.target or args.caller or args.provenance) else "dashboard"
+                if effective_fmt == "dashboard":
+                    from esmeralda.catalog.format import format_dashboard
+
+                    found = catalog.findings(
+                        resolved,
+                        ingress=ingress,
+                        wide_open_threshold=args.wide_open_threshold,
+                        shown=data,
+                    )
+                    print(
+                        format_dashboard(
+                            data,
+                            findings_list=found,
+                            teams=resolved.teams,
+                            targets_raw=resolved.targets,
+                            wide_open_threshold=args.wide_open_threshold,
+                        )
+                    )
+                else:
+                    eff_limit = None if (args.target or args.caller or args.show_all) else args.limit
+                    print(
+                        _format_catalog_show(
+                            data,
+                            fmt=effective_fmt,
+                            legend=args.legend,
+                            limit=eff_limit,
+                            show_all=args.show_all,
+                        )
+                    )
             return 0
     except (catalog.CatalogError, OpsError, NotImplementedError) as exc:
         return _catalog_error(args, exc, 1 if args.catalog_cmd in ("sources", "fetch", "diff") else 2)
@@ -1884,8 +1928,10 @@ def _parser() -> argparse.ArgumentParser:
         help="who can call each target, through which gateway, and who pays",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description=(
-            "Display each target in the resolved catalog with its deploy unit/endpoint, route, "
-            "registry entry, status badges, and allowed callers (identity, route, paying team/cost centers)."
+            "Display an overview dashboard (default when unscoped), or each target in the resolved catalog "
+            "with its deploy unit/endpoint, route, registry entry, status badges, and allowed callers "
+            "(identity, route, paying team/cost centers). Use --format table|tree (or --target/--caller/"
+            "--provenance) for target details."
         ),
         epilog=(
             "Fields and badges:\n"
@@ -1924,9 +1970,22 @@ def _parser() -> argparse.ArgumentParser:
                         help="show the discovered inventory (external entries no catalog file adopts; never compiled)")
     show_p.add_argument(
         "--format",
-        choices=["table", "tree"],
-        default="table",
-        help="human output layout: aligned callers table (default) or compact tree",
+        choices=["dashboard", "table", "tree"],
+        default=None,
+        help="human output layout: bounded overview dashboard (default when unscoped), "
+        "aligned callers table (default with --target/--caller/--provenance), or compact tree",
+    )
+    show_p.add_argument(
+        "--limit",
+        type=int,
+        default=20,
+        help="maximum rows shown in unscoped table/tree lists and --issues output (default: 20)",
+    )
+    show_p.add_argument(
+        "--all",
+        action="store_true",
+        dest="show_all",
+        help="show all rows in table/tree and --issues output without --limit truncation",
     )
     show_p.add_argument(
         "--legend",
