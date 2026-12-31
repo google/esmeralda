@@ -468,6 +468,20 @@ def _format_verify(data: dict[str, Any]) -> str:
     for step in data.get("steps") or []:
         icon = ("⚠️ " if step.get("warning") else "✅") if step.get("passed") else "❌"
         lines.append(f"  {icon} {step.get('step', ''):<28} ({step.get('seconds', 0)}s)  {step.get('detail', '')}")
+    if hops := data.get("gateway_hops"):
+        entry = hops["entry_point"]
+        lines.extend(["  Gateway hops", f"    Entry point ({entry['status']})"])
+        for host in entry["hosts"]:
+            backend = host.get("backend", "unknown")
+            token = f"{host['token']} token, " if "token" in host else ""
+            status = "passed" if host["ok"] else "failed"
+            lines.append(f"      {host['host']}: {backend} ({token}HTTP {host['http']:03d}, {status})")
+
+        names = {"agent_gateway": "Central Agent Gateway", "apigee": "Apigee", "none": "none"}
+        for key, label in (("egress", "Egress"), ("model", "Model gateway"), ("partner", "Partner gateway")):
+            hop = hops[key]
+            status = hop["status"].replace("_", " ")
+            lines.append(f"    {label}: {names[hop['backend']]} ({status})")
     verdict = "✅ Verification passed." if data.get("passed") else "❌ Verification failed."
     lines.append(verdict)
     return "\n".join(lines)
