@@ -60,18 +60,18 @@ actions:
       ${event.payload.issue.body?}
 
       Fallback if the issue body above is blank (for example, if the webhook payload exceeded Scion's 64 KiB inline limit):
-      - Read `~/.scion/trigger-event.json` or run `scion trigger event get "$SCION_TRIGGER_EVENT_ID" --payload` or `gh issue view ${event.attributes.number} --json title,body,labels`.
+      - Read ~/.scion/trigger-event.json or run 'scion trigger event get "$SCION_TRIGGER_EVENT_ID" --payload' or 'gh issue view ${event.attributes.number} --json title,body,labels'.
       - Do NOT use web search to look up issue numbers or repository contents.
 
       Execution rules:
-      1. Read `AGENTS.md` and follow all repository conventions and public-repo hygiene rules.
-      2. Work on branch `feat/issue-${event.attributes.number}` created from the default branch.
+      1. Read AGENTS.md and follow all repository conventions and public-repo hygiene rules.
+      2. Work on branch feat/issue-${event.attributes.number} created from the default branch.
       3. Implement the requested change with focused unit tests; keep changes strictly scoped to the issue.
-      4. Run offline checks before opening a PR:
-         - `uv run --frozen pytest`
-         - `uv run --frozen esmeralda guard --staged`
-      5. Open a **draft** pull request referencing `Closes #${event.attributes.number}` using `gh` (authenticated via the GitHub App installation token).
-      6. Never approve, merge, or push directly to `main`, and never include an `@<app> /<command>` slash-command mention in GitHub comments.
+      4. Run offline checks before opening a PR (UV_FROZEN=1 is set in the container and Makefile):
+         - make test
+         - make guard-staged
+      5. Open a **draft** pull request referencing 'Closes #${event.attributes.number}' using gh (authenticated via the GitHub App installation token).
+      6. Never approve, merge, or push directly to main, and never include an '@<app> /<command>' slash-command mention in GitHub comments.
     ackComment:
       body: "Started **${result.agent_name}** for ${event.subject} — [open agent](${result.agent_url}). Triggered by @${event.attributes.sender}."
     untrustedVars:

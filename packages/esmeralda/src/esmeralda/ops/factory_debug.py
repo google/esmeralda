@@ -53,6 +53,7 @@ from esmeralda.ops.scion_hub import HubClient, HubError
 
 INSPECT_CACHE = Path("~/.cache/esmeralda/factory-inspect")
 AGENT_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
+ALLOWED_KEYS: tuple[str, ...] = ("Enter", "Escape", "Up", "Down", "1", "2", "3")
 DONE_STATUSES = {"success", "error", "cancelled"}
 CONFIRM_STATUSES = {"awaiting_approval"}
 BEGIN, END = "ESMERALDA-INSPECT-BEGIN", "ESMERALDA-INSPECT-END"
@@ -157,6 +158,54 @@ def look_command(lines: int = 0) -> list[str]:
     if lines > 0:
         cmd += ["-S", f"-{lines}"]
     return cmd + ["-t", "scion"]
+
+
+def keys_command(key: str = "Enter") -> list[str]:
+    """Strict allowlisted ``tmux send-keys`` argv for answering an interactive confirmation prompt."""
+    if key not in ALLOWED_KEYS:
+        raise OpsError(f"unsupported key {key!r}: allowed keys are {', '.join(ALLOWED_KEYS)}")
+    return ["tmux", "send-keys", "-t", "scion", key]
+
+
+def preview_key(client: HubClient, slugs: list[str], agent: str, *, key: str = "Enter",
+                lines: int = 40) -> dict[str, Any]:
+    """Capture the running agent's terminal before asking an operator to confirm sending ``key``."""
+    keys_command(key)
+    project, data = find_agent(client, slugs, agent)
+    info = agent_summary(data)
+    if _not_running(info):
+        raise OpsError(not_running_message(info))
+    try:
+        result = client.agent_exec(project["id"], agent, look_command(lines))
+    except HubError as exc:
+        raise OpsError(f"could not capture the terminal of '{agent}': {exc}") from exc
+    if int(result.get("exitCode") or 0) != 0:
+        first = next((ln.strip() for ln in str(result.get("output") or "").splitlines() if ln.strip()), "")
+        raise OpsError(f"capturing the terminal of '{agent}' failed (exit {result.get('exitCode')}): {first}")
+    return {
+        "project": project.get("slug"),
+        "project_id": project["id"],
+        "agent": info,
+        "key": key,
+        "output": str(result.get("output") or ""),
+        "sent": False,
+    }
+
+
+def send_key(client: HubClient, preview: dict[str, Any]) -> dict[str, Any]:
+    """Send the allowlisted key from an already-captured ``preview`` (caller must verify human confirmation)."""
+    key = str(preview["key"])
+    agent = str(preview["agent"]["slug"])
+    project_id = str(preview["project_id"])
+    cmd = keys_command(key)
+    try:
+        result = client.agent_exec(project_id, agent, cmd)
+    except HubError as exc:
+        raise OpsError(f"could not send key {key!r} to '{agent}': {exc}") from exc
+    if int(result.get("exitCode") or 0) != 0:
+        first = next((ln.strip() for ln in str(result.get("output") or "").splitlines() if ln.strip()), "")
+        raise OpsError(f"sending key {key!r} to '{agent}' failed (exit {result.get('exitCode')}): {first}")
+    return {**preview, "sent": True}
 
 
 def look(client: HubClient, slugs: list[str], agent: str, *, lines: int = 0) -> dict[str, Any]:
@@ -601,6 +650,21 @@ def format_look(data: dict[str, Any]) -> str:
                 f"{data.get('captured_at')}{' (truncated)' if data.get('truncated') else ''}.")
         return f"{note}\n{data['output'].rstrip()}"
     return f"⏹️  {data['message']}"
+
+
+def format_keys(data: dict[str, Any]) -> str:
+    slug = data["agent"]["slug"]
+    key = data["key"]
+    head = f"🖥️  Terminal of {_agent_line(data['agent'])} in project {data['project']}"
+    body = data["output"].rstrip() or "(terminal is empty)"
+    if data.get("sent"):
+        tail = f"✅ Sent key '{key}' to '{slug}'."
+    elif data.get("cancelled"):
+        tail = f"⏹️  Cancelled: nothing sent to '{slug}'."
+    else:
+        tail = (f"ℹ️  Preview only (nothing sent). Inspect the pending command above, then re-run "
+                f"with --confirm on an interactive terminal to send '{key}'.")
+    return f"{head}\n{body}\n\n{tail}"
 
 
 def format_conversations(data: dict[str, Any], *, full: bool = False) -> str:

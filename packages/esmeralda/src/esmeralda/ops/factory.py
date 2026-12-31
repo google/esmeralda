@@ -27,8 +27,9 @@ Desired state, per team Scion project of the environment (``catalog/.resolved/<e
 * each of those service accounts registered and verified on the project, the project in ``assign``
   mode with the team's lead account as default, and ``defaultHarnessConfig``.
 
-The hub URL, VM and factory project come from Terraform outputs (``factories/scion-hub``,
-``layer-1-projects``), never from the repository. ``sync`` is idempotent: it changes only what
+The hub URL, VM and factory project come from Terraform outputs (``factories/scion-hub-gke`` when
+the GKE Hub is enabled, else ``factories/scion-hub``; ``layer-1-projects``), never from the
+repository. ``sync`` is idempotent: it changes only what
 ``status`` reports as drift, and never starts agents; ``start`` starts exactly one run.
 """
 
@@ -50,11 +51,18 @@ AGENTS_DIR = Path("apps/factory/agents")
 SKILL_NAME = "esmeralda-rules"
 SKILL_DIR = AGENTS_DIR / "_shared" / "skills" / SKILL_NAME
 SKILL_URI = f"skill://project/{SKILL_NAME}"
-SKILL_VERSION = "1.2.0"
+SKILL_VERSION = "1.5.0"
+START_TIMEOUT = 180.0
+START_POLL_INITIAL = 2.0
+START_POLL_MAX = 10.0
+LAUNCH_SETTLED_PHASES = frozenset(
+    {"running", "error", "failed", "stopped", "completed", "suspended", "deleted"}
+)
 TEMPLATE_EXCLUDED_DIRS = ("tests",)
 HARNESS = "gemini-cli"
 LEAD_AGENT = "esmeralda-lead"
 HUB_UNIT = "layer-5-workloads/factories/scion-hub"
+HUB_GKE_UNIT = "layer-5-workloads/factories/scion-hub-gke"
 RECONCILE_UNIT = "layer-5-workloads/factories/scion-reconcile"
 PROJECTS_UNIT = "layer-1-projects"
 DEFAULT_VERTEX_BASE_URL = "http://127.0.0.1:8787"
@@ -62,6 +70,12 @@ DEFAULT_VERTEX_LOCATION = "global"
 DEFAULT_EXTRA_CA_CERTS = "/etc/esmeralda/internal-ca.pem"
 ENV_KEY_RE = re.compile(r"[^A-Z0-9]")
 NAME_RE = re.compile(r"[^a-z0-9-]+")
+TASK_SHELL_METACHAR_TOKENS: tuple[str, ...] = ("`", "$(", "${")
+# Task hygiene warnings (not rejections): the task reaches the agent as fetched text, so gemini-cli
+# treats any absolute path or long flag in it as untrusted and asks for confirmation when the agent
+# later reuses it in a shell command, which stalls an unattended run.
+TASK_ABS_PATH_RE = re.compile(r"(?<![\w:/.~-])/[A-Za-z_][\w.-]*/")
+TASK_LONG_FLAG_RE = re.compile(r"(?<![\w-])--[A-Za-z][\w-]*")
 
 # Drift kinds. "manual" findings need a person in the hub UI; the rest `sync` fixes.
 MANUAL_KINDS = {"project-missing", "skill-version-reused", "secret-present"}
@@ -160,15 +174,26 @@ class Context:
     vertex_base_url: str = DEFAULT_VERTEX_BASE_URL
     extra_ca_certs: str = DEFAULT_EXTRA_CA_CERTS
     state_repo: str = ""
+    hub_unit: str = HUB_UNIT
 
     def require(self, *names: str) -> None:
         missing = [n for n in names if not getattr(self, n)]
         if missing:
             raise OpsError(
-                f"missing {', '.join(missing)} for {self.env}: deploy {HUB_UNIT} and {PROJECTS_UNIT} (their outputs "
+                f"missing {', '.join(missing)} for {self.env}: deploy {self.hub_unit} and {PROJECTS_UNIT} (their outputs "
                 "are read from the local state, or from the main checkout's for a worktree), or point --state-repo "
                 "at the checkout that holds the state"
             )
+
+
+def _select_hub_unit(integ: dict[str, Any]) -> str:
+    """``factories/scion-hub-gke`` whenever the GKE Hub is enabled (``gke.enabled`` and
+    ``hub.gke.enabled``, its unit's exclude condition), also while ``hub.vm.enabled`` keeps the VM as a
+    stopped fallback: the broker's ``hub_endpoint`` (``factories/scion-gke-k8s``) and the reconcile job
+    (``factories/scion-reconcile``) follow the same rule. Otherwise the hub VM (``factories/scion-hub``)."""
+    if bool(integ.get("scion_gke")) and bool(integ.get("scion_hub_gke")):
+        return HUB_GKE_UNIT
+    return HUB_UNIT
 
 
 def _outputs(root: Path, env: str, unit: str) -> tuple[dict[str, Any], Path]:
@@ -187,12 +212,10 @@ def _outputs(root: Path, env: str, unit: str) -> tuple[dict[str, Any], Path]:
 
 
 def load_context(root: Path, env: str, *, state_repo: str | None = None, **overrides: Any) -> Context:
-    """Context from the ``factories/scion-hub``, ``factories/scion-reconcile`` and ``layer-1-projects``
-    outputs plus ``env.yaml``, then flag overrides."""
+    """Context from the active hub unit (``factories/scion-hub`` or ``factories/scion-hub-gke``),
+    ``factories/scion-reconcile`` and ``layer-1-projects`` outputs plus ``env.yaml``, then flag overrides."""
     source = Path(state_repo).expanduser().resolve() if state_repo else root
-    hub, used = _outputs(source, env, HUB_UNIT)
-    projects, _ = _outputs(source, env, PROJECTS_UNIT)
-    reconcile, _ = _outputs(source, env, RECONCILE_UNIT)
+    integ: dict[str, Any] = {}
     gke_enabled = False
     reconcile_enabled = False
     region = ""
@@ -203,6 +226,10 @@ def load_context(root: Path, env: str, *, state_repo: str | None = None, **overr
         region = repo._hcl_string(repo.env_locals(root, env), "region")
     except (OpsError, OSError):
         pass
+    hub_unit = _select_hub_unit(integ)
+    hub, used = _outputs(source, env, hub_unit)
+    projects, _ = _outputs(source, env, PROJECTS_UNIT)
+    reconcile, _ = _outputs(source, env, RECONCILE_UNIT)
     governance_project = str(projects.get("governance_project_id") or "")
     factory_admin_sa = str(hub.get("factory_admin_sa_email") or hub.get("bootstrap_admin_sa_email") or "")
     reconciler_sa = str(reconcile.get("service_account_email") or "")
@@ -225,6 +252,7 @@ def load_context(root: Path, env: str, *, state_repo: str | None = None, **overr
         gke_enabled=gke_enabled,
         reconcile_enabled=reconcile_enabled,
         state_repo=str(used) if used != root else "",
+        hub_unit=hub_unit,
     )
     for key, value in overrides.items():
         if value not in (None, ""):
@@ -575,8 +603,8 @@ def connect(
         account = (sa_email or environ.get(scion_hub.SA_VAR) or ctx.factory_admin_sa or "").strip()
         if not account:
             raise OpsError(
-                f"--auth sa needs --sa, {scion_hub.SA_VAR}, or the factories/scion-hub output "
-                "factory_admin_sa_email (deploy factories/scion-hub or pass --state-repo)"
+                f"--auth sa needs --sa, {scion_hub.SA_VAR}, or the {ctx.hub_unit} output "
+                f"factory_admin_sa_email (deploy {ctx.hub_unit} or pass --state-repo)"
             )
         ctx.require("hub_url")
         credentials = scion_hub.ServiceAccountIapAuth(
@@ -684,8 +712,49 @@ def run_name(agent: dict[str, Any], name: str, issue: int | None, now: float | N
     return NAME_RE.sub("-", f"{short}-{suffix}".lower()).strip("-")
 
 
+def validate_task_text(task: str | None, *, allow_shell_metachars: bool = False) -> None:
+    """Defense in depth: reject shell expansion metacharacters in task text by default."""
+    if not task or allow_shell_metachars:
+        return
+    found = [tok for tok in TASK_SHELL_METACHAR_TOKENS if tok in task]
+    if found:
+        listed = ", ".join(repr(tok) for tok in found)
+        raise OpsError(
+            f"--task contains shell expansion metacharacter(s) ({listed}); rewrite in plain prose or quotes, "
+            "or pass --allow-shell-metachars explicitly (human operators only)"
+        )
+
+
+def task_text_warnings(task: str | None) -> list[str]:
+    """Hygiene warnings for ``--task`` text: absolute paths and long CLI flags (never a rejection).
+
+    The run receives its task as fetched text (``task.md``), so gemini-cli treats every absolute path
+    and ``--flag`` in it as untrusted: when the agent later reuses one in a shell command, gemini-cli
+    asks for confirmation even in yolo mode and the run waits for input.
+    """
+    if not task:
+        return []
+    warnings: list[str] = []
+    paths = sorted(set(TASK_ABS_PATH_RE.findall(task)))
+    if paths:
+        warnings.append(
+            f"--task contains absolute path(s) ({', '.join(paths)}): the agent receives the task as untrusted "
+            "text (task.md), so gemini-cli asks for confirmation when it reuses them in a shell command; "
+            "describe the location in words or let the agent choose its own paths"
+        )
+    flags = sorted(set(TASK_LONG_FLAG_RE.findall(task)))
+    if flags:
+        warnings.append(
+            f"--task contains long CLI flag(s) ({', '.join(flags)}): the agent receives the task as untrusted "
+            "text (task.md), so gemini-cli asks for confirmation when it reuses them in a shell command; "
+            "name flagless Makefile targets (make test-file T=<path>, make test, make guard) instead"
+        )
+    return warnings
+
+
 def start_request(root: Path, ctx: Context, *, team: str, agent: str, issue: int | None = None,
-                  task: str | None = None, role: str | None = None, now: float | None = None) -> tuple[str, dict]:
+                  task: str | None = None, role: str | None = None, now: float | None = None,
+                  allow_shell_metachars: bool = False) -> tuple[str, dict]:
     """``(project slug, CreateAgentRequest body without projectId)`` for one run."""
     agents = load_factory_agents(root, ctx.env)
     if agent not in agents:
@@ -697,6 +766,7 @@ def start_request(root: Path, ctx: Context, *, team: str, agent: str, issue: int
         raise OpsError(f"team {entry['team']!r} may not pay for {agent} (catalog allowed_payers)")
     if not (task or issue):
         raise OpsError("pass --task and/or --issue")
+    validate_task_text(task, allow_shell_metachars=allow_shell_metachars)
     ctx.require("factory_project")
     text = task or ""
     if issue:
@@ -712,6 +782,7 @@ def start_request(root: Path, ctx: Context, *, team: str, agent: str, issue: int
         "name": run_name(agents[agent], agent, issue, now),
         "template": agent,
         "task": text,
+        "acceptAsyncLaunch": True,
         "labels": labels,
         "config": {"env": run_env},
         "gcp_identity": {"metadata_mode": "assign",
@@ -723,25 +794,153 @@ def start_request(root: Path, ctx: Context, *, team: str, agent: str, issue: int
     return slug, body
 
 
-def start(root: Path, ctx: Context, client: HubClient | None, *, team: str, agent: str, issue: int | None = None,
-          task: str | None = None, role: str | None = None, dry_run: bool = False) -> dict[str, Any]:
-    slug, body = start_request(root, ctx, team=team, agent=agent, issue=issue, task=task, role=role)
+def create_agent_with_recovery(
+    client: HubClient,
+    project_id: str,
+    body: dict[str, Any],
+    *,
+    timeout: float = START_TIMEOUT,
+) -> tuple[dict[str, Any], list[str], list[str], bool]:
+    """POST ``/agents`` and recover the created agent on ``504 start_outcome_unknown`` or read timeout."""
+    try:
+        response = client.create_agent(project_id, {**body, "projectId": project_id}, timeout=timeout)
+        created = response.get("agent") if isinstance(response.get("agent"), dict) else response
+        warnings = list(response.get("warnings") or [])
+        missing_env = sorted(((response.get("envGather") or {}).get("required") or []))
+        return created, warnings, missing_env, False
+    except HubError as exc:
+        # Scion answers HTTP 504 with error.code == "start_outcome_unknown" and
+        # error.details.agentId when the agent record was kept after an unknown start outcome.
+        # Fall back to slug lookup on generic 504 or client ReadTimeout during cold node scale-up.
+        is_unknown_outcome = exc.status == 504 and exc.code == "start_outcome_unknown"
+        is_timeout = (exc.status == 0 and "Timeout" in str(exc)) or exc.status == 504
+        if not is_timeout:
+            raise
+        agent_id = str(exc.details.get("agentId") or "").strip() if is_unknown_outcome else ""
+        ref = agent_id or str(body["name"])
+        try:
+            created = client.get_agent(project_id, ref)
+        except HubError:
+            if agent_id:
+                created = {
+                    "id": agent_id,
+                    "name": str(body["name"]),
+                    "slug": str(body["name"]),
+                    "phase": str(exc.details.get("phase") or "provisioning"),
+                }
+            else:
+                raise exc from None
+        if is_unknown_outcome:
+            reason = "HTTP 504 (start_outcome_unknown)"
+        elif exc.status == 504:
+            reason = "HTTP 504"
+        else:
+            reason = f"read timeout after {timeout:g}s"
+        warnings = [
+            f"POST /agents returned {reason} during broker/node startup; "
+            f"recovered created agent '{ref}' from the hub."
+        ]
+        raw_warnings = exc.details.get("warnings") if is_unknown_outcome else None
+        if isinstance(raw_warnings, list):
+            warnings.extend(str(w) for w in raw_warnings if w)
+        return created, warnings, [], True
+
+
+def wait_for_launch(
+    client: HubClient,
+    project_id: str,
+    agent_ref: str,
+    initial: dict[str, Any],
+    *,
+    timeout: float = START_TIMEOUT,
+    poll_initial: float = START_POLL_INITIAL,
+    poll_max: float = START_POLL_MAX,
+    sleep: Callable[[float], None] = time.sleep,
+    monotonic: Callable[[], float] = time.monotonic,
+) -> tuple[dict[str, Any], bool]:
+    """Poll an asynchronously created agent until ``phase`` reaches running/error/stopped or timeout."""
+    latest = dict(initial)
+    phase = str(latest.get("phase") or "").strip().lower()
+    if phase in LAUNCH_SETTLED_PHASES:
+        return latest, True
+    deadline = monotonic() + max(0.0, timeout)
+    delay = max(0.0, poll_initial)
+    while True:
+        remaining = deadline - monotonic()
+        if remaining <= 0:
+            return latest, False
+        if delay > 0:
+            sleep(min(delay, remaining))
+        latest = client.get_agent(project_id, agent_ref)
+        phase = str(latest.get("phase") or "").strip().lower()
+        if phase in LAUNCH_SETTLED_PHASES:
+            return latest, True
+        delay = min(max(delay * 1.5, 0.1), max(poll_max, 0.1)) if delay > 0 else 0.0
+
+
+def start(
+    root: Path,
+    ctx: Context,
+    client: HubClient | None,
+    *,
+    team: str,
+    agent: str,
+    issue: int | None = None,
+    task: str | None = None,
+    role: str | None = None,
+    dry_run: bool = False,
+    timeout: float = START_TIMEOUT,
+    allow_shell_metachars: bool = False,
+    poll_initial: float = START_POLL_INITIAL,
+    poll_max: float = START_POLL_MAX,
+    sleep: Callable[[float], None] = time.sleep,
+    monotonic: Callable[[], float] = time.monotonic,
+) -> dict[str, Any]:
+    slug, body = start_request(
+        root, ctx, team=team, agent=agent, issue=issue, task=task, role=role,
+        allow_shell_metachars=allow_shell_metachars,
+    )
+    task_warnings = task_text_warnings(task)
     if dry_run or client is None:
-        return {"env": ctx.env, "project": slug, "dry_run": True, "request": body}
+        return {"env": ctx.env, "project": slug, "dry_run": True, "request": body, "warnings": task_warnings}
     project = client.find_project(slug)
     if project is None:
         raise OpsError(f"project '{slug}' does not exist on the hub: create it, then `esmeralda factory sync`")
     if client.find_template(project["id"], agent) is None:
         raise OpsError(f"template {agent} is not on project '{slug}': run `esmeralda factory sync --env {ctx.env}`")
-    response = client.create_agent(project["id"], {**body, "projectId": project["id"]})
-    created = response.get("agent") if isinstance(response.get("agent"), dict) else response
-    agent_id = created.get("id") or ""
+    started = monotonic()
+    created, warnings, missing_env, recovered_after_timeout = create_agent_with_recovery(
+        client, project["id"], body, timeout=timeout,
+    )
+    warnings = [*task_warnings, *warnings]
+    agent_id = str(created.get("id") or "")
+    agent_ref = agent_id or str(created.get("slug") or created.get("name") or body["name"])
+    remaining = max(0.0, timeout - (monotonic() - started))
+    created, settled = wait_for_launch(
+        client,
+        project["id"],
+        agent_ref,
+        created,
+        timeout=remaining,
+        poll_initial=poll_initial,
+        poll_max=poll_max,
+        sleep=sleep,
+        monotonic=monotonic,
+    )
+    if not settled:
+        phase = str(created.get("phase") or "unknown")
+        warnings.append(
+            f"Agent '{agent_ref}' is still in phase '{phase}' after waiting {timeout:g}s for async launch."
+        )
+    agent_id = str(created.get("id") or agent_id)
     return {
         "env": ctx.env, "project": slug, "dry_run": False,
-        "agent": {"id": agent_id, "name": created.get("name") or body["name"], "phase": created.get("phase") or "",
+        "recovered_after_timeout": recovered_after_timeout,
+        "agent": {"id": agent_id, "name": created.get("name") or created.get("slug") or body["name"],
+                  "phase": created.get("phase") or "",
                   "url": f"{ctx.hub_url.rstrip('/')}/agents/{agent_id}" if agent_id and ctx.hub_url else ""},
-        "warnings": response.get("warnings") or [],
-        "missing_env": sorted(((response.get("envGather") or {}).get("required") or [])),
+        "warnings": warnings,
+        "missing_env": missing_env,
     }
 
 
@@ -800,9 +999,13 @@ def format_start(data: dict[str, Any]) -> str:
     if data["dry_run"]:
         req = data["request"]
         sa = req["gcp_identity"]["service_account_id"]
-        return (f"🧪 Would start {req['template']} as '{req['name']}' in project {data['project']} "
-                f"(service account {sa}{', role ' + req['agentRole'] if req.get('agentRole') else ''})\n"
-                f"   task: {req['task']}")
+        lines = [
+            f"🧪 Would start {req['template']} as '{req['name']}' in project {data['project']} "
+            f"(service account {sa}{', role ' + req['agentRole'] if req.get('agentRole') else ''})",
+            f"   task: {req['task']}",
+        ]
+        lines += [f"   ⚠️  {w}" for w in data.get("warnings") or []]
+        return "\n".join(lines)
     agent = data["agent"]
     phase = agent["phase"] or "pending"
     lines = [f"🚀 Started {agent['name']} in project {data['project']} (id {agent['id']}, {phase})"]

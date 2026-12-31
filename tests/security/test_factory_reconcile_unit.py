@@ -15,7 +15,8 @@
 """Offline guards for the scheduled agent factory run reconciliation (factories/scion-reconcile).
 
 Pins the contract of the layer-5 unit, module and job image:
-- excluded in prd and whenever scion / hub.vm / reconcile is off; dev and prd units stay identical;
+- excluded in prd and whenever scion / a Terraform-managed hub (GKE or VM) / reconcile is off; the
+  GKE Hub wins over the VM; dev and prd units stay identical;
 - least-privilege IAM (read-only BigQuery, self-signJwt only, IAP access on the hub proxy only,
   run.invoker on this job only, repository-scoped AR reader for the governance Cloud Run agent);
 - digest-pinned container image (`local.image_by_digest`), non-root Dockerfile with pinned uv and
@@ -69,19 +70,41 @@ def _module_code() -> str:
 
 
 @pytest.mark.parametrize("env", ENVS)
-def test_unit_is_excluded_unless_scion_vm_hub_and_reconcile_are_enabled(env: str):
+def test_unit_is_excluded_unless_scion_hub_and_reconcile_are_enabled(env: str):
     code = _strip_comments((LIVE / env / UNIT).read_text())
     assert 'contains(try(local.env_vars.locals.integrations.enabled, []), "scion")' in code
+    # GKE Hub (factories/scion-hub-gke exclude condition) or hub VM (factories/scion-hub).
+    assert "try(local.scion.gke.enabled, false)" in code
+    assert "try(local.scion.hub.gke.enabled, false)" in code
     assert 'try(local.scion.runtime, "vm") == "vm"' in code
     assert "try(local.scion.hub.vm.enabled, false)" in code
     assert "try(local.reconcile.enabled, false)" in code
+    assert "enabled = (local.hub_gke || local.hub_vm) && try(local.reconcile.enabled, false)" in code
     (_, exclude), = _blocks(code, r"(exclude)")
     assert "!local.enabled" in exclude and '"all"' in exclude
     for literal in ("esm-dev-", "esm-prd-", "sa-factory-reconcile-"):
         assert literal not in code, f"{env}: literal {literal!r}"
-    assert "dependency.hub.outputs.hub_url" in code
-    assert "dependency.hub.outputs.proxy_service_name" in code
     assert "dependency.governance.outputs.alert_notification_channels" in code
+
+
+@pytest.mark.parametrize("env", ENVS)
+def test_unit_prefers_the_gke_hub_and_falls_back_to_the_vm(env: str):
+    """The GKE Hub wins whenever enabled (also during dual-run), matching scion-gke-k8s and the CLI;
+    exactly one hub dependency is enabled, and both are literal paths (the CLI's DAG parser)."""
+    code = _strip_comments((LIVE / env / UNIT).read_text())
+    deps = {groups[0]: body for groups, body in _blocks(code, r'dependency\s+"([^"]+)"')}
+    assert 'config_path = "../scion-hub-gke"' in deps["hub_gke"]
+    assert "enabled     = local.hub_gke" in deps["hub_gke"]
+    assert 'config_path = "../scion-hub"' in deps["hub"]
+    assert "enabled     = !local.hub_gke && local.hub_vm" in deps["hub"]
+    assert (
+        'hub_url                = local.hub_gke ? try(dependency.hub_gke.outputs.hub_url, "") '
+        ': try(dependency.hub.outputs.hub_url, "")'
+    ) in code
+    assert (
+        'hub_proxy_service_name = local.hub_gke ? try(dependency.hub_gke.outputs.proxy_service_name, "") '
+        ': try(dependency.hub.outputs.proxy_service_name, "")'
+    ) in code
 
 
 def test_unit_is_identical_in_dev_and_prd():

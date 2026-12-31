@@ -24,6 +24,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
 from caller_guard import CallerGuard
+from mcp_authz import verify_request
 from otel_setup import init_telemetry, trace_tool
 
 tracer = init_telemetry()
@@ -203,4 +204,8 @@ _starlette = Starlette(
 
 # Catalog caller guard: only the callers compiled from the catalog (ESMERALDA_CALLER_ALLOWLIST,
 # set by the Terraform unit) get through, each attributed to its team. Off when the variable is unset.
-app = CallerGuard(_starlette)
+app = CallerGuard(
+    _starlette,
+    sensitive_tools=("send_customer_update", "create_support_ticket_note", "list_notifications"),
+    user_verifier=verify_request,
+)

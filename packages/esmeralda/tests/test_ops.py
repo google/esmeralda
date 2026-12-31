@@ -35,12 +35,6 @@ from esmeralda.ops.repo import OpsError
 ENGINE = "projects/demo-cx/locations/us-central1/reasoningEngines/123"
 
 
-@pytest.fixture(autouse=True)
-def _no_user_env_file(tmp_path, monkeypatch):
-    """Never read the developer's real ~/.config/esmeralda/env in tests."""
-    monkeypatch.setenv(envfile.ENV_FILE_VAR, str(tmp_path / "no-such-env-file"))
-
-
 # ------------------------------------------------------------------------------------------
 # user-local env file
 # ------------------------------------------------------------------------------------------
@@ -316,6 +310,57 @@ def test_gateways_block(checkout):
     }
 
 
+NESTED_GATEWAYS_ENV_YAML = """
+locals {
+  environment = "dev"
+  # gateways = { default = "ignored" } <- a commented-out block must not match
+  gateways = {
+    default = "direct" # "direct" | an enabled adapter; braces in comments: { }
+    enabled = ["envoy"]
+    host_rules = {
+      "knowledge-base"            = "envoy" # -> knowledge-base.<domain> via Envoy }
+      "orders"                    = "envoy" # } a stray brace in a comment
+      "customers.example.internal" = "direct"
+    }
+    hybrid_agent_backend = true
+    agent_backend        = "hybrid"
+  }
+  governance = {
+    apigee = { enabled = false }
+  }
+}
+"""
+
+
+def test_gateways_block_nested_multiline_host_rules(checkout):
+    (checkout / "infrastructure/live/dev/env.yaml").write_text(NESTED_GATEWAYS_ENV_YAML)
+    assert repo.gateways_block(checkout, "dev") == {
+        "enabled": ["envoy"],
+        "default": "direct",
+        "host_rules": {"knowledge-base": "envoy", "orders": "envoy", "customers.example.internal": "direct"},
+    }
+
+
+def test_gateways_block_missing_or_unterminated(checkout):
+    env_yaml = checkout / "infrastructure/live/dev/env.yaml"
+    env_yaml.write_text('locals {\n  environment = "dev"\n}\n')
+    assert repo.gateways_block(checkout, "dev") == {}
+    env_yaml.write_text('locals {\n  gateways = {\n    default = "direct"\n')
+    assert repo.gateways_block(checkout, "dev") == {}
+
+
+def test_direct_gateway_unit_enabled_with_nested_host_rules(checkout):
+    env_yaml = checkout / "infrastructure/live/dev/env.yaml"
+    env_yaml.write_text(NESTED_GATEWAYS_ENV_YAML.replace('default = "direct"', 'default = "envoy"'))
+    assert infra.unit_enabled(checkout, "dev", "layer-5-workloads/gateways/direct") is True
+    env_yaml.write_text(
+        NESTED_GATEWAYS_ENV_YAML.replace('default = "direct"', 'default = "envoy"').replace(
+            '"customers.example.internal" = "direct"', '"customers.example.internal" = "envoy"'
+        )
+    )
+    assert infra.unit_enabled(checkout, "dev", "layer-5-workloads/gateways/direct") is False
+
+
 def test_governance_block_and_apigee_unit_enabled(checkout):
     env_yaml = checkout / "infrastructure/live/dev/env.yaml"
     apigee_units = [
@@ -362,6 +407,15 @@ locals {
     assert infra.unit_enabled(checkout, "dev", "layer-5-workloads/apigee/capabilities/cross-cloud") is True
     assert infra.unit_enabled(checkout, "dev", "layer-5-workloads/apigee/capabilities/token-quota") is False
 
+    env_yaml.write_text(
+        env_yaml.read_text().replace(
+            'partner_access = "apigee"', 'partner_access = "none"\n      model_gateway = "apigee"'
+        )
+    )
+    assert infra.unit_enabled(checkout, "dev", "layer-5-workloads/apigee/platform") is True
+    assert infra.unit_enabled(checkout, "dev", "layer-5-workloads/apigee/capabilities/llm-gateway") is True
+    assert infra.unit_enabled(checkout, "dev", "layer-5-workloads/apigee/products") is False
+
 
 def test_factory_hub_unit_follows_the_integrations_toggle(checkout):
     """factories/scion-hub is enabled only with scion on, runtime vm and hub.vm.enabled (its exclude block)."""
@@ -395,6 +449,42 @@ locals {
         assert infra.unit_enabled(checkout, "dev", unit) is expected, args
     env_yaml.write_text(ENV_YAML)
     assert repo.integrations_block(checkout, "dev") == {}
+    assert infra.unit_enabled(checkout, "dev", unit) is False
+
+
+def test_factory_reconcile_unit_follows_either_hub(checkout):
+    """factories/scion-reconcile needs scion + reconcile and a Terraform-managed hub: the GKE Hub
+    (gke.enabled + hub.gke.enabled) or the hub VM (runtime vm + hub.vm.enabled), like its exclude block."""
+    env_yaml = checkout / "infrastructure/live/dev/env.yaml"
+    unit = "layer-5-workloads/factories/scion-reconcile"
+    block = """
+locals {
+  integrations = {
+    enabled = ["scion"]
+    scion = {
+      runtime = "vm"
+      hub = {
+        vm  = { enabled = %s }
+        gke = { enabled = %s }
+      }
+      reconcile = { enabled = %s }
+      gke = { enabled = %s }
+    }
+  }
+}
+"""
+    cases = [
+        (("true", "false", "true", "false"), True),  # VM hub only
+        (("false", "true", "true", "true"), True),  # GKE Hub only (VM retired)
+        (("true", "true", "true", "true"), True),  # dual-run
+        (("false", "true", "true", "false"), False),  # hub.gke without the cluster
+        (("false", "false", "true", "true"), False),  # no hub
+        (("false", "true", "false", "true"), False),  # reconcile off
+    ]
+    for args, expected in cases:
+        env_yaml.write_text(ENV_YAML + block % args)
+        assert infra.unit_enabled(checkout, "dev", unit) is expected, args
+    env_yaml.write_text(ENV_YAML)
     assert infra.unit_enabled(checkout, "dev", unit) is False
 
 # ---- Apigee capability units vs the real repository ----------------------------------------
@@ -508,6 +598,7 @@ def test_hints_and_error_lines():
     assert "gcloud auth login" in repo.hint("ERROR: Reauthentication required.")
     assert "application-default login" in repo.hint("Could not find default credentials")
     assert "ESMERALDA_BILLING_ACCOUNT" in repo.hint('Error: get_env: "ESMERALDA_BILLING_ACCOUNT" not set')
+    assert "infrastructure/esmeralda.env.example" in repo.hint('get_env: "ESMERALDA_BILLING_ACCOUNT" not set')
     assert repo.hint("all good") is None
     text = "noise\n\x1b[31m│ Error: boom\x1b[0m\n│\nmore noise\n"
     assert repo.error_lines(text) == ["Error: boom"]
@@ -559,6 +650,69 @@ def test_unapplied_dependency_failure_names_the_cause_and_the_next_step():
     assert "has not been applied yet" in message and "esmeralda apply" in message
     assert "dev/layer-1-projects" in message and "/home/dev" not in message
     assert "TIP (debugging-docs)" not in message
+
+
+# Terragrunt v1 output of a failed apply that is not a permission error: the millisecond part of the first
+# timestamp is "403".
+TG_V1_TIMESTAMP_403 = "\n".join(
+    [
+        "19:45:29.403 STDOUT terraform: google_bigquery_table.usage: Refreshing state... [id=usage]",
+        "19:45:30.100 STDERR terraform: ╷",
+        "19:45:30.100 STDERR terraform: │ Error: Error waiting to create AgentConnectivityTemplate: Error code 3, "
+        "message: Config validation failed",
+        "19:45:30.100 STDERR terraform: ╵",
+        "19:45:30.215 ERROR  error occurred:",
+    ]
+)
+
+
+def test_permission_hint_ignores_403_in_terragrunt_timestamps():
+    assert repo.hint(TG_V1_TIMESTAMP_403) is None
+    result = subprocess.CompletedProcess([], 1, "", TG_V1_TIMESTAMP_403)
+    failed = str(repo.failure("terragrunt apply (layer-4-governance)", result))
+    assert "permission denied" not in failed and "Config validation failed" in failed
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "19:45:30.100 STDERR terraform: │ Error: Error creating Topic: googleapi: Error 403: Request had "
+        "insufficient authentication scopes., forbidden",
+        "ERROR: (gcloud.logging.read) PERMISSION_DENIED: Request is prohibited by organization's policy.",
+        "RuntimeError: HTTP 403 from https://x: denied",
+        "Forbidden: 403 GET https://logging.googleapis.com/v2/entries:list: Forbidden",
+    ],
+)
+def test_permission_hint_matches_real_permission_errors(text):
+    assert "permission denied" in repo.hint(f"19:45:29.403 STDOUT terraform: Refreshing state...\n{text}")
+
+
+# A provider error whose cause comes after character 300 of its line.
+_ENABLE_SERVICE_CAUSE = (
+    "Final error: failed to enable some service(s) [networkservices.googleapis.com] for project "
+    "esm-dev-gateway-<sfx>: googleapi: Error 400: Billing account for project is not found. Billing must be "
+    "enabled for activation of service(s) 'networkservices.googleapis.com' to proceed., failedPrecondition"
+)
+TG_V1_LONG_PROVIDER_ERROR = "\n".join(
+    [
+        '19:46:01.403 STDOUT terraform: google_project_service.apis["networkservices.googleapis.com"]: Creating...',
+        '19:46:02.118 STDERR terraform: │ Error: Request `Enable Project Service "networkservices.googleapis.com" '
+        'for project "esm-dev-gateway-<sfx>"` returned error: Batch request and retried single request '
+        '"Enable Project Service \\"networkservices.googleapis.com\\" for project \\"esm-dev-gateway-<sfx>\\"" '
+        f"both failed. {_ENABLE_SERVICE_CAUSE}",
+        "19:46:02.118 STDERR terraform: │ ",
+        '19:46:02.118 STDERR terraform: │   with google_project_service.apis["networkservices.googleapis.com"],',
+        "19:46:02.240 ERROR  error occurred:",
+    ]
+)
+
+
+def test_error_lines_keep_the_cause_of_a_long_provider_error():
+    error_line = next(line for line in TG_V1_LONG_PROVIDER_ERROR.splitlines() if "Error: Request" in line)
+    assert error_line.index("Final error") > 300
+    assert any(line.endswith(_ENABLE_SERVICE_CAUSE) for line in repo.error_lines(TG_V1_LONG_PROVIDER_ERROR))
+    result = subprocess.CompletedProcess([], 1, "", TG_V1_LONG_PROVIDER_ERROR)
+    assert _ENABLE_SERVICE_CAUSE in str(repo.failure("terragrunt apply (layer-1-projects)", result))
 
 
 def test_run_reports_missing_binary(checkout):
@@ -1039,3 +1193,226 @@ def test_cli_mcp_reports_missing_checkout(tmp_path, monkeypatch, capsys):
     monkeypatch.chdir(tmp_path)
     assert cli.main(["mcp"]) == 2
     assert "No Esmeralda checkout" in capsys.readouterr().err
+
+
+def test_verify_fails_when_specialist_tools_denied(checkout, monkeypatch):
+    """When a specialist sub-agent's tool calls are denied during A2A delegation, the orchestrator step must fail."""
+    monkeypatch.setattr(runtime, "test_gateway", lambda *a, **k: {"passed": True, "ok": 1, "failed": 0, "hosts": []})
+    monkeypatch.setattr(
+        runtime,
+        "verify_registry_egress",
+        lambda *a, **k: {"env": "dev", "passed": True, "ok": 1, "failed": 0, "checks": []},
+    )
+    monkeypatch.setattr(
+        runtime,
+        "verify_catalog_drift",
+        lambda *a, **k: {
+            "env": "dev",
+            "step": {"step": "catalog-drift", "passed": True, "warning": False, "seconds": 0.1, "detail": "no drift"},
+        },
+    )
+
+    async def fake_query(
+        _root, env, agent, message, *, timeout=300.0, session=None, user_token=None, fail_on_tool_error=False
+    ):
+        if agent == "order-ops-specialist":
+            return {
+                "env": env,
+                "agent": agent,
+                "passed": False,
+                "tool_errors": 1,
+                "errors": ["1 tool call(s) returned an error"],
+                "answer": "Permission denied accessing orders tool.",
+                "seconds": 0.1,
+            }
+        return {
+            "env": env,
+            "agent": agent,
+            "passed": True,
+            "tool_errors": 0,
+            "errors": [],
+            "answer": "Order status lookup completed.",
+            "seconds": 0.1,
+        }
+
+    monkeypatch.setattr(runtime, "query_agent", fake_query)
+
+    result = asyncio.run(runtime.verify(checkout, "dev", scenario="store"))
+    assert result["passed"] is False
+    assert result["queries"]["order-ops-specialist"]["passed"] is False
+    assert result["queries"]["support-assistant"]["passed"] is False
+    orch_step = next(s for s in result["steps"] if s["step"] == "support-assistant")
+    assert orch_step["passed"] is False
+    assert "not trusted because preceding specialist step 'order-ops-specialist' failed" in orch_step["detail"]
+
+
+def test_verify_passes_when_orchestrator_answer_mentions_not_authorized_without_tool_errors(checkout, monkeypatch):
+    """A legitimate domain answer containing policy phrasing like 'not authorized' passes verify with 0 errors."""
+    monkeypatch.setattr(runtime, "test_gateway", lambda *a, **k: {"passed": True, "ok": 1, "failed": 0, "hosts": []})
+    monkeypatch.setattr(
+        runtime,
+        "verify_registry_egress",
+        lambda *a, **k: {"env": "dev", "passed": True, "ok": 1, "failed": 0, "checks": []},
+    )
+    monkeypatch.setattr(
+        runtime,
+        "verify_catalog_drift",
+        lambda *a, **k: {
+            "env": "dev",
+            "step": {"step": "catalog-drift", "passed": True, "warning": False, "seconds": 0.1, "detail": "no drift"},
+        },
+    )
+
+    async def fake_query(
+        _root, env, agent, message, *, timeout=300.0, session=None, user_token=None, fail_on_tool_error=False
+    ):
+        if agent == "order-ops-specialist":
+            return {
+                "env": env,
+                "agent": agent,
+                "passed": True,
+                "tool_errors": 0,
+                "answer": "Order ORD-2026-4102 is outside the 30-day return window.",
+                "seconds": 0.1,
+            }
+        return {
+            "env": env,
+            "agent": agent,
+            "passed": True,
+            "tool_errors": 0,
+            "errors": [],
+            "answer": "The refund is not authorized because the order is outside the 30-day window.",
+            "seconds": 0.1,
+        }
+
+    monkeypatch.setattr(runtime, "query_agent", fake_query)
+
+    result = asyncio.run(runtime.verify(checkout, "dev", scenario="store"))
+    assert result["passed"] is True
+    assert result["queries"]["support-assistant"]["passed"] is True
+    orch_step = next(s for s in result["steps"] if s["step"] == "support-assistant")
+    assert orch_step["passed"] is True
+
+
+def test_model_armor_check_gateway_surfaces_dedicated_diagnostic_on_tool_errors(checkout, monkeypatch):
+    """ops/model_armor.py check_gateway returns its dedicated diagnostic rather than generic tool error."""
+    from esmeralda.ops import model_armor
+
+    async def fake_query(_root, _env, _agent, _msg, *, timeout=300.0, session=None, fail_on_tool_error=False):
+        # With default fail_on_tool_error=False, passed is True even with tool_errors > 0
+        return {
+            "passed": not fail_on_tool_error,
+            "tool_errors": 1,
+            "tool_calls": ["lookup"],
+            "seconds": 0.2,
+            "errors": ["1 tool call(s) returned an error"] if fail_on_tool_error else [],
+        }
+
+    monkeypatch.setattr(runtime, "query_agent", fake_query)
+    step = asyncio.run(model_armor.check_gateway(checkout, "dev", {"gateway": "on"}, timeout=30.0))
+    assert step["passed"] is False
+    assert "Model Armor may be blocking legitimate tool calls or responses" in step["detail"]
+    assert "1 tool call(s) returned an error" not in step["detail"]
+
+
+def test_verify_fails_when_orchestrator_has_delegated_a2a_response_tool_errors(checkout, monkeypatch):
+    """An orchestrator event containing a2a:response metadata with tool errors fails verify despite benign answer."""
+    from esmeralda import query as q
+
+    specialist = checkout / "apps" / "agents" / "order-ops-specialist"
+    specialist.mkdir(parents=True, exist_ok=True)
+    (specialist / "agent.yaml").write_text("name: order-ops-specialist\nframework: a2a\n")
+    specialist_unit = (
+        checkout / "infrastructure" / "live" / "dev" / "layer-5-workloads" / "agents" / "order-ops-specialist"
+    )
+    specialist_unit.mkdir(parents=True, exist_ok=True)
+    (specialist_unit / "terragrunt.hcl").write_text("")
+
+    monkeypatch.setattr(runtime, "test_gateway", lambda *a, **k: {"passed": True, "ok": 1, "failed": 0, "hosts": []})
+    monkeypatch.setattr(
+        runtime,
+        "verify_registry_egress",
+        lambda *a, **k: {"env": "dev", "passed": True, "ok": 1, "failed": 0, "checks": []},
+    )
+    monkeypatch.setattr(
+        runtime,
+        "verify_catalog_drift",
+        lambda *a, **k: {
+            "env": "dev",
+            "step": {"step": "catalog-drift", "passed": True, "warning": False, "seconds": 0.1, "detail": "no drift"},
+        },
+    )
+    monkeypatch.setattr(repo, "output", lambda *a, **k: "projects/test/locations/us-central1/reasoningEngines/123")
+
+    async def fake_run(_config, request, report, *, url=None, engine=None):
+        if _config.name == "order-ops-specialist":
+            report.adk_event({"author": "order-ops-specialist", "content": {"parts": [{"text": "Order eligible."}]}})
+            return
+        # Orchestrator receives delegated response with tool errors / failed toolsets
+        report.adk_event(
+            {
+                "author": "support-assistant",
+                "content": {"parts": [{"function_call": {"name": "order-ops-specialist", "args": {}}}]},
+            }
+        )
+        a2a_response_payload = {
+            "metadata": {
+                "adk_custom_metadata": json.dumps(
+                    {
+                        "esmeralda.failed_toolsets": {"refunds": "ConnectionError"},
+                        "esmeralda.tool_errors": {"process_refund": 1},
+                    }
+                )
+            }
+        }
+        report.adk_event(
+            {
+                "author": "support-assistant",
+                "custom_metadata": {
+                    "a2a:response": a2a_response_payload,
+                },
+                "content": {"parts": [{"text": "I could not retrieve that right now."}]},
+            }
+        )
+
+    monkeypatch.setattr(q, "run", fake_run)
+
+    result = asyncio.run(runtime.verify(checkout, "dev", scenario="store"))
+    assert result["passed"] is False
+    assert result["queries"]["support-assistant"]["passed"] is False
+    orch_step = next(s for s in result["steps"] if s["step"] == "support-assistant")
+    assert orch_step["passed"] is False
+    assert "1 toolset(s) failed to load (refunds)" in orch_step["detail"]
+    assert "1 tool call(s) returned an error" in result["queries"]["support-assistant"]["problems"]
+
+
+def test_query_agent_tool_error_flag_behavior(checkout, monkeypatch):
+    """query_agent defaults to fail_on_tool_error=False, but fails when fail_on_tool_error=True."""
+    from esmeralda import query as q
+
+    monkeypatch.setattr(repo, "output", lambda *a, **k: "projects/test/locations/us-central1/reasoningEngines/123")
+
+    async def fake_run(_config, _request, report, *, url=None, engine=None):
+        report.adk_event({"author": "root", "content": {"parts": [{"function_call": {"name": "lookup", "args": {}}}]}})
+        report.adk_event(
+            {
+                "author": "root",
+                "content": {"parts": [{"function_response": {"name": "lookup", "response": {"isError": True}}}]},
+            }
+        )
+        report.adk_event({"author": "root", "content": {"parts": [{"text": "Lookup failed."}]}})
+
+    monkeypatch.setattr(q, "run", fake_run)
+
+    # Default is fail_on_tool_error=False -> passed=True
+    res_default = asyncio.run(runtime.query_agent(checkout, "dev", "support-assistant", "hi"))
+    assert res_default["passed"] is True
+    assert res_default["tool_errors"] == 1
+    assert "problems" not in res_default
+
+    # Explicit fail_on_tool_error=True -> passed=False
+    res_strict = asyncio.run(runtime.query_agent(checkout, "dev", "support-assistant", "hi", fail_on_tool_error=True))
+    assert res_strict["passed"] is False
+    assert res_strict["tool_errors"] == 1
+    assert "1 tool call(s) returned an error" in res_strict["problems"][0]
+    assert "1 tool call(s) returned an error" in res_strict["errors"][0]

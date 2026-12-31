@@ -101,12 +101,15 @@ resource "google_compute_region_ssl_certificate" "entrypoint" {
 }
 
 # --------------------------------------------------------------------
-# Agent factory Hub internal VPC TLS leaf: scion-hub.<internal_domain>
+# Agent factory Hub internal VPC & GKE TLS leaf:
+#   - scion-hub.<internal_domain> (Hub VM :8443 internal VPC TLS)
+#   - scion-hub.<system_namespace>.svc / .svc.cluster.local (Phase 3B in-cluster GKE Hub :8443)
 # --------------------------------------------------------------------
 # Signed here so the Root CA private key never leaves Layer 3, and stored in Secret Manager
 # (gateway project, alongside the public CA secret) so the leaf private key never passes through
-# Terragrunt outputs or GCE instance metadata. Only the factory Hub VM's service account is
-# granted roles/secretmanager.secretAccessor on this single secret.
+# Terragrunt outputs, Kubernetes Secrets, or GCE instance metadata. The factory Hub service
+# account is granted roles/secretmanager.secretAccessor on this single secret (and the Phase 3B
+# GKE module adds a single-secret binding for the direct KSA Workload Identity principal).
 locals {
   factory_hub_internal_tls_enabled = local.factory_hub_enabled && var.enable_factory_gke
 }
@@ -128,7 +131,13 @@ resource "tls_cert_request" "factory_hub_tls" {
 
   dns_names = [
     "scion-hub.${var.internal_domain}",
+    "scion-hub.${var.factory_gke_system_namespace}.svc",
+    "scion-hub.${var.factory_gke_system_namespace}.svc.cluster.local",
   ]
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "tls_locally_signed_cert" "factory_hub_tls" {
@@ -144,6 +153,10 @@ resource "tls_locally_signed_cert" "factory_hub_tls" {
     "digital_signature",
     "server_auth",
   ]
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "google_secret_manager_secret" "factory_hub_tls" {
@@ -163,6 +176,10 @@ resource "google_secret_manager_secret_version" "factory_hub_tls" {
     cert_pem = "${tls_locally_signed_cert.factory_hub_tls[0].cert_pem}${tls_self_signed_cert.internal_ca.cert_pem}"
     key_pem  = tls_private_key.factory_hub_tls[0].private_key_pem
   })
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "google_secret_manager_secret_iam_member" "factory_hub_tls_accessor" {

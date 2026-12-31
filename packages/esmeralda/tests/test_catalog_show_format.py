@@ -103,6 +103,34 @@ def test_route_mismatch_is_highlighted_and_matching_routes_print_once(tmp_path: 
     assert "gateway=" not in clean_out and "ingress=" not in clean_out
 
 
+def test_route_matches_multiline_nested_host_rules(tmp_path: Path, capsys):
+    """A multi-line host_rules map followed by more keys still counts as the ingress route (no false mismatch)."""
+    repo = tmp_path / "repo"
+    shutil.copytree(REPO / "catalog", repo / "catalog")
+    shutil.copytree(REPO / "contracts", repo / "contracts")
+    (repo / "infrastructure/live/dev").mkdir(parents=True)
+    (repo / "infrastructure/live/root.hcl").write_text("")
+    (repo / "infrastructure/live/dev/env.yaml").write_text(
+        "locals {\n"
+        "  gateways = {\n"
+        '    default = "direct"\n'
+        '    enabled = ["envoy"]\n'
+        "    host_rules = {\n"
+        '      "orders" = "envoy" # -> orders.<domain> via Envoy\n'
+        "    }\n"
+        "    hybrid_agent_backend = true\n"
+        '    agent_backend        = "hybrid"\n'
+        "  }\n"
+        "}\n"
+    )
+
+    assert cli.main(["catalog", "show", "--env", "dev", "--target", "orders", "--no-legend",
+                     "--repo", str(repo)]) == 0
+    out = capsys.readouterr().out
+    assert "route: envoy" in out
+    assert "gateway=" not in out and "ingress=" not in out and "route mismatch" not in out
+
+
 def test_badges_for_enforced_declared_only_example_and_adopted(tmp_path: Path):
     repo = tmp_path / "repo"
     shutil.copytree(GOLDEN_CATALOG / "catalog", repo / "catalog")

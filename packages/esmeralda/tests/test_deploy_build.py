@@ -26,7 +26,7 @@ from pathlib import Path
 import pytest
 
 from esmeralda import cli
-from esmeralda.ops import build, deploy, envfile, infra, release, repo
+from esmeralda.ops import build, deploy, infra, release, repo
 from esmeralda.ops import release_manifest as rm
 from esmeralda.ops.repo import OpsError
 
@@ -86,8 +86,7 @@ CICD_OUTPUTS = {
 
 
 @pytest.fixture(autouse=True)
-def _no_user_env_file(tmp_path, monkeypatch):
-    monkeypatch.setenv(envfile.ENV_FILE_VAR, str(tmp_path / "no-such-env-file"))
+def _no_build_overrides(monkeypatch):
     monkeypatch.delenv(build.CICD_DIR_ENV, raising=False)
     monkeypatch.delenv("BUILD_TAG", raising=False)
 
@@ -191,7 +190,7 @@ def test_layer_and_unit_selection(checkout):
 def _record_apply(monkeypatch, *, fail: str | None = None, refuse: str | None = None) -> list[tuple]:
     calls: list[tuple] = []
 
-    def fake_apply(root, env, unit, *, allow_destroy=False, timeout=900.0, directory=None):
+    def fake_apply(root, env, unit, *, allow_destroy=False, allow_local_state=False, timeout=900.0, directory=None):
         calls.append((unit, allow_destroy, timeout, directory))
         if unit == fail:
             raise OpsError(f"terragrunt apply ({unit}) failed (exit 1): boom")
@@ -485,6 +484,13 @@ def test_build_scion_submits_the_factory_pipelines_and_stays_out_of_images(check
         "--substitutions=_IMAGE=scion-broker,_REPOSITORY_URL=us-central1-docker.pkg.dev/demo-cicd/containers,"
         "_TAG=t1,_SHA_TAG=dev-abc1234"
     ]
+    assert commands["scion-hub-tls-proxy"] == [
+        "gcloud builds submit apps/harnesses/scion-hub-tls-proxy --config=.cloudbuild/scion-hub-tls-proxy.yaml "
+        "--project=demo-cicd --service-account=projects/demo-cicd/serviceAccounts/builder@demo-cicd.iam.gserviceaccount.com "
+        "--gcs-source-staging-dir=gs://demo-cicd-build-source/source "
+        "--substitutions=_IMAGE=scion-hub-tls-proxy,_REPOSITORY_URL=us-central1-docker.pkg.dev/demo-cicd/containers,"
+        "_TAG=t1,_SHA_TAG=dev-abc1234"
+    ]
     assert commands["github-mcp"] == [
         "uv export --frozen --package orders --no-dev --no-emit-workspace --quiet "
         "-o apps/mcps/github-mcp/requirements.lock",
@@ -502,6 +508,7 @@ def test_build_scion_submits_the_factory_pipelines_and_stays_out_of_images(check
     assert [i.name for i in build.select("scion-hub-iap-proxy")[0]] == ["scion-hub-iap-proxy"]
     assert [i.name for i in build.select("factory-reconcile")[0]] == ["factory-reconcile"]
     assert [i.name for i in build.select("scion-broker")[0]] == ["scion-broker"]
+    assert [i.name for i in build.select("scion-hub-tls-proxy")[0]] == ["scion-hub-tls-proxy"]
     assert [i.name for i in build.select("github-mcp")[0]] == ["github-mcp"]
 
 
@@ -522,6 +529,8 @@ def fake_subprocess(monkeypatch):
 
     def fake(cmd, **kwargs):
         calls.append(cmd)
+        if cmd[:4] == ["gcloud", "artifacts", "docker", "images"] and cmd[4] == "describe":
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="NOT_FOUND")
         code = 1 if cmd[:3] == ["gcloud", "builds", "submit"] and any(f"_IMAGE={n}," in cmd[-1] for n in failing) else 0
         return subprocess.CompletedProcess(cmd, code)
 
@@ -562,6 +571,101 @@ def test_build_stops_on_test_failure_and_after_a_failed_batch(checkout, fake_sub
     assert not any("_IMAGE=support-assistant," in c[-1] for c in calls)
     failed = next(i for i in data["images"] if i["image"] == "orders")
     assert failed["status"] == "failed" and failed["failed_command"].startswith("gcloud builds submit")
+
+
+def test_build_services_retags_existing_envoy_gateway_instead_of_rebuilding(checkout, monkeypatch):
+    calls: list[list[str]] = []
+    envoy_digest = "sha256:" + "e" * 64
+
+    def fake(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[:4] == ["gcloud", "artifacts", "docker", "images"] and cmd[4] == "describe":
+            return subprocess.CompletedProcess(cmd, 0, stdout=envoy_digest + "\n", stderr="")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(build.subprocess, "run", fake)
+    monkeypatch.setattr(repo, "which", lambda name: f"/usr/bin/{name}")
+
+    data = build.build_images(checkout, "services")
+    assert data["ok"]
+    statuses = {i["image"]: i["status"] for i in data["images"]}
+    assert statuses["envoy-gateway"] == "retagged"
+    assert statuses["knowledge-base"] == "built"
+    assert [
+        "gcloud",
+        "artifacts",
+        "docker",
+        "tags",
+        "add",
+        f"{DEV_REPO}/envoy-gateway@{envoy_digest}",
+        f"{DEV_REPO}/envoy-gateway:dev-abc1234",
+    ] in calls
+    assert not any(c[:3] == ["gcloud", "builds", "submit"] and "_IMAGE=envoy-gateway," in c[-1] for c in calls)
+
+    # Explicit `build envoy-gateway` still rebuilds it.
+    explicit = build.build_images(checkout, "envoy-gateway")
+    assert explicit["ok"] and explicit["images"][0]["status"] == "built"
+    assert any(c[:3] == ["gcloud", "builds", "submit"] and "_IMAGE=envoy-gateway," in c[-1] for c in calls)
+
+
+def test_build_services_builds_envoy_gateway_when_missing(checkout, monkeypatch):
+    calls: list[list[str]] = []
+
+    def fake(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[:4] == ["gcloud", "artifacts", "docker", "images"] and cmd[4] == "describe":
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="NOT_FOUND")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(build.subprocess, "run", fake)
+    monkeypatch.setattr(repo, "which", lambda name: f"/usr/bin/{name}")
+
+    data = build.build_images(checkout, "services")
+    assert data["ok"]
+    statuses = {i["image"]: i["status"] for i in data["images"]}
+    assert statuses["envoy-gateway"] == "built"
+    assert any(c[:3] == ["gcloud", "builds", "submit"] and "_IMAGE=envoy-gateway," in c[-1] for c in calls)
+    assert not any(c[:4] == ["gcloud", "artifacts", "docker", "tags"] for c in calls)
+
+
+def test_build_services_fails_when_envoy_lookup_errors(checkout, monkeypatch):
+    calls: list[list[str]] = []
+
+    def fake(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[:4] == ["gcloud", "artifacts", "docker", "images"] and cmd[4] == "describe":
+            return subprocess.CompletedProcess(
+                cmd, 1, stdout="", stderr="ERROR: (gcloud.artifacts.docker.images.describe) PERMISSION_DENIED"
+            )
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(build.subprocess, "run", fake)
+    monkeypatch.setattr(repo, "which", lambda name: f"/usr/bin/{name}")
+
+    with pytest.raises(OpsError, match="PERMISSION_DENIED"):
+        build.build_images(checkout, "services")
+    assert not any(c[:3] == ["gcloud", "builds", "submit"] for c in calls)
+    assert not any(c[:4] == ["gcloud", "artifacts", "docker", "tags"] for c in calls)
+
+
+def test_promote_succeeds_with_retagged_envoy_at_dev_sha(checkout, cloud):
+    cloud.tag_source()
+    envoy_digest = "sha256:" + "e" * 64
+    cloud.tags[f"{DEV_REPO}/envoy-gateway:dev-latest"] = envoy_digest
+    cloud.tags[f"{DEV_REPO}/envoy-gateway:dev-abc1234"] = envoy_digest
+
+    data = _promote(checkout)
+    assert data["ok"]
+    assert rm.load(checkout / data["manifest"])["images"]["envoy-gateway"] == envoy_digest
+    assert [
+        "gcloud",
+        "container",
+        "images",
+        "add-tag",
+        "--quiet",
+        f"{DEV_REPO}/envoy-gateway@{envoy_digest}",
+        f"{REL_REPO}/envoy-gateway:v1.2.3",
+    ] in cloud.add_tags()
 
 
 # ------------------------------------------------------------------------------------------

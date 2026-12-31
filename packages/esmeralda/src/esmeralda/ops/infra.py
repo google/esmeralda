@@ -48,13 +48,14 @@ _EXCLUDE_GW_RE = re.compile(r'exclude\s*\{[^}]*gateways\.enabled\s*,\s*"([^"]+)"
 _EXCLUDE_CAP_RE = re.compile(
     r'exclude\s*\{[^}]*governance\.capabilities\.(\w+)\s*,\s*"([^"]*)"\s*\)\s*==\s*"apigee"', re.DOTALL
 )
-# Fallback when a unit's terragrunt.hcl has no parsable exclude block: Apigee capability unit
+# Fallback when a unit's terragrunt.hcl has no parsable exclude block: Apigee unit
 # (directory name) -> env.yaml `governance.capabilities` key (see modules/4-governance/capabilities.tf).
 APIGEE_CAPABILITY_KEYS = {
     "cross-cloud": "cross_cloud",
     "llm-gateway": "model_gateway",
     "partner-agents": "partner_access",
     "partner-mcp": "partner_access",
+    "products": "partner_access",
     "token-quota": "token_quota",
     "usage-metering": "usage_metering",
 }
@@ -119,7 +120,7 @@ def unit_dependencies(root: Path, env: str, unit: str) -> list[str]:
 
 
 def apigee_capability_key(hcl_path: Path, unit: str) -> tuple[str, str | None]:
-    """The ``governance.capabilities`` key (and its default) that gates an Apigee capability unit.
+    """The ``governance.capabilities`` key (and its default) that gates an Apigee unit.
 
     Read from the unit's own ``exclude`` block, so ``units``/``plan --all`` follow the same condition
     Terragrunt does (``partner-agents`` and ``partner-mcp`` are both gated by ``partner_access``).
@@ -141,7 +142,7 @@ def unit_enabled(root: Path, env: str, unit: str) -> bool:
             apigee_enabled = bool((gov.get("apigee") or {}).get("enabled", False))
             if not apigee_enabled:
                 return False
-            if unit.startswith("layer-5-workloads/apigee/capabilities/"):
+            if unit == "layer-5-workloads/apigee/products" or unit.startswith("layer-5-workloads/apigee/capabilities/"):
                 cap_key, default = apigee_capability_key(hcl_path, unit)
                 caps = gov.get("capabilities") or {}
                 return caps.get(cap_key, default) == "apigee"
@@ -152,9 +153,22 @@ def unit_enabled(root: Path, env: str, unit: str) -> bool:
         return (
             "scion" in integ.get("enabled", []) and integ.get("scion_runtime") == "vm" and bool(integ.get("scion_hub_vm"))
         )
+    if unit == "layer-5-workloads/factories/scion-hub-gke":
+        # Same condition as the unit's exclude block: scion on, gke.enabled, hub.gke.enabled.
+        integ = repo.integrations_block(root, env)
+        return (
+            "scion" in integ.get("enabled", []) and bool(integ.get("scion_gke")) and bool(integ.get("scion_hub_gke"))
+        )
     if unit == "layer-5-workloads/factories/scion-outcomes":
         integ = repo.integrations_block(root, env)
         return "scion" in integ.get("enabled", []) and bool(integ.get("scion_outcomes"))
+    if unit == "layer-5-workloads/factories/scion-reconcile":
+        # Same condition as the unit's exclude block: scion on, reconcile on, and a Terraform-managed
+        # hub (GKE: gke.enabled + hub.gke.enabled; or VM: runtime "vm" + hub.vm.enabled).
+        integ = repo.integrations_block(root, env)
+        hub_gke = bool(integ.get("scion_gke")) and bool(integ.get("scion_hub_gke"))
+        hub_vm = integ.get("scion_runtime") == "vm" and bool(integ.get("scion_hub_vm"))
+        return "scion" in integ.get("enabled", []) and bool(integ.get("scion_reconcile")) and (hub_gke or hub_vm)
     gw = repo.gateways_block(root, env)
     enabled_gws = gw.get("enabled")
     if unit == "layer-5-workloads/gateways/direct":
@@ -180,13 +194,21 @@ def list_units(root: Path, env: str, *, layer: int | None = None) -> dict[str, A
         cicd_hcl = root / repo.LIVE / "shared" / "layer-0-cicd" / repo.UNIT_FILE
         if cicd_hcl.is_file():
             cicd_state = root / repo.LIVE / ".local_states" / "shared" / "layer-0-cicd" / "terraform.tfstate"
+            cicd_bucket, _ = repo.state_bucket(root, "shared")
+            if cicd_bucket and (root / repo.LIVE / "shared" / "env.yaml").is_file():
+                cicd_st = repo.unit_state(root, "shared", "layer-0-cicd")
+                cicd_deployed: bool | None = cicd_st.deployed
+                cicd_resources: int | None = cicd_st.resources
+            else:
+                cicd_deployed = cicd_state.is_file()
+                cicd_resources = None
             items.append(
                 {
                     "unit": "shared/layer-0-cicd",
                     "layer": 0,
-                    "deployed": cicd_state.is_file(),
+                    "deployed": cicd_deployed,
                     "local_state": cicd_state.is_file(),
-                    "resources": None,
+                    "resources": cicd_resources,
                     "enabled": True,
                     "excluded": False,
                     "dependencies": [],
@@ -428,6 +450,7 @@ def plan_unit(
     all_units: bool = False,
     timeout: float = 900.0,
     directory: Path | None = None,
+    extra_args: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Read-only plan of one unit (``-lock=false``) or ``--all`` enabled units, summarised."""
     if all_units or unit == "--all":
@@ -437,7 +460,7 @@ def plan_unit(
     out.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
     planned = repo.run(
-        repo.terragrunt_cmd("plan", "-lock=false", "-input=false", "-no-color", f"-out={out}"),
+        repo.terragrunt_cmd("plan", "-lock=false", "-input=false", "-no-color", f"-out={out}", *extra_args),
         cwd=directory,
         timeout=timeout,
         what=f"terragrunt plan ({unit})",
@@ -496,12 +519,25 @@ def apply_unit(
     unit: str,
     *,
     allow_destroy: bool = False,
+    allow_local_state: bool = False,
     timeout: float = 900.0,
     directory: Path | None = None,
+    extra_args: tuple[str, ...] = (),
 ) -> dict[str, Any]:
-    """Plans ``unit`` to a planfile first, enforces the destroy guard, and applies the saved planfile."""
+    """Plans ``unit`` to a planfile first, enforces the destroy guard, and applies the saved planfile.
+
+    Before planning, the local-state guard refuses (exit 2, no Terragrunt call) any unit other than
+    ``shared/layer-0-cicd`` while ``env`` uses the local backend although Layer 0 already exports
+    ``tfstate_bucket_name``, unless ``allow_local_state`` is set.
+    """
     resolved, directory = locate_unit(root, env, unit, directory=directory)
-    planned = plan_unit(root, env, resolved, timeout=timeout, directory=directory)
+    if not allow_local_state:
+        from esmeralda.ops import state
+
+        refusal = state.local_state_refusal(root, env, resolved)
+        if refusal:
+            return refusal
+    planned = plan_unit(root, env, resolved, timeout=timeout, directory=directory, extra_args=extra_args)
     counts = planned.get("counts") or {}
     destroy_count = int(counts.get("destroy", 0)) + int(counts.get("replace", 0))
     if destroy_count > 0 and not allow_destroy:

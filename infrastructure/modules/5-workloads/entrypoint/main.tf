@@ -16,12 +16,20 @@
 # ====================================================================
 
 locals {
+  apigee_host_rules = {
+    for host, selected in {
+      partner = var.apigee.partner_access
+      apigee  = var.apigee.model_gateway
+    } : host => "apigee" if var.apigee.platform_enabled && selected
+  }
+  adapter_backends = merge(var.adapters, length(local.apigee_host_rules) == 0 ? {} : { apigee = var.apigee.backend_service_id })
+
   # host_rules keys: host label ("orders") or FQDN ("orders.<domain>"); normalized to labels.
   # The apex (<domain>) is kept as it is.
-  rules = {
+  rules = merge({
     for host, backend in var.host_rules :
     (endswith(host, ".${var.domain}") ? trimsuffix(host, ".${var.domain}") : host) => backend
-  }
+  }, local.apigee_host_rules)
   fqdn = { for label, backend in local.rules : label => (label == var.domain ? label : "${label}.${var.domain}") }
 
   # Effective backend of every catalog host: its host rule, else the default.
@@ -32,10 +40,38 @@ locals {
 
   # Adapters: one host rule + path matcher per adapter named in host_rules (hosts outside the catalog,
   # e.g. the apex, may be sent to an adapter too). Catalog hosts that only follow the default need no rule.
-  adapter_rules   = { for label, backend in local.rules : label => backend if backend != "direct" }
+  model_gateway_enabled = contains(keys(local.apigee_host_rules), "apigee")
+  adapter_rules = {
+    for label, backend in local.rules : label => backend
+    if backend != "direct" && !(label == "apigee" && local.model_gateway_enabled)
+  }
   routed_adapters = toset(values(local.adapter_rules))
 
   default_service = var.default_backend == "direct" ? var.direct_default_backend_service_id : var.adapters[var.default_backend]
+
+  model_gateway_paths = ["/llm", "/llm/*"]
+
+  adapter_matchers = merge(
+    {
+      for backend in local.routed_adapters : "gw-${backend}" => {
+        hosts           = sort([for label, adapter in local.adapter_rules : local.fqdn[label] if adapter == backend])
+        default_service = local.adapter_backends[backend]
+        # A disabled model proxy can remain deployed in the shared Apigee environment group.
+        path_rules = backend == "apigee" && !local.model_gateway_enabled ? [
+          { paths = local.model_gateway_paths, service = local.default_service },
+        ] : []
+      }
+    },
+    # Apigee hostnames in the same environment group share deployed proxies. Keep partner paths
+    # away from Apigee on the model hostname even when an excluded partner unit still has deployments.
+    local.model_gateway_enabled ? {
+      "model-gateway" = {
+        hosts           = [local.fqdn["apigee"]]
+        default_service = local.default_service
+        path_rules      = [{ paths = local.model_gateway_paths, service = var.apigee.backend_service_id }]
+      }
+    } : {},
+  )
 }
 
 resource "google_compute_region_url_map" "entrypoint" {
@@ -87,20 +123,28 @@ resource "google_compute_region_url_map" "entrypoint" {
     }
   }
 
-  # --- adapters: one path matcher per adapter named in host_rules ---
+  # --- adapters and the path-scoped Apigee model gateway ---
   dynamic "host_rule" {
-    for_each = local.routed_adapters
+    for_each = local.adapter_matchers
     content {
-      hosts        = sort([for label, backend in local.adapter_rules : local.fqdn[label] if backend == host_rule.value])
-      path_matcher = "gw-${host_rule.value}"
+      hosts        = host_rule.value.hosts
+      path_matcher = host_rule.key
     }
   }
 
   dynamic "path_matcher" {
-    for_each = local.routed_adapters
+    for_each = local.adapter_matchers
     content {
-      name            = "gw-${path_matcher.value}"
-      default_service = var.adapters[path_matcher.value]
+      name            = path_matcher.key
+      default_service = path_matcher.value.default_service
+
+      dynamic "path_rule" {
+        for_each = path_matcher.value.path_rules
+        content {
+          paths   = path_rule.value.paths
+          service = path_rule.value.service
+        }
+      }
     }
   }
 

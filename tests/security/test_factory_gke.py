@@ -281,12 +281,24 @@ def test_scion_gke_k8s_module_manages_quotas_spiffe_ca_and_broker_declaratively(
         "harness_overrides",
         "agent_harness_image_by_digest",
         "agent_shell_image_by_digest",
+        "broker_default_resources",
+        "default_resources = local.broker_default_resources",
+        "var.agent_limit_range.default_request_cpu",
+        "var.agent_limit_range.default_request_memory",
+        "var.agent_limit_range.default_limit_cpu",
         "esmeralda.dev/settings-sha256",
         "seed_settings_script",
         'verbs      = ["get", "list"]',
         "wait_until_bound = false",
     ):
         assert required in broker_tf, f"scion-gke-k8s/broker.tf missing {required!r}"
+    # Omit disk (hard ephemeral eviction limit) and limits.memory (managed by LimitRange)
+    # inside broker_default_resources so pods match Scion's K8s conventions.
+    res_match = re.search(r"broker_default_resources\s*=\s*\{(.*?)\n  \}", broker_tf, re.DOTALL)
+    assert res_match, "scion-gke-k8s/broker.tf missing broker_default_resources block"
+    res_block = res_match.group(1)
+    assert "disk" not in res_block, "broker_default_resources must omit disk"
+    assert "default_limit_memory" not in res_block, "broker_default_resources must omit limits.memory"
 
 
 # ── Broker image + Cloud Build pipeline ───────────────────────────────────────
@@ -388,9 +400,21 @@ def test_live_scion_gke_units_and_env_yaml_wiring_have_dev_prd_parity():
     assert dev["cluster_location"] == "us-central1-c"
     assert dev["system_pool"]["machine_type"] == "e2-standard-2"
     assert dev["agent_pool"]["machine_type"] == "e2-standard-4"
-    assert dev["agent_pool"]["min_nodes"] == 0 and dev["agent_pool"]["max_nodes"] == 2
+    assert dev["agent_pool"]["min_nodes"] == 0 and dev["agent_pool"]["max_nodes"] == 4
     assert prd["enabled"] is False
     assert prd["broker_transport_mode"] == ""
     assert prd["cluster_location"] == "us-central1"
     assert prd["deletion_protection"] is True
 
+
+
+@pytest.mark.parametrize("env", ("dev", "prd"))
+def test_broker_hub_iap_access_is_gated_on_the_hub_vm(env: str):
+    """A disabled Terragrunt dependency still returns its mock_outputs: the broker's IAP binding on the
+    hub VM proxy must follow hub.vm.enabled, never the mock name, once the VM is retired."""
+    code = _strip_comments((LIVE / env / "layer-5-workloads/factories/scion-gke/terragrunt.hcl").read_text())
+    assert "enabled     = local.enabled && try(local.scion.hub.vm.enabled, false)" in code
+    assert (
+        'hub_proxy_service_name    = try(local.scion.hub.vm.enabled, false) ? '
+        'try(dependency.scion_hub.outputs.proxy_service_name, "") : ""'
+    ) in code

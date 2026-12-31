@@ -140,7 +140,14 @@ resource "google_apigee_instance" "instance" {
   ]
 }
 
+moved {
+  from = google_apigee_environment.env
+  to   = google_apigee_environment.env[0]
+}
+
 resource "google_apigee_environment" "env" {
+  count = var.environment_enabled ? 1 : 0
+
   org_id            = local.org_id
   name              = var.apigee_env_name
   display_name      = "Esmeralda ${var.environment} Apigee Environment"
@@ -152,9 +159,9 @@ resource "google_apigee_environment" "env" {
 # Analytics add-on of the environment (PAYG): feeds the console Analytics dashboards and the
 # stats API. Pay-as-you-go cost per API call; off by default (env.yaml governance.apigee.enable_analytics).
 resource "google_apigee_environment_addons_config" "analytics" {
-  count = var.enable_analytics && var.billing_type != "EVALUATION" ? 1 : 0
+  count = var.environment_enabled && var.enable_analytics && var.billing_type != "EVALUATION" ? 1 : 0
 
-  env_id            = google_apigee_environment.env.id
+  env_id            = google_apigee_environment.env[0].id
   analytics_enabled = var.enable_analytics
 }
 
@@ -164,16 +171,23 @@ resource "google_apigee_envgroup" "envgroup" {
   hostnames = var.envgroup_hostnames
 }
 
+moved {
+  from = google_apigee_envgroup_attachment.env_to_group
+  to   = google_apigee_envgroup_attachment.env_to_group[0]
+}
+
 resource "google_apigee_envgroup_attachment" "env_to_group" {
+  count = var.environment_enabled ? 1 : 0
+
   envgroup_id = google_apigee_envgroup.envgroup.id
-  environment = google_apigee_environment.env.name
+  environment = google_apigee_environment.env[0].name
 }
 
 resource "google_apigee_instance_attachment" "env_to_instance" {
-  count = var.byo_apigee_org ? 0 : 1
+  count = var.environment_enabled && !var.byo_apigee_org ? 1 : 0
 
   instance_id = google_apigee_instance.instance[0].id
-  environment = google_apigee_environment.env.name
+  environment = google_apigee_environment.env[0].name
 }
 
 # ====================================================================
@@ -222,9 +236,16 @@ resource "google_apigee_endpoint_attachment" "entrypoint" {
   service_attachment     = var.entrypoint_service_attachment
 }
 
+moved {
+  from = google_apigee_target_server.entrypoint
+  to   = google_apigee_target_server.entrypoint[0]
+}
+
 resource "google_apigee_target_server" "entrypoint" {
+  count = var.environment_enabled ? 1 : 0
+
   name   = "ts-esmeralda-entrypoint"
-  env_id = google_apigee_environment.env.id
+  env_id = google_apigee_environment.env[0].id
   host   = var.entrypoint_service_attachment != null ? google_apigee_endpoint_attachment.entrypoint[0].host : "${var.region}-aiplatform.googleapis.com"
   port   = 443
 

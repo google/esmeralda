@@ -19,6 +19,7 @@ no network)."""
 from __future__ import annotations
 
 import io
+import json
 import os
 import signal
 import subprocess
@@ -33,6 +34,12 @@ import pytest
 from esmeralda import cli, local_mcp
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def write_catalog(root):
+    path = root / "catalog/.resolved/dev.json"
+    path.parent.mkdir(parents=True)
+    path.write_text((REPO_ROOT / "catalog/.resolved/dev.json").read_text())
 
 
 class FakeProc:
@@ -59,7 +66,10 @@ class FakeProc:
 @pytest.fixture
 def fake(monkeypatch, tmp_path):
     """Fakes Popen, the health check and killpg; servers turn healthy once started."""
-    state = {"procs": [], "up": set(), "already_up": set(), "killed": [], "exit_code": None, "never_ready": False}
+    write_catalog(tmp_path)
+    environ = {"ESMERALDA_ENV_FILE": str(tmp_path / "operator.env")}
+    state = {"procs": [], "up": set(), "already_up": set(), "killed": [], "exit_code": None, "never_ready": False,
+             "environ": environ}
 
     def popen(cmd, **kwargs):
         proc = FakeProc(cmd, exit_code=state["exit_code"], **kwargs)
@@ -80,7 +90,7 @@ def fake(monkeypatch, tmp_path):
         Popen=popen, DEVNULL=subprocess.DEVNULL, STDOUT=subprocess.STDOUT, TimeoutExpired=subprocess.TimeoutExpired
     )
     monkeypatch.setattr(local_mcp, "subprocess", fake_subprocess)
-    monkeypatch.setattr(local_mcp, "os", types.SimpleNamespace(killpg=killpg))
+    monkeypatch.setattr(local_mcp, "os", types.SimpleNamespace(killpg=killpg, environ=environ))
     monkeypatch.setattr(local_mcp, "time", types.SimpleNamespace(sleep=lambda s: None, monotonic=time.monotonic))
     monkeypatch.setattr(local_mcp, "healthy", lambda port, timeout=1.0: port in state["up"] | state["already_up"])
     return state
@@ -141,6 +151,57 @@ def test_running_starts_waits_and_stops(fake, tmp_path):
     assert proc.cmd[:4] == ["uv", "run", "--frozen", "--package"]
     assert (tmp_path / local_mcp.LOG_DIR / "knowledge-base.log").is_file()
     assert "Stopping local MCP servers" in out.getvalue()
+
+
+@pytest.mark.parametrize("override", [None, "example.org, example.net", "", " , "])
+def test_running_supplies_catalog_policy_and_operator_overrides(fake, tmp_path, override):
+    operator = Path(fake["environ"]["ESMERALDA_ENV_FILE"])
+    operator.write_text("ESMERALDA_MCP_ALLOWED_USER_DOMAINS=file.example\n")
+    if override is not None:
+        fake["environ"]["ESMERALDA_MCP_ALLOWED_USER_DOMAINS"] = override
+    before = dict(fake["environ"])
+    with local_mcp.running(tmp_path, out=io.StringIO()):
+        for server, proc in zip(local_mcp.SERVERS, fake["procs"], strict=True):
+            env = proc.kwargs["env"]
+            entry = json.loads((tmp_path / "catalog/.resolved/dev.json").read_text())["catalog"][server.name]
+            assert json.loads(env["ESMERALDA_TOOL_AUTHORIZATION"]) == entry.get("tool_authorization", {})
+            expected = "file.example" if override is None else ",".join(
+                x.strip() for x in override.split(",") if x.strip()
+            )
+            assert env["MCP_ALLOWED_USER_DOMAINS"] == expected
+            expected_audiences = ",".join(entry.get("user_credential", {}).get("allowed_audiences", []))
+            assert env["MCP_ALLOWED_USER_AUDIENCES"] == expected_audiences
+            assert env["MCP_ALLOW_ACCESS_TOKENS"] == "false"
+    assert fake["environ"] == before
+
+
+@pytest.mark.parametrize("service", [s.name for s in local_mcp.SERVERS])
+def test_service_environment_overrides_and_empty_lists(service):
+    provided = {"MCP_ALLOWED_USER_DOMAINS": "ignored.example", "MCP_USER_TOKEN_CERTS_FILE": "offline-keys.json",
+                "ESMERALDA_MCP_ALLOWED_USER_DOMAINS": "example.org, example.net",
+                "ESMERALDA_MCP_ALLOWED_USER_AUDIENCES": "frontend.apps.googleusercontent.com"}
+    env = local_mcp.service_environment(REPO_ROOT, service, provided)
+    assert env["MCP_ALLOWED_USER_DOMAINS"] == "example.org,example.net"
+    assert env["MCP_ALLOWED_USER_AUDIENCES"] == "frontend.apps.googleusercontent.com"
+    assert env["MCP_USER_TOKEN_CERTS_FILE"] == "offline-keys.json"
+    assert "AUTHZ_MOCK_USER" not in env
+    for key in ("DOMAINS", "AUDIENCES"):
+        provided[f"ESMERALDA_MCP_ALLOWED_USER_{key}"] = ""
+    env = local_mcp.service_environment(REPO_ROOT, service, provided)
+    assert env["MCP_ALLOWED_USER_DOMAINS"] == env["MCP_ALLOWED_USER_AUDIENCES"] == ""
+
+
+@pytest.mark.parametrize("contents", [None, "{", "{}", '{"catalog": []}', '{"catalog": {"knowledge-base": null}}'])
+def test_running_refuses_unreadable_catalog_before_starting(fake, tmp_path, contents):
+    path = tmp_path / "catalog/.resolved/dev.json"
+    if contents is None:
+        path.unlink()
+    else:
+        path.write_text(contents)
+    with pytest.raises(local_mcp.LocalMcpError, match="catalog resolve"):
+        with local_mcp.running(tmp_path, out=io.StringIO()):
+            pytest.fail("must not run without a catalog")
+    assert not fake["procs"]
 
 
 def test_running_stops_servers_on_error_and_ctrl_c(fake, tmp_path):
@@ -220,6 +281,7 @@ app = esmeralda.create_app(root_agent)
 @pytest.fixture
 def checkout_agent(tmp_path, monkeypatch):
     root = tmp_path / "repo"
+    write_catalog(root)
     (root / "apps" / "services").mkdir(parents=True)
     (root / "pyproject.toml").write_text("")
     agent = root / "apps" / "agents" / "fake"

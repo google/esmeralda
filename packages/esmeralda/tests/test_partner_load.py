@@ -36,6 +36,20 @@ STATS = (
 @pytest.fixture
 def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / "uv.lock").write_text('[[package]]\nname = "locust"\nversion = "9.8.7"\nsource = {}\n')
+    env_dir = tmp_path / repo.LIVE / "dev"
+    env_dir.mkdir(parents=True)
+    (env_dir / "env.yaml").write_text(
+        """locals {
+  governance = {
+    apigee = { enabled = true }
+    capabilities = {
+      partner_access = "apigee"
+      model_gateway  = "apigee"
+    }
+  }
+}
+"""
+    )
     for path in [partner_load.VM_SCRIPT, *partner_load.FILES.values()]:
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).write_text(f"# {path.name}\n")
@@ -152,6 +166,16 @@ def test_run_errors(checkout, monkeypatch):
 
     monkeypatch.setattr(testvm, "apigee_env", lambda root, env: "")
     with pytest.raises(OpsError, match="Apigee is not deployed in dev: nothing to load test."):
+        partner_load.run(checkout, partner_load.parse_args([]))
+
+
+def test_run_rejects_model_only_apigee_before_looking_up_the_vm_or_key(checkout, monkeypatch):
+    env_yaml = checkout / repo.LIVE / "dev" / "env.yaml"
+    env_yaml.write_text(env_yaml.read_text().replace('partner_access = "apigee"', 'partner_access = "none"'))
+    monkeypatch.setattr(testvm, "resolve", lambda *a, **k: pytest.fail("must not resolve the VM"))
+    monkeypatch.setattr(testvm, "partner_key", lambda *a, **k: pytest.fail("must not resolve the partner key"))
+
+    with pytest.raises(OpsError, match="Partner access is disabled in dev"):
         partner_load.run(checkout, partner_load.parse_args([]))
 
 

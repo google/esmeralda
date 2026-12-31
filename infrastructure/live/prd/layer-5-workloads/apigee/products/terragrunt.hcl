@@ -15,9 +15,9 @@ terraform {
   source = "../../../../../modules//5-workloads/apigee/products"
 }
 
-# Skipped by `run --all` when Apigee is disabled in env.yaml.
+# Products reference the partner proxies and are needed only for Apigee partner access.
 exclude {
-  if      = !try(local.env.governance.apigee.enabled, false) && !contains(try(local.env.gateways.enabled, []), "apigee")
+  if      = !(try(local.env.governance.apigee.enabled, false) && try(local.env.governance.capabilities.partner_access, "none") == "apigee")
   actions = ["all"]
 }
 

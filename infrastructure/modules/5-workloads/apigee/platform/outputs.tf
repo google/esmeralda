@@ -28,13 +28,18 @@ output "org_id" {
 }
 
 output "apigee_env_name" {
-  description = "The provisioned Apigee environment name."
-  value       = google_apigee_environment.env.name
+  description = "The Apigee environment name (preserved even while environment_enabled = false so org-level API products stay stable)."
+  value       = try(google_apigee_environment.env[0].name, var.apigee_env_name)
 }
 
 output "apigee_env_id" {
-  description = "The provisioned Apigee environment resource ID."
-  value       = google_apigee_environment.env.id
+  description = "The provisioned Apigee environment resource ID (null when environment_enabled = false)."
+  value       = try(google_apigee_environment.env[0].id, null)
+}
+
+output "apigee_env_enabled" {
+  description = "Whether the billable Apigee environment is currently enabled (false while sleeping)."
+  value       = var.environment_enabled
 }
 
 output "envgroup_id" {
@@ -53,8 +58,8 @@ output "proxy_runtime_sa_email" {
 }
 
 output "entrypoint_target_server_name" {
-  description = "Name of the southbound Apigee target server pointing to the Esmeralda entrypoint or regional Vertex AI endpoint."
-  value       = google_apigee_target_server.entrypoint.name
+  description = "Name of the southbound Apigee target server pointing to the Esmeralda entrypoint or regional Vertex AI endpoint (null when environment_enabled = false)."
+  value       = try(google_apigee_target_server.entrypoint[0].name, null)
 }
 
 output "entrypoint_endpoint_attachment_host" {

@@ -75,13 +75,26 @@ def test_proxies_use_the_standard_library_only(path: Path):
 
 
 def test_the_lead_passes_its_run_to_every_child():
-    """Children inherit the payer, origin, initiator, root run and issue only if the lead passes them."""
+    """Children inherit the payer, origin, initiator, root run and issue only if the lead passes them.
+
+    The lead writes the child config once into a temp file it names itself and feeds that file to every
+    ``scion start`` on stdin: re-running the helper per child makes gemini-cli pause on untrusted flags.
+    """
     playbook = (REPO / "apps/factory/agents/esmeralda-lead/agents.md").read_text(encoding="utf-8")
+    helper = [line for line in playbook.splitlines() if "llm_gateway_proxy.py --print-child-config" in line]
+    assert helper == ["python3 /usr/local/bin/llm_gateway_proxy.py --print-child-config > /tmp/<your-file>.json"]
+    assert "once per run" in playbook
     starts = [line for line in playbook.splitlines() if re.search(r"\bscion start \S+ -t ", line)]
     assert starts, "no scion start command in the lead playbook"
     for line in starts:
-        assert "llm_gateway_proxy.py --print-child-config | scion start" in line, line
+        assert "--print-child-config" not in line, line
         assert "--config -" in line, line
+    commands = playbook.split("```bash")[1:]
+    assert commands
+    for block in commands:
+        block = block.split("```")[0]
+        if "scion start" in block:
+            assert block.rstrip().endswith("< /tmp/<your-file>.json"), block
 
 
 def test_every_factory_template_names_its_agent():

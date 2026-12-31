@@ -32,8 +32,9 @@ Repository & platform operations (backed by ``esmeralda.ops``):
 * ``esmeralda doctor [--env dev|prd] [--json]``
 * ``esmeralda units [--env dev|prd] [--layer 0..5] [--json]``
 * ``esmeralda plan <unit|--all> [--env dev|prd] [--json]``
-* ``esmeralda apply <unit> [--env dev|prd] [--allow-destroy] [--json]``
-* ``esmeralda deploy <unit>... | --layer N | --all [--env dev|prd] [--allow-destroy] [--dry-run] [--json]``
+* ``esmeralda apply <unit> [--env dev|prd] [--allow-destroy] [--allow-local-state] [--json]``
+* ``esmeralda deploy <unit>... | --layer N | --all [--env dev|prd] [--allow-destroy] [--allow-local-state]
+  [--dry-run] [--json]``
 * ``esmeralda destroy --env dev --confirm dev [--dry-run] [--json]``
 * ``esmeralda build <agents|services|images|package|<image>> [--tag T] [--skip-tests] [--dry-run] [--verify]``
 * ``esmeralda lock [PKG...] [--dry-run] | esmeralda lock --check``
@@ -45,9 +46,12 @@ Repository & platform operations (backed by ``esmeralda.ops``):
 * ``esmeralda logs <target> [--env dev|prd] [--minutes 30] [--severity DEFAULT] [--limit 50] [--json]``
 * ``esmeralda contracts [--section all|entrypoint|gateway_adapter|agent_card|env_yaml] [--json]``
 * ``esmeralda guard [--staged | --diff <range> | --all] [--json]``
+* ``esmeralda state status [--env all|shared|dev|prd] [--json]``
+* ``esmeralda state migrate [--bucket <name>] [--env all|shared|dev|prd] [--dry-run] [--yes] [--write-env]
+  [--backup-dir <dir>] [--json]``
 * ``esmeralda catalog resolve [--env <env>|all] [--format json|hcl|terraform] [--write | --check]``
-* ``esmeralda catalog show [--env <env>] [--target <name>] [--caller <name>] [--provenance] [--inventory]
-  [--format table|tree] [--legend | --no-legend] [--json]``
+* ``esmeralda catalog show [--env <env>] [--target <name>] [--caller <name>] [--issues <kind>]
+  [--wide-open-threshold N] [--provenance] [--inventory] [--format table|tree] [--legend | --no-legend] [--json]``
 * ``esmeralda catalog sources [--env <env>] [--json]``
 * ``esmeralda catalog fetch --source <name>|all [--env <env>] [--dry-run] [--json]``
 * ``esmeralda catalog diff [--env <env>] [--live] [--json]``
@@ -68,7 +72,7 @@ from esmeralda import certs
 
 USAGE = (
     "usage: esmeralda {run,serve,query,mcp,status,doctor,units,plan,apply,deploy,destroy,build,lock,release,verify,"
-    "logs,contracts,guard,catalog} ...  "
+    "logs,contracts,guard,state,catalog,factory} ...  "
     "(esmeralda run -- <command> [args...])"
 )
 
@@ -266,6 +270,9 @@ def _format_doctor(data: dict[str, Any]) -> str:
         else f"❌ {data.get('failed', 1)} required check(s) failed."
     )
     lines.append(verdict)
+    for c in data.get("checks") or []:
+        if c.get("action"):
+            lines.append(f"👉 {c['action']}")
     return "\n".join(lines)
 
 
@@ -322,6 +329,8 @@ def _format_plan(data: dict[str, Any]) -> str:
 
 
 def _format_apply(data: dict[str, Any]) -> str:
+    if data.get("local_state_guard"):
+        return f"⛔ {data.get('reason')}"
     lines = [_format_single_plan(data)]
     if data.get("refused"):
         lines.append(f"⛔ {data.get('reason')}")
@@ -329,6 +338,11 @@ def _format_apply(data: dict[str, Any]) -> str:
         lines.append(f"✅ Applied {data.get('env')}/{data.get('unit')} ({data.get('apply_seconds', 0)}s)")
     return "\n".join(lines)
 
+
+_ALLOW_LOCAL_STATE_HELP = (
+    "apply with local Terraform state even though layer 0 already created the GCS state bucket "
+    "(otherwise units other than shared/layer-0-cicd exit 2 until `esmeralda state migrate`)"
+)
 
 _STEP_ICONS = {
     "applied": "✅", "planned": "📋", "built": "✅", "passed": "✅", "destroyed": "🧹", "dry-run": "📝",
@@ -344,7 +358,9 @@ def _format_deploy(data: dict[str, Any]) -> str:
         icon = _STEP_ICONS.get(step.get("status", ""), "•")
         label = step["step"] if step.get("kind") == "unit" else f"{step.get('kind')} {step['step']}"
         detail = ""
-        if "counts" in step or step.get("status") in ("planned", "applied", "refused"):
+        if not step.get("local_state_guard") and (
+            "counts" in step or step.get("status") in ("planned", "applied", "refused")
+        ):
             c = step.get("counts") or {}
             detail = f"+{c.get('add', 0)} ~{c.get('change', 0)} -{c.get('destroy', 0)}"
             detail += f" ±{c['replace']}" if c.get("replace") else ""
@@ -512,15 +528,36 @@ def _format_guard(data: dict[str, Any]) -> str:
     if data.get("skipped"):
         return "⚠️  Sensitive-content scan skipped (SKIP_SENSITIVE_SCAN=1)."
     findings = data.get("findings") or []
+    notes: list[str] = []
+    for esc in data.get("escapes") or []:
+        value = f" {esc['kind']}" if esc.get("value") else " (no identifier on the line)"
+        notes.append(f"  • {esc['where']}: inline escape{value}: {esc.get('escape') or '(no reason given)'}")
+    if notes:
+        notes.insert(0, f"ℹ️  {len(notes)} reviewed inline escape(s) (guard allow comments):")
+    if data.get("gitleaks") == "not installed":
+        notes.append("ℹ️  gitleaks not on PATH: secret-entropy scan skipped (CI runs it).")
+    for ident in data.get("identifiers") or []:
+        notes.append(f"  ? {ident['count']:5d} {ident['kind']}: {ident['value']}")
     if not findings:
-        return f"✅ Guard passed ({data.get('mode')} mode, {data.get('scanned_files', 0)} file(s) checked)."
+        passed = f"✅ Guard passed ({data.get('mode')} mode, {data.get('scanned_files', 0)} file(s) checked)."
+        if "local_markers" in data and not data["local_markers"]:
+            passed += (
+                "\nℹ️  No local marker terms file configured "
+                "(ESMERALDA_GUARD_TERMS_FILE or ~/.config/esmeralda/guard-terms.txt)."
+            )
+        return "\n".join([passed, *notes])
     lines = [
         f"⛔ Sensitive-content check failed ({len(findings)} finding(s) in {data.get('mode')} mode):"
     ]
     for f in findings:
         snippet = f"  [{f['snippet']}]" if f.get("snippet") else ""
         lines.append(f"  • {f.get('where')}: {f.get('rule')}{snippet}")
-    return "\n".join(lines)
+    if any("allowlist" in str(f.get("rule")) for f in findings):
+        lines.append(
+            "  → synthetic or public value? add it to contracts/guard-allowlist.yaml (reviewed); "
+            "otherwise replace it with a placeholder."
+        )
+    return "\n".join(lines + notes)
 
 
 def _format_catalog_show(
@@ -700,6 +737,39 @@ def _catalog(args: argparse.Namespace) -> int:
                 ingress = repo.gateways_block(root, envs[0])
             except (OpsError, OSError):
                 ingress = {}
+            if args.issues:
+                from esmeralda.catalog.format import format_findings
+
+                found = catalog.findings(
+                    resolved,
+                    target=args.target,
+                    caller=args.caller,
+                    ingress=ingress,
+                    wide_open_threshold=args.wide_open_threshold,
+                )
+                filtered = found if args.issues == "all" else [f for f in found if f["kind"] == args.issues]
+                if args.json:
+                    payload: dict[str, Any] = {
+                        "env": resolved.env,
+                        "issue": args.issues,
+                        "findings": filtered,
+                    }
+                    if args.target:
+                        payload["target"] = args.target
+                    if args.caller:
+                        payload["caller"] = args.caller
+                    print(json.dumps(payload, indent=2))
+                else:
+                    print(
+                        format_findings(
+                            filtered,
+                            env=resolved.env,
+                            issue=args.issues,
+                            target=args.target,
+                            caller=args.caller,
+                        )
+                    )
+                return 0
             data = catalog.show(resolved, target=args.target, caller=args.caller, ingress=ingress,
                                 provenance=args.provenance)
             if args.json:
@@ -710,6 +780,83 @@ def _catalog(args: argparse.Namespace) -> int:
     except (catalog.CatalogError, OpsError, NotImplementedError) as exc:
         return _catalog_error(args, exc, 1 if args.catalog_cmd in ("sources", "fetch", "diff") else 2)
     return 0
+
+
+def _format_apigee_status(data: dict[str, Any]) -> str:
+    state = data.get("state", "unknown").upper()
+    icon = {"AWAKE": "🟢", "ASLEEP": "🌙", "NOT_DEPLOYED": "⚪"}.get(state, "❓")
+    lines = [
+        f"{icon} Apigee ({data['env']}): {state}  ({data['billing_type']} / {data['environment_type']})",
+        f"   org:         {data.get('org_id') or '-'}",
+        f"   environment: {data.get('apigee_env_id') or '(none — paused)'}",
+        f"   capabilities: {data.get('deployed_capabilities', 0)}/{len(data.get('capabilities') or [])} deployed",
+    ]
+    for cap in data.get("capabilities") or []:
+        mark = "✔" if cap.get("deployed") else "·"
+        count = cap.get("resources")
+        detail = f"({count} resources)" if count is not None else ("(deployed)" if cap.get("deployed") else "(not deployed)")
+        lines.append(f"     {mark} {cap['unit']} {detail}")
+    if data.get("note"):
+        lines.append(f"   {data['note']}")
+    return "\n".join(lines)
+
+
+def _format_apigee_action(data: dict[str, Any]) -> str:
+    action = data.get("action", "apigee")
+    prefix = "[dry-run] " if data.get("dry_run") else ""
+    icon = "✅" if data.get("ok") else "❌"
+    lines = [f"{icon} {prefix}apigee {action} ({data['env']}) — {data.get('seconds', 0)}s"]
+    for step in data.get("steps") or []:
+        st = step.get("status", "")
+        mark = {"destroyed": "✔", "asleep": "🌙", "applied": "✔", "dry-run": "·", "skipped": "⏭"}.get(st, "❌")
+        extra = ""
+        if step.get("seconds") is not None:
+            extra = f" ({step['seconds']}s)"
+        lines.append(f"  {mark} {step['step']}: {st}{extra}")
+        if step.get("reason"):
+            lines.append(f"      {step['reason']}")
+        if step.get("error"):
+            lines.append(f"      {step['error']}")
+    if data.get("note") and data.get("ok"):
+        lines.append(f"\nℹ️  {data['note']}")
+    return "\n".join(lines)
+
+
+def _apigee(args: argparse.Namespace) -> int:
+    from esmeralda.ops import apigee
+    from esmeralda.ops.repo import OpsError
+
+    try:
+        root = _resolve_root(getattr(args, "repo", None))
+        if args.apigee_cmd == "status":
+            data = apigee.apigee_status(root, args.env)
+            print(json.dumps(data, indent=2) if args.json else _format_apigee_status(data))
+            return 0
+        if args.apigee_cmd == "sleep":
+            data = apigee.sleep(
+                root,
+                args.env,
+                dry_run=args.dry_run,
+                allow_prd=args.allow_prd,
+                allow_local_state=args.allow_local_state,
+                timeout=args.timeout,
+            )
+            print(json.dumps(data, indent=2) if args.json else _format_apigee_action(data))
+            return int(data["exit_code"])
+        if args.apigee_cmd == "wake":
+            data = apigee.wake(
+                root,
+                args.env,
+                dry_run=args.dry_run,
+                allow_local_state=args.allow_local_state,
+                timeout=args.timeout,
+            )
+            print(json.dumps(data, indent=2) if args.json else _format_apigee_action(data))
+            return int(data["exit_code"])
+        raise OpsError(f"Unknown apigee command: {args.apigee_cmd}")
+    except OpsError as exc:
+        print(f"❌ {exc}", file=sys.stderr)
+        return 1
 
 
 def _ops_dispatch(args: argparse.Namespace) -> int:
@@ -746,6 +893,7 @@ def _ops_dispatch(args: argparse.Namespace) -> int:
             )
             options = deploy.Options(
                 allow_destroy=args.allow_destroy,
+                allow_local_state=args.allow_local_state,
                 timeout=args.timeout,
                 dry_run=args.dry_run,
                 cicd_dir=args.cicd_dir,
@@ -854,13 +1002,22 @@ def _ops_dispatch(args: argparse.Namespace) -> int:
             if not args.all_units and not args.unit:
                 raise OpsError("Specify a <unit> or pass --all")
             target = "--all" if args.all_units else args.unit
+            from esmeralda.ops import state
+
+            if warning := state.local_state_warning(root, args.env, None if args.all_units else args.unit):
+                print(warning, file=sys.stderr)
             data = infra.plan_unit(root, args.env, target, all_units=args.all_units)
             print(json.dumps(data, indent=2) if args.json else _format_plan(data))
             return 0
 
         if args.cmd == "apply":
             data = infra.apply_unit(
-                root, args.env, args.unit, allow_destroy=args.allow_destroy, timeout=args.timeout
+                root,
+                args.env,
+                args.unit,
+                allow_destroy=args.allow_destroy,
+                allow_local_state=args.allow_local_state,
+                timeout=args.timeout,
             )
             print(json.dumps(data, indent=2) if args.json else _format_apply(data))
             return int(data.get("exit_code", 2 if data.get("refused") else 0))
@@ -887,6 +1044,8 @@ def _ops_dispatch(args: argparse.Namespace) -> int:
                 "model_armor": getattr(args, "model_armor", False),
                 "skip_catalog": getattr(args, "skip_catalog", False),
                 "catalog_strict": getattr(args, "catalog_strict", False),
+                "user_token": args.user_token,
+                "gcloud_user_token": args.gcloud_user_token,
             }
             if scenario == "factory":
                 verify_kwargs.update(
@@ -925,9 +1084,31 @@ def _ops_dispatch(args: argparse.Namespace) -> int:
                 mode=mode,
                 diff_range=args.diff,
                 message_file=args.message_file,
+                require_gitleaks=args.require_gitleaks,
+                identifiers_report=args.identifiers_report,
             )
             print(json.dumps(data, indent=2) if args.json else _format_guard(data))
             return 0 if data.get("ok") else 1
+
+        if args.cmd == "state":
+            from esmeralda.ops import state
+
+            if args.state_cmd == "status":
+                data = state.state_status(root, env=args.env)
+                print(json.dumps(data, indent=2) if args.json else state.format_status(data))
+                return 0
+            data = state.migrate(
+                root,
+                bucket=args.bucket,
+                env=args.env,
+                dry_run=args.dry_run,
+                yes=args.yes,
+                write_env=args.write_env,
+                backup_dir=args.backup_dir,
+                timeout=args.timeout,
+            )
+            print(json.dumps(data, indent=2) if args.json else state.format_migrate(data))
+            return int(data["exit_code"])
 
     except OpsError as exc:
         if getattr(args, "json", False):
@@ -1092,11 +1273,14 @@ def _factory(args: argparse.Namespace) -> int:
             vertex_project=getattr(args, "vertex_project", None),
             vertex_base_url=getattr(args, "vertex_base_url", None),
         )
-        if args.factory_cmd in ("logs", "look", "conversations", "inspect"):
+        if args.factory_cmd in ("logs", "look", "keys", "conversations", "inspect"):
             return _factory_debug(args, root, ctx)
         if args.factory_cmd == "start" and args.dry_run:
-            data = factory.start(root, ctx, None, team=args.team, agent=args.agent, issue=args.issue,
-                                 task=args.task, role=args.role, dry_run=True)
+            data = factory.start(
+                root, ctx, None, team=args.team, agent=args.agent, issue=args.issue,
+                task=args.task, role=args.role, dry_run=True,
+                allow_shell_metachars=args.allow_shell_metachars,
+            )
             print(json.dumps(data, indent=2) if args.json else factory.format_start(data))
             return 0
         if args.factory_cmd == "sync" and args.offline:
@@ -1134,8 +1318,11 @@ def _factory(args: argparse.Namespace) -> int:
                                     skill_version=args.skill_version)
                 print(json.dumps(data, indent=2) if args.json else factory.format_sync(data))
                 return 1 if data["failed"] else 0
-            data = factory.start(root, ctx, client, team=args.team, agent=args.agent, issue=args.issue,
-                                 task=args.task, role=args.role)
+            data = factory.start(
+                root, ctx, client, team=args.team, agent=args.agent, issue=args.issue,
+                task=args.task, role=args.role, timeout=args.timeout,
+                allow_shell_metachars=args.allow_shell_metachars,
+            )
             print(json.dumps(data, indent=2) if args.json else factory.format_start(data))
             return 0
     except (OpsError, HubError) as exc:
@@ -1147,8 +1334,9 @@ def _factory(args: argparse.Namespace) -> int:
 
 
 def _factory_debug(args: argparse.Namespace, root: Path, ctx: Any) -> int:
-    """``factory logs | look | conversations | inspect`` (errors are handled by ``_factory``)."""
+    """``factory logs | look | keys | conversations | inspect`` (errors are handled by ``_factory``)."""
     from esmeralda.ops import factory_debug
+    from esmeralda.ops.repo import OpsError
 
     def emit(data: dict, text: str) -> None:
         print(json.dumps(data, indent=2) if args.json else text)
@@ -1171,6 +1359,37 @@ def _factory_debug(args: argparse.Namespace, root: Path, ctx: Any) -> int:
             data = factory_debug.look(client, slugs, args.agent, lines=args.lines)
             emit(data, factory_debug.format_look(data))
             return 0 if data["output"] else 1
+        if args.factory_cmd == "keys":
+            preview = factory_debug.preview_key(client, slugs, args.agent, key=args.key, lines=args.lines)
+            if not args.confirm:
+                out = {k: v for k, v in preview.items() if k != "project_id"}
+                emit(out, factory_debug.format_keys(out))
+                return 0
+            stream = sys.stderr if args.json else sys.stdout
+            print(f"🖥️  Terminal of {preview['agent']['slug']} in project {preview['project']}", file=stream)
+            print(preview["output"].rstrip() or "(terminal is empty)", file=stream)
+            if not sys.stdin.isatty():
+                raise OpsError(
+                    "`esmeralda factory keys --confirm` requires an interactive terminal (no auto-approval)"
+                )
+            try:
+                answer = input(f"\nSend key '{args.key}' to running agent '{preview['agent']['slug']}'? [y/N]: ")
+            except EOFError:
+                answer = ""
+            if answer.strip().lower() not in ("y", "yes"):
+                cancelled = {k: v for k, v in preview.items() if k != "project_id"} | {"cancelled": True}
+                if args.json:
+                    print(json.dumps(cancelled, indent=2))
+                else:
+                    print(f"⏹️  Cancelled: nothing sent to '{preview['agent']['slug']}'.")
+                return 1
+            sent = factory_debug.send_key(client, preview)
+            out = {k: v for k, v in sent.items() if k != "project_id"}
+            if args.json:
+                print(json.dumps(out, indent=2))
+            else:
+                print(f"✅ Sent key '{args.key}' to '{preview['agent']['slug']}'.")
+            return 0
         data = factory_debug.conversations(client, slugs, args.agent, limit=args.limit)
         emit(data, factory_debug.format_conversations(data, full=args.full))
         return 0
@@ -1252,7 +1471,7 @@ def _parser() -> argparse.ArgumentParser:
     doctor = sub.add_parser(
         "doctor",
         help="preflight check (make preflight): required tools and versions, billing env var, ADC token, uv.lock, "
-        "and local state readability",
+        "local state readability, and whether local state should move to the layer 0 GCS bucket",
     )
     _add_common_ops_flags(doctor, with_env=True)
 
@@ -1286,6 +1505,11 @@ def _parser() -> argparse.ArgumentParser:
         help="permit plans that destroy or replace resources (otherwise exits 2)",
     )
     apply_p.add_argument(
+        "--allow-local-state",
+        action="store_true",
+        help=_ALLOW_LOCAL_STATE_HELP,
+    )
+    apply_p.add_argument(
         "--timeout",
         type=_positive_seconds,
         default=900.0,
@@ -1313,6 +1537,7 @@ def _parser() -> argparse.ArgumentParser:
         help="layer 0 -> 1-3 -> 4 -> image builds -> layer 5 (as make deploy-all)",
     )
     deploy_p.add_argument("--allow-destroy", action="store_true", help="permit destroy/replace plans in every unit")
+    deploy_p.add_argument("--allow-local-state", action="store_true", help=_ALLOW_LOCAL_STATE_HELP)
     deploy_p.add_argument(
         "--timeout", type=_positive_seconds, default=1800.0,
         help="seconds allowed for each unit's plan and apply (default: 1800)",
@@ -1447,7 +1672,8 @@ def _parser() -> argparse.ArgumentParser:
     )
     verify.add_argument(
         "--hub-url",
-        help="with --scenario factory: Scion Hub URL override (default: factories/scion-hub output hub_url)",
+        help="with --scenario factory: Scion Hub URL override (default: output hub_url of "
+        "factories/scion-hub-gke when the GKE Hub is enabled, else factories/scion-hub)",
     )
     verify.add_argument(
         "--state-repo",
@@ -1483,6 +1709,15 @@ def _parser() -> argparse.ArgumentParser:
         help="fail verify on any catalog-drift finding (default: policy.verify.catalog_drift, warn)",
     )
     _add_common_ops_flags(verify, with_env=True)
+    verify.add_argument(
+        "--user-token",
+        help="end-user token for verification queries (default: $ESMERALDA_USER_TOKEN; prefer the environment to argv)",
+    )
+    verify.add_argument(
+        "--gcloud-user-token",
+        action="store_true",
+        help="dev only: obtain a missing user token with gcloud auth print-identity-token (opt-in)",
+    )
 
     logs_p = sub.add_parser(
         "logs",
@@ -1515,7 +1750,127 @@ def _parser() -> argparse.ArgumentParser:
     guard_mode.add_argument("--diff", metavar="RANGE", help="scan a git diff range (e.g. origin/main...HEAD)")
     guard_mode.add_argument("--all", action="store_true", help="scan all tracked files in the repository")
     guard_mode.add_argument("--message-file", help="scan a commit message file")
+    guard_p.add_argument(
+        "--require-gitleaks", action="store_true", help="fail when gitleaks is not on PATH (CI); default: skip it"
+    )
+    guard_p.add_argument(
+        "--identifiers-report",
+        action="store_true",
+        help="also list every identifier not on contracts/guard-allowlist.yaml with its count (calibration)",
+    )
     _add_common_ops_flags(guard_p, with_env=False)
+
+    state_p = sub.add_parser(
+        "state",
+        help="inspect the active Terraform state backend (local vs GCS) and safely migrate local states to GCS",
+    )
+    state_sub = state_p.add_subparsers(dest="state_cmd", required=True)
+    st_status = state_sub.add_parser(
+        "status",
+        help="show the active backend (local vs GCS), ESMERALDA_STATE_BUCKET status, and units with local state",
+    )
+    st_status.add_argument(
+        "--env",
+        default="all",
+        help="environment to inspect: all (default), shared, dev, or prd",
+    )
+    _add_common_ops_flags(st_status, with_env=False)
+
+    st_migrate = state_sub.add_parser(
+        "migrate",
+        help="back up .local_states outside the repo and migrate units to GCS via terragrunt init -migrate-state",
+    )
+    st_migrate.add_argument(
+        "--bucket",
+        help="target GCS state bucket (default: $ESMERALDA_STATE_BUCKET, else layer-0-cicd tfstate_bucket_name)",
+    )
+    st_migrate.add_argument(
+        "--env",
+        default="all",
+        help="environment(s) to migrate: all (default: shared -> dev -> prd), shared, dev, or prd",
+    )
+    st_migrate.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print the exact ordered migration plan and commands without making any changes",
+    )
+    st_migrate.add_argument(
+        "--yes",
+        action="store_true",
+        help="confirm executing the backup and terragrunt init -migrate-state migration",
+    )
+    st_migrate.add_argument(
+        "--write-env",
+        action="store_true",
+        help="after all units migrate, write ESMERALDA_STATE_BUCKET=<bucket> to ~/.config/esmeralda/env (chmod 600)",
+    )
+    st_migrate.add_argument(
+        "--backup-dir",
+        help=(
+            "directory outside the repo for the pre-migration backup "
+            "(default: ~/.config/esmeralda/state-backups/<UTC>)"
+        ),
+    )
+    st_migrate.add_argument(
+        "--timeout",
+        type=_positive_seconds,
+        default=600.0,
+        help="seconds allowed for each unit's terragrunt init command (default: 600)",
+    )
+    _add_common_ops_flags(st_migrate, with_env=False)
+
+    apigee_p = sub.add_parser(
+        "apigee",
+        help="pause or resume Apigee PAYG environment billing (status, sleep, wake) while keeping org & instance intact",
+    )
+    apigee_sub = apigee_p.add_subparsers(dest="apigee_cmd", required=True)
+    ap_status = apigee_sub.add_parser(
+        "status",
+        help="show whether the Apigee environment is awake, asleep, or not deployed",
+    )
+    _add_common_ops_flags(ap_status, with_env=True)
+
+    ap_sleep = apigee_sub.add_parser(
+        "sleep",
+        help="pause hourly Apigee PAYG billing: destroy capability proxies and remove only the Apigee environment "
+        "(keeps org, runtime instance, KMS, PSC NEG, and API products intact)",
+    )
+    ap_sleep.add_argument("--dry-run", action="store_true", help="show steps and plan without destroying anything")
+    ap_sleep.add_argument(
+        "--allow-prd",
+        action="store_true",
+        help="explicitly permit sleeping prd (refused by default)",
+    )
+    ap_sleep.add_argument(
+        "--allow-local-state",
+        action="store_true",
+        help="override the local-state guard when the env uses local state despite a GCS bucket",
+    )
+    ap_sleep.add_argument(
+        "--timeout",
+        type=_positive_seconds,
+        default=900.0,
+        help="seconds allowed per Terragrunt command (default: 900)",
+    )
+    _add_common_ops_flags(ap_sleep, with_env=True)
+
+    ap_wake = apigee_sub.add_parser(
+        "wake",
+        help="resume Apigee: recreate the Apigee environment and re-apply enabled capability units (~2-4 min)",
+    )
+    ap_wake.add_argument("--dry-run", action="store_true", help="plan platform and capability units without applying")
+    ap_wake.add_argument(
+        "--allow-local-state",
+        action="store_true",
+        help="override the local-state guard when the env uses local state despite a GCS bucket",
+    )
+    ap_wake.add_argument(
+        "--timeout",
+        type=_positive_seconds,
+        default=900.0,
+        help="seconds allowed per Terragrunt command (default: 900)",
+    )
+    _add_common_ops_flags(ap_wake, with_env=True)
 
     catalog_p = sub.add_parser(
         "catalog",
@@ -1565,6 +1920,17 @@ def _parser() -> argparse.ArgumentParser:
     )
     show_p.add_argument("--target", help="only this target")
     show_p.add_argument("--caller", help="only what this caller can call")
+    show_p.add_argument(
+        "--issues",
+        choices=["not-enforced", "unused", "wide-open", "unattributed", "route-mismatch", "example", "all"],
+        help="list catalog governance findings of this kind (or 'all')",
+    )
+    show_p.add_argument(
+        "--wide-open-threshold",
+        type=int,
+        default=50,
+        help="caller count above which a target is flagged as wide-open (default: 50)",
+    )
     show_p.add_argument("--provenance", action="store_true",
                         help="also show where each entry and external field came from (and the teams with their "
                         "projects)")
@@ -1607,10 +1973,10 @@ def _parser() -> argparse.ArgumentParser:
     factory_p = sub.add_parser(
         "factory",
         help="agent factory Scion hub: zero-touch bootstrap, drift against the catalog (status), declarative sync, "
-        "start one run, and read-only debugging (logs, look, conversations, inspect)",
+        "start one run, debugging (logs, look, conversations, inspect), and confirmed prompt unblock (keys)",
     )
     # Literal copies of esmeralda.ops.factory defaults (not imported here: it pulls in httpx); a test pins them.
-    factory_defaults = {"base_url": "http://127.0.0.1:8787", "skill_version": "1.2.0"}
+    factory_defaults = {"base_url": "http://127.0.0.1:8787", "skill_version": "1.5.0"}
     factory_sub = factory_p.add_subparsers(dest="factory_cmd", required=True)
     f_bootstrap = factory_sub.add_parser(
         "bootstrap",
@@ -1661,6 +2027,17 @@ def _parser() -> argparse.ArgumentParser:
     f_start.add_argument("--task", help="task text (with --issue: extra instructions)")
     f_start.add_argument("--role", help="agent role (default: full for the lead, else the project default)")
     f_start.add_argument("--dry-run", action="store_true", help="print the run request, start nothing")
+    f_start.add_argument(
+        "--timeout",
+        type=_positive_seconds,
+        default=180.0,
+        help="HTTP read timeout in seconds for POST /agents (default: 180, covers cold GKE node scale-up)",
+    )
+    f_start.add_argument(
+        "--allow-shell-metachars",
+        action="store_true",
+        help="human-only override: permit backticks, $(, or ${ in --task text (rejected by default as defense in depth)",
+    )
     f_reconcile = factory_sub.add_parser(
         "reconcile",
         help="check a day's recorded run origin (usage records: root/parent run, project, payer, initiator, origin) "
@@ -1703,9 +2080,14 @@ def _parser() -> argparse.ArgumentParser:
         f_p.add_argument(
             "--sa",
             help="service account email for --auth sa (default: ESMERALDA_FACTORY_HUB_SA, else "
-            "factories/scion-hub output factory_admin_sa_email)",
+            "output factory_admin_sa_email of the active hub unit: factories/scion-hub-gke when the GKE Hub "
+            "is enabled, else factories/scion-hub)",
         )
-        f_p.add_argument("--hub-url", help="hub URL (default: factories/scion-hub output hub_url)")
+        f_p.add_argument(
+            "--hub-url",
+            help="hub URL (default: output hub_url of the active hub unit: factories/scion-hub-gke when the "
+            "GKE Hub is enabled, else factories/scion-hub)",
+        )
         f_p.add_argument(
             "--state-repo", help="checkout holding the Terraform state (default: this one, else the main checkout)"
         )
@@ -1759,6 +2141,28 @@ def _parser() -> argparse.ArgumentParser:
         "look", help="an agent's current terminal (what `scion look` shows); needs a running agent (exit 1 if not)"
     )
     f_look.add_argument("--lines", type=int, default=0, help="also this many lines of scrollback")
+    f_keys = factory_sub.add_parser(
+        "keys",
+        help="show a running agent's terminal and (only with --confirm on a TTY) send one allowlisted keystroke "
+        "(e.g. Enter) to answer an interactive confirmation prompt (no auto-approval)",
+    )
+    f_keys.add_argument(
+        "--key",
+        choices=("Enter", "Escape", "Up", "Down", "1", "2", "3"),
+        default="Enter",
+        help="allowlisted tmux key to send after confirmation (default: Enter)",
+    )
+    f_keys.add_argument(
+        "--lines",
+        type=int,
+        default=40,
+        help="scrollback lines to display before confirming (default: 40)",
+    )
+    f_keys.add_argument(
+        "--confirm",
+        action="store_true",
+        help="prompt interactively on a TTY to send --key after printing the pending terminal screen",
+    )
     f_conv = factory_sub.add_parser(
         "conversations",
         help="the project's conversations and messages, your hub notifications, and each agent's initial task "
@@ -1777,7 +2181,7 @@ def _parser() -> argparse.ArgumentParser:
     f_inspect.add_argument("--no-workspace", action="store_true",
                            help="skip the workspace git state (faster: the copy streams the whole workspace)")
     f_inspect.add_argument("--last", type=int, default=15, help="last N tool calls to show (default: 15)")
-    for f_p in (f_logs, f_look, f_conv, f_inspect):
+    for f_p in (f_logs, f_look, f_keys, f_conv, f_inspect):
         f_p.add_argument("agent", nargs="?" if f_p is f_conv else None,
                          help="agent slug, e.g. esmeralda-lead" + (" (default: every agent)" if f_p is f_conv else ""))
         f_p.add_argument("--team", help="team name or Scion project slug (default: every team project in the catalog)")
@@ -1799,9 +2203,14 @@ def _parser() -> argparse.ArgumentParser:
             f_p.add_argument(
                 "--sa",
                 help="service account email for --auth sa (default: ESMERALDA_FACTORY_HUB_SA, else "
-                "factories/scion-hub output factory_admin_sa_email)",
+                "output factory_admin_sa_email of the active hub unit: factories/scion-hub-gke when the GKE Hub "
+                "is enabled, else factories/scion-hub)",
             )
-            f_p.add_argument("--hub-url", help="hub URL (default: factories/scion-hub output hub_url)")
+            f_p.add_argument(
+                "--hub-url",
+                help="hub URL (default: output hub_url of the active hub unit: factories/scion-hub-gke when the "
+                "GKE Hub is enabled, else factories/scion-hub)",
+            )
         f_p.add_argument(
             "--state-repo", help="checkout holding the Terraform state (default: this one, else the main checkout)"
         )
@@ -1826,6 +2235,8 @@ def main(argv: list[str] | None = None) -> int:
         from esmeralda.ops import server
 
         return server.main(args.repo)
+    if args.cmd == "apigee":
+        return _apigee(args)
     if args.cmd == "catalog":
         return _catalog(args)
     if args.cmd == "factory":

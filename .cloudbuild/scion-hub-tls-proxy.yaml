@@ -1,0 +1,57 @@
+# .cloudbuild/scion-hub-tls-proxy.yaml
+# Env-neutral Cloud Build pipeline for the in-cluster GKE Scion Hub internal TLS
+# reverse proxy sidecar (:8443 -> http://127.0.0.1:8080).
+#
+# Builds the zero-dependency pure-Go distroless image from apps/harnesses/scion-hub-tls-proxy
+# and pushes _IMAGE:_SHA_TAG and _IMAGE:_TAG. Layer 5 factories/scion-hub-gke resolves the tag
+# to an immutable `@sha256:` digest at plan time.
+#
+# Submitted by `uv run --frozen esmeralda build scion-hub-tls-proxy` (or `esmeralda build scion`), or:
+#   gcloud builds submit apps/harnesses/scion-hub-tls-proxy --config=.cloudbuild/scion-hub-tls-proxy.yaml \
+#     --project=<cicd-project-id> \
+#     --substitutions=_REPOSITORY_URL=<region>-docker.pkg.dev/<cicd-project-id>/<repo>,_TAG=dev-latest,_SHA_TAG=dev-<gitsha>
+
+steps:
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'build'
+    env: ['DOCKER_BUILDKIT=1']
+    args:
+      - 'build'
+      - '--label'
+      - 'org.opencontainers.image.revision=${_COMMIT_SHA}'
+      - '-t'
+      - '${_REPOSITORY_URL}/${_IMAGE}:${_SHA_TAG}'
+      - '-t'
+      - '${_REPOSITORY_URL}/${_IMAGE}:${_TAG}'
+      - '.'
+
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'push'
+    args: ['push', '--all-tags', '${_REPOSITORY_URL}/${_IMAGE}']
+
+  - name: 'gcr.io/cloud-builders/docker'
+    id: 'record-digest'
+    entrypoint: 'bash'
+    args:
+      - '-euo'
+      - 'pipefail'
+      - '-c'
+      - |
+        DIGEST="$$(docker inspect --format='{{index .RepoDigests 0}}' "${_REPOSITORY_URL}/${_IMAGE}:${_SHA_TAG}")"
+        echo "IMAGE_DIGEST=$${DIGEST}"
+
+images:
+  - '${_REPOSITORY_URL}/${_IMAGE}:${_SHA_TAG}'
+  - '${_REPOSITORY_URL}/${_IMAGE}:${_TAG}'
+
+substitutions:
+  _IMAGE: 'scion-hub-tls-proxy'
+  _REPOSITORY_URL: ''
+  _TAG: 'dev-latest'
+  _SHA_TAG: 'sha-${SHORT_SHA}'
+  _COMMIT_SHA: '${COMMIT_SHA}'
+
+options:
+  logging: CLOUD_LOGGING_ONLY
+  dynamic_substitutions: true
+timeout: 1200s

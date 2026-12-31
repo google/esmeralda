@@ -33,6 +33,11 @@ def test_catalog_environments_match_live_environments():
     assert catalog.resolver.environments(REPO_ROOT) == LIVE_ENVS
 
 
+def test_resolved_prd_never_allows_gcloud_user_audience():
+    text = (REPO_ROOT / "catalog/.resolved/prd.json").read_text()
+    assert "32555940559.apps.googleusercontent.com" not in text
+
+
 @pytest.mark.parametrize("env", LIVE_ENVS)
 def test_resolved_catalog_is_up_to_date(env):
     ok, message = catalog.check_resolved(REPO_ROOT, env)
@@ -57,7 +62,10 @@ def test_resolved_catalog_keeps_the_unit_contract(env):
     data = json.loads((REPO_ROOT / "catalog/.resolved" / f"{env}.json").read_text())
     assert data["environment"] == env
     for name, entry in data["catalog"].items():
-        assert set(entry) <= {"kind", "unit", "token", "probe", "timeout", "callers", "description"}, name
+        assert set(entry) <= {
+            "kind", "unit", "token", "probe", "timeout", "callers", "description",
+            "tool_authorization", "user_credential"
+        }, name
         assert {"kind", "unit", "token", "probe", "description"} <= set(entry), name
         assert (LIVE / env / "layer-5-workloads" / entry["unit"] / "terragrunt.hcl").is_file(), entry["unit"]
 

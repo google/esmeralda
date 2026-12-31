@@ -1,9 +1,10 @@
 # infrastructure/live/dev/layer-5-workloads/factories/scion-reconcile/terragrunt.hcl
-# Layer 5 daily agent factory run reconciliation (env.yaml integrations.scion.reconcile, with the
-# Terraform-managed hub of factories/scion-hub): a Cloud Run job + Cloud Scheduler in the governance
-# project runs `esmeralda factory reconcile --scheduled` every day and alerts (layer-4 channels) on
-# discrepancies and failures. Its hub access (IAP as its own service account) needs one manual hub
-# step: project-viewer on each team project (runbook).
+# Layer 5 daily agent factory run reconciliation (env.yaml integrations.scion.reconcile, with a
+# Terraform-managed hub: factories/scion-hub-gke when hub.gke.enabled, else the hub VM of
+# factories/scion-hub): a Cloud Run job + Cloud Scheduler in the governance project runs
+# `esmeralda factory reconcile --scheduled` every day and alerts (layer-4 channels) on discrepancies
+# and failures. Its hub access (IAP as its own service account) needs one hub step: project-viewer on
+# each team project (`esmeralda factory bootstrap` grants it).
 include "root" {
   path = find_in_parent_folders("root.hcl")
 }
@@ -12,12 +13,21 @@ locals {
   env_vars  = read_terragrunt_config(find_in_parent_folders("env.yaml"))
   scion     = try(local.env_vars.locals.integrations.scion, {})
   reconcile = try(local.scion.reconcile, {})
-  enabled = (
-    contains(try(local.env_vars.locals.integrations.enabled, []), "scion") &&
-    try(local.scion.runtime, "vm") == "vm" &&
-    try(local.scion.hub.vm.enabled, false) &&
-    try(local.reconcile.enabled, false)
+  scion_on  = contains(try(local.env_vars.locals.integrations.enabled, []), "scion")
+  # Same conditions as the exclude blocks of factories/scion-hub-gke and factories/scion-hub. The GKE
+  # Hub wins whenever it is enabled (also while the VM is kept as a stopped fallback), like the
+  # broker's hub_endpoint in factories/scion-gke-k8s and `esmeralda factory`.
+  hub_gke = (
+    local.scion_on &&
+    try(local.scion.gke.enabled, false) &&
+    try(local.scion.hub.gke.enabled, false)
   )
+  hub_vm = (
+    local.scion_on &&
+    try(local.scion.runtime, "vm") == "vm" &&
+    try(local.scion.hub.vm.enabled, false)
+  )
+  enabled = (local.hub_gke || local.hub_vm) && try(local.reconcile.enabled, false)
 
   release_repo  = lookup(local.env_vars.locals, "image_repository", "dev") == "release"
   image_digests = lookup(local.env_vars.locals, "image_digests", {})
@@ -39,7 +49,8 @@ terraform {
   source = "../../../../../modules//5-workloads/factories/scion-reconcile"
 }
 
-# Skipped by `run --all` unless the scion integration runs a Terraform-managed hub with reconcile on.
+# Skipped by `run --all` unless the scion integration runs a Terraform-managed hub (GKE or VM) with
+# reconcile on.
 exclude {
   if      = !local.enabled
   actions = ["all"]
@@ -70,8 +81,21 @@ dependency "governance" {
   mock_outputs_merge_strategy_with_state  = "shallow"
 }
 
+# Exactly one hub dependency is enabled; both expose hub_url and proxy_service_name.
+dependency "hub_gke" {
+  config_path = "../scion-hub-gke"
+  enabled     = local.hub_gke
+  mock_outputs = {
+    hub_url            = "https://scion-hub-mock-iap-proxy-000000000000.us-central1.run.app"
+    proxy_service_name = "scion-hub-mock-iap-proxy"
+  }
+  mock_outputs_allowed_terraform_commands = ["validate", "plan"]
+  mock_outputs_merge_strategy_with_state  = "shallow"
+}
+
 dependency "hub" {
   config_path = "../scion-hub"
+  enabled     = !local.hub_gke && local.hub_vm
   mock_outputs = {
     hub_url            = "https://scion-hub-mock-iap-proxy-000000000000.us-central1.run.app"
     proxy_service_name = "scion-hub-mock-iap-proxy"
@@ -86,8 +110,8 @@ inputs = {
   region                = local.env_vars.locals.region
   environment           = local.env_vars.locals.environment
 
-  hub_url                = dependency.hub.outputs.hub_url
-  hub_proxy_service_name = dependency.hub.outputs.proxy_service_name
+  hub_url                = local.hub_gke ? try(dependency.hub_gke.outputs.hub_url, "") : try(dependency.hub.outputs.hub_url, "")
+  hub_proxy_service_name = local.hub_gke ? try(dependency.hub_gke.outputs.proxy_service_name, "") : try(dependency.hub.outputs.proxy_service_name, "")
   factory_projects       = local.factory_projects
 
   governance_dataset_id = dependency.governance.outputs.governance_dataset_id

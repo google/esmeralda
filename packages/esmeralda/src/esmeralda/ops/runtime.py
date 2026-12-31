@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from esmeralda.ops import repo, testvm
+from esmeralda.ops import infra, repo, testvm
 from esmeralda.ops.repo import OpsError
 
 AGENTS_DIR = Path("apps/agents")
@@ -49,7 +49,13 @@ def agents(root: Path) -> list[str]:
 
 
 def report_result(report: Any, *, fail_on_tool_error: bool = False) -> dict[str, Any]:
-    """The compact result of an ``esmeralda.report.Report``."""
+    """The compact result of an ``esmeralda.report.Report``.
+
+    Note: When ``report.errors`` is empty but ``problems`` is non-empty (for example,
+    from failed toolsets or tool errors when ``fail_on_tool_error=True``), ``problems``
+    is mirrored into ``result["errors"]`` so callers and MCP JSON consumers observe
+    the failure reasons.
+    """
     problems = report.failures(fail_on_tool_error=fail_on_tool_error)
     answer = report.answer or ""
     result: dict[str, Any] = {
@@ -68,13 +74,24 @@ def report_result(report: Any, *, fail_on_tool_error: bool = False) -> dict[str,
         result["problems"] = problems
     if report.errors:
         result["errors"] = [repo.short(e, 300) for e in report.errors[:5]]
+    elif problems:
+        result["errors"] = [repo.short(p, 300) for p in problems[:5]]
     return result
 
 
 async def query_agent(
-    root: Path, env: str, agent: str, message: str, *, timeout: float = 300.0, session: str | None = None
+    root: Path,
+    env: str,
+    agent: str,
+    message: str,
+    *,
+    timeout: float = 300.0,
+    session: str | None = None,
+    user_token: str | None = None,
+    fail_on_tool_error: bool = False,
 ) -> dict[str, Any]:
     from esmeralda import query as q
+    from esmeralda import user_credential
     from esmeralda.config import AgentConfig
     from esmeralda.report import Report
 
@@ -91,15 +108,27 @@ async def query_agent(
     # Never print: on the stdio transport, stdout is the MCP channel.
     report = Report(stream=io.StringIO(), color=False)
     try:
-        await q.run(config, q.Query(message=message, session_id=session, timeout=timeout), report, engine=engine)
+        request = q.Query(message=message, session_id=session, timeout=timeout, user_token=user_token)
+        await q.run(config, request, report, engine=engine)
     except Exception as exc:  # transport and agent failures are a failed query, with a hint
-        text = f"{type(exc).__name__}: {exc}"
+        text = user_credential.describe_error(exc, (user_token,))
         if "print-access-token" in text or "gcloud" in text:
             text += " (gcloud auth expired? run `gcloud auth login` and `gcloud auth application-default login`)"
         elif found := repo.hint(text):
             text += f" ({found})"
         report.errors.append(text)
-    return {"env": env, "agent": agent, "engine": engine.rsplit("/", 1)[-1], **report_result(report)}
+    # Redact before report_result truncates text; a truncated credential cannot be matched later.
+    report.answer = user_credential.redact(report.answer, (user_token,))
+    report.errors = user_credential.redact(report.errors, (user_token,))
+    return user_credential.redact(
+        {
+            "env": env,
+            "agent": agent,
+            "engine": engine.rsplit("/", 1)[-1],
+            **report_result(report, fail_on_tool_error=fail_on_tool_error),
+        },
+        (user_token,),
+    )
 
 
 # ------------------------------------------------------------------------------------------
@@ -345,7 +374,7 @@ python3 "${WORK}/probe.py"
 
 
 def run_partner_probes(root: Path, env: str, *, timeout: float = 300.0) -> subprocess.CompletedProcess[str]:
-    """Live partner front-door probes from the test VM, or an offline notice when Apigee is not deployed.
+    """Live partner front-door probes from the test VM when Apigee partner access is enabled and deployed.
 
     The live probes are the catalog's (``tests/partner/scenarios.py``, every scenario with a ``probe``
     number), run by ``tests/partner/probe.py`` on the VM. The Apigee bundle invariants are offline
@@ -358,6 +387,9 @@ def run_partner_probes(root: Path, env: str, *, timeout: float = 300.0) -> subpr
         return subprocess.CompletedProcess(
             cmd, 0, f"ℹ️  Apigee platform directory not deployed in {env}: no live probes ({offline}).\n", ""
         )
+    if not infra.unit_enabled(root, env, testvm.APIGEE_PRODUCTS_UNIT):
+        notice = f"ℹ️  Partner access is disabled in {env}: no live probes ({offline}).\n"
+        return subprocess.CompletedProcess(cmd, 0, notice, "")
     if not testvm.apigee_env(root, env):
         notice = f"ℹ️  Apigee is disabled in {env} (no live state in {platform}): no live probes ({offline}).\n"
         return subprocess.CompletedProcess(cmd, 0, notice, "")
@@ -477,12 +509,22 @@ async def verify_a2a_context(
     context_id: str | None = None,
     first_turn: dict[str, Any] | None = None,
     timeout: float = 300.0,
+    user_token: str | None = None,
 ) -> dict[str, Any]:
     """Sends two A2A messages with the same ``context_id`` (and no ``task_id``) and checks turn 2 recalls turn 1."""
     cid = context_id or f"verify-{uuid.uuid4()}"
     if first_turn is None:
         try:
-            first_turn = await query_agent(root, env, agent, first_message, timeout=timeout, session=cid)
+            first_turn = await query_agent(
+                root,
+                env,
+                agent,
+                first_message,
+                timeout=timeout,
+                session=cid,
+                user_token=user_token,
+                fail_on_tool_error=True,
+            )
         except OpsError as exc:
             first_turn = {"env": env, "agent": agent, "passed": False, "errors": [str(exc)], "seconds": 0.0}
     if not first_turn.get("passed"):
@@ -495,7 +537,16 @@ async def verify_a2a_context(
             "seconds": 0.0,
         }
     try:
-        followup = await query_agent(root, env, agent, followup_message, timeout=timeout, session=cid)
+        followup = await query_agent(
+            root,
+            env,
+            agent,
+            followup_message,
+            timeout=timeout,
+            session=cid,
+            user_token=user_token,
+            fail_on_tool_error=True,
+        )
     except OpsError as exc:
         followup = {"env": env, "agent": agent, "passed": False, "errors": [str(exc)], "seconds": 0.0}
 
@@ -606,6 +657,8 @@ async def verify(
     auth: str = "auto",
     hub_url: str | None = None,
     state_repo: str | None = None,
+    user_token: str | None = None,
+    gcloud_user_token: bool = False,
 ) -> dict[str, Any]:
     """End-to-end verification: gateway conformance probes + remote queries, partner (--partner),
     Model Armor (--model-armor), or Agent Factory (--scenario factory).
@@ -614,6 +667,11 @@ async def verify(
     ``catalog_strict`` or ``policy.verify.catalog_drift: fail``.
     """
     started = time.monotonic()
+    if gcloud_user_token and (env != "dev" or partner or model_armor or skip_query or scenario == "factory"):
+        raise OpsError(
+            "--gcloud-user-token requires dev verification queries "
+            "(not --partner, --model-armor, --skip-query or --scenario factory)"
+        )
     if scenario == "factory":
         from esmeralda.ops.verify_factory import verify_factory
 
@@ -664,6 +722,19 @@ async def verify(
             "seconds": round(time.monotonic() - started, 1),
         }
 
+    if not skip_query:
+        user_token = user_token or os.environ.get("ESMERALDA_USER_TOKEN") or None
+        if not user_token and gcloud_user_token:
+            result = repo.run(
+                ["gcloud", "auth", "print-identity-token"], cwd=root, timeout=30.0, what="gcloud user identity token",
+            )
+            if result.returncode or not result.stdout.strip():
+                # Neither stdout nor stderr is safe to echo when a command obtains credentials.
+                raise OpsError(
+                    "Could not obtain a user identity token; run gcloud auth login with your own user identity"
+                )
+            user_token = result.stdout.strip()
+
     gw = test_gateway(root, env, probe=probe, timeout=timeout)
     gw_detail = f"{gw.get('ok', 0)} ok, {gw.get('failed', 0)} failed"
     if not gw.get("passed") and not gw.get("hosts") and gw.get("error"):
@@ -697,20 +768,49 @@ async def verify(
     if not skip_query:
         for sc in scenarios:
             sc_message = message if message is not None else sc.message
+            specialist_failed = False
             for agent_name in sc.agents:
                 is_a2a = agent_name == sc.a2a_agent
                 cid = f"verify-{uuid.uuid4()}" if is_a2a else None
                 try:
-                    qres = await query_agent(root, env, agent_name, sc_message, timeout=timeout, session=cid)
+                    qres = await query_agent(
+                        root,
+                        env,
+                        agent_name,
+                        sc_message,
+                        timeout=timeout,
+                        session=cid,
+                        user_token=user_token,
+                        fail_on_tool_error=True,
+                    )
                 except OpsError as exc:
                     qres = {"env": env, "agent": agent_name, "passed": False, "errors": [str(exc)], "seconds": 0.0}
+
+                if is_a2a:
+                    if not qres.get("passed"):
+                        specialist_failed = True
+                else:
+                    # Assumes sc.agents queries the direct specialist step before orchestrator agents.
+                    if specialist_failed and qres.get("passed"):
+                        qres["passed"] = False
+                        msg = (
+                            f"Orchestrator result not trusted because preceding specialist step '{sc.a2a_agent}' failed"
+                        )
+                        qres["errors"] = [*(qres.get("errors") or []), msg]
+
                 queries[agent_name] = qres
+                answer = str(qres.get("answer") or "")
+                detail = (
+                    (qres.get("errors") or qres.get("problems") or [answer or "failed"])[0]
+                    if not qres.get("passed")
+                    else (answer or "passed")
+                )
                 steps.append(
                     {
                         "step": agent_name,
                         "passed": bool(qres.get("passed")),
                         "seconds": qres.get("seconds", 0.0),
-                        "detail": repo.short(qres.get("answer") or (qres.get("errors") or ["failed"])[0], 120),
+                        "detail": repo.short(detail, 120),
                     }
                 )
                 if is_a2a:
@@ -725,16 +825,20 @@ async def verify(
                         context_id=cid,
                         first_turn=qres,
                         timeout=timeout,
+                        user_token=user_token,
                     )
                     queries[ctx_step] = ctx_res
+                    ctx_detail = (
+                        (ctx_res.get("errors") or ctx_res.get("problems") or [ctx_res.get("answer") or "failed"])[0]
+                        if not ctx_res.get("passed")
+                        else (ctx_res.get("answer") or "passed")
+                    )
                     steps.append(
                         {
                             "step": ctx_step,
                             "passed": bool(ctx_res.get("passed")),
                             "seconds": ctx_res.get("seconds", 0.0),
-                            "detail": repo.short(
-                                ctx_res.get("answer") or (ctx_res.get("errors") or ["failed"])[0], 120
-                            ),
+                            "detail": repo.short(ctx_detail, 120),
                         }
                     )
     passed = all(s["passed"] for s in steps)

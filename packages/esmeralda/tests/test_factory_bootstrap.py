@@ -30,7 +30,7 @@ import httpx
 import pytest
 
 from esmeralda import cli
-from esmeralda.ops import envfile, factory, factory_bootstrap, repo, scion_hub
+from esmeralda.ops import factory, factory_bootstrap, infra, repo, scion_hub
 from esmeralda.ops.repo import OpsError
 from esmeralda.ops.scion_hub import HubClient, HubError
 
@@ -68,11 +68,6 @@ PROJECTS = {
         "agents": {"esmeralda-lead": "fa-cx-lead-dev"},
     },
 }
-
-
-@pytest.fixture(autouse=True)
-def _no_user_env_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(envfile.ENV_FILE_VAR, str(tmp_path / "no-such-env-file"))
 
 
 def _fake_jwt(exp_offset: int = 3600) -> str:
@@ -349,6 +344,10 @@ class BootstrapFakeHub:
                 agent = {"id": self._id("agent"), "name": body["name"], "phase": "provisioning"}
                 self.agents.append(body)
                 return ok({"agent": agent, "warnings": []}, 201)
+            if sub == "agents" and len(parts) == 7 and method == "GET":
+                ref = parts[6]
+                name = self.agents[-1]["name"] if self.agents else ref
+                return ok({"agent": {"id": ref, "name": name, "phase": "running"}})
 
         # Project-scoped env, secrets, SAs, templates, skills
         if path == "/api/v1/env":
@@ -841,6 +840,93 @@ def test_integrations_block_parses_gke_and_reconcile(root: Path):
     assert integ["scion_gke"] is True
     assert integ["scion_reconcile"] is True
     assert integ["scion_hub_vm"] is True
+    assert integ["scion_hub_gke"] is False
+
+
+def test_load_context_selects_hub_gke_whenever_enabled(tmp_path: Path):
+    """hub.gke.enabled (with gke.enabled) selects factories/scion-hub-gke outputs, also during dual-run."""
+    env_dir = tmp_path / "infrastructure/live/dev"
+    env_dir.mkdir(parents=True)
+    for unit, outputs in (
+        (
+            factory.HUB_UNIT,
+            {
+                "hub_url": {"value": "https://vm-hub.example.run.app"},
+                "factory_admin_sa_email": {"value": f"scion-hub-iac-admin@{FACTORY_PROJECT}.iam.gserviceaccount.com"},
+                "instance_name": {"value": "scion-hub-iac"},
+                "zone": {"value": "us-central1-c"},
+            },
+        ),
+        (
+            factory.HUB_GKE_UNIT,
+            {
+                "hub_url": {"value": "https://gke-hub.example.run.app"},
+                "factory_admin_sa_email": {"value": f"scion-hub-gke-admin@{FACTORY_PROJECT}.iam.gserviceaccount.com"},
+            },
+        ),
+        (
+            factory.PROJECTS_UNIT,
+            {
+                "factory_project_id": {"value": FACTORY_PROJECT},
+                "cx_agents_project_id": {"value": "esm-dev-cx-agents-mock"},
+            },
+        ),
+    ):
+        st = tmp_path / "infrastructure/live/.local_states/dev" / unit / "terraform.tfstate"
+        st.parent.mkdir(parents=True, exist_ok=True)
+        st.write_text(json.dumps({"outputs": outputs, "resources": []}))
+
+    def _write_env(*, vm_on: bool, gke_hub_on: bool, gke_cluster_on: bool = True) -> None:
+        (env_dir / "env.yaml").write_text(
+            "locals {\n"
+            '  region = "us-central1"\n'
+            "  integrations = {\n"
+            '    enabled = ["scion"]\n'
+            "    scion = {\n"
+            '      runtime = "vm"\n'
+            "      hub = {\n"
+            f"        vm  = {{ enabled = {str(vm_on).lower()} }}\n"
+            f"        gke = {{ enabled = {str(gke_hub_on).lower()} }}\n"
+            "      }\n"
+            f"      gke = {{ enabled = {str(gke_cluster_on).lower()} }}\n"
+            "    }\n"
+            "  }\n"
+            "}\n"
+        )
+
+    # Default (VM only) stays on factories/scion-hub.
+    _write_env(vm_on=True, gke_hub_on=False)
+    ctx_vm = factory.load_context(tmp_path, "dev")
+    assert ctx_vm.hub_unit == factory.HUB_UNIT
+    assert ctx_vm.hub_url == "https://vm-hub.example.run.app"
+    assert ctx_vm.factory_admin_sa.startswith("scion-hub-iac-admin@")
+    assert ctx_vm.gke_enabled is True
+    assert infra.unit_enabled(tmp_path, "dev", factory.HUB_GKE_UNIT) is False
+
+    # Dual-run (both enabled, VM kept as a stopped fallback) prefers the GKE Hub, like the broker's
+    # hub_endpoint in factories/scion-gke-k8s: no --hub-url / ESMERALDA_FACTORY_HUB_SA override needed.
+    _write_env(vm_on=True, gke_hub_on=True)
+    ctx_coexist = factory.load_context(tmp_path, "dev")
+    assert ctx_coexist.hub_unit == factory.HUB_GKE_UNIT
+    assert ctx_coexist.hub_url == "https://gke-hub.example.run.app"
+    assert ctx_coexist.factory_admin_sa == f"scion-hub-gke-admin@{FACTORY_PROJECT}.iam.gserviceaccount.com"
+    assert infra.unit_enabled(tmp_path, "dev", factory.HUB_GKE_UNIT) is True
+    assert infra.unit_enabled(tmp_path, "dev", factory.HUB_UNIT) is True
+
+    # Cutover complete (hub.gke=true, hub.vm=false) selects factories/scion-hub-gke.
+    _write_env(vm_on=False, gke_hub_on=True)
+    ctx_gke = factory.load_context(tmp_path, "dev")
+    assert ctx_gke.hub_unit == factory.HUB_GKE_UNIT
+    assert ctx_gke.hub_url == "https://gke-hub.example.run.app"
+    assert ctx_gke.factory_admin_sa == f"scion-hub-gke-admin@{FACTORY_PROJECT}.iam.gserviceaccount.com"
+    assert ctx_gke.gke_enabled is True
+    assert infra.unit_enabled(tmp_path, "dev", factory.HUB_UNIT) is False
+
+    # hub.gke.enabled without the cluster (gke.enabled = false): the GKE Hub unit is excluded, so the
+    # CLI stays on the VM (matching terragrunt.hcl exclude block).
+    _write_env(vm_on=True, gke_hub_on=True, gke_cluster_on=False)
+    assert infra.unit_enabled(tmp_path, "dev", factory.HUB_GKE_UNIT) is False
+    assert factory.load_context(tmp_path, "dev").hub_unit == factory.HUB_UNIT
 
 
 # ------------------------------------------------------------------------------------------

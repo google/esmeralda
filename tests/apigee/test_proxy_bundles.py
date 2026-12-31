@@ -116,6 +116,27 @@ def test_partner_mcp_enforces_the_tool_scope_before_forbidding() -> None:
 
 
 @pytest.mark.parametrize("proxy_name", ["partner-agents", "partner-mcp"])
+def test_partner_proxies_strip_user_credentials_before_forwarding(proxy_name: str) -> None:
+    """Partner workload admission must not forward a caller's internal user credential."""
+    bundle = PROXIES_DIR / proxy_name / "apiproxy"
+    policy = ET.parse(bundle / "policies/AM-clean-headers.xml").getroot()
+    assert policy.tag == "AssignMessage"
+    assert policy.attrib["enabled"] == "true" and policy.attrib["continueOnError"] == "false"
+    removed = {h.attrib["name"].lower() for h in policy.findall("./Remove/Headers/Header")}
+    assert {"x-api-key", "x-user-token", "user-auth-token"} <= removed
+    target = policy.find("AssignTo")
+    assert target is not None and target.attrib["type"] == "request" and target.attrib["createNew"] == "false"
+    endpoints = list((bundle / "proxies").glob("*.xml"))
+    assert endpoints
+    for path in endpoints:
+        steps = ET.parse(path).getroot().findall("./PreFlow/Request/Step")
+        names = [step.findtext("Name") for step in steps]
+        assert names.count("AM-clean-headers") == 1
+        assert names.index("VAK-Verify-Partner-Key") < names.index("AM-clean-headers")
+        assert steps[names.index("AM-clean-headers")].find("Condition") is None
+
+
+@pytest.mark.parametrize("proxy_name", ["partner-agents", "partner-mcp"])
 def test_every_proxy_wires_cross_cloud_flow_callout_before_identity_check(proxy_name: str) -> None:
     """Every proxy must invoke FC-Cross-Cloud before RF-Key-Identity-Mismatch and AM-set-user-var."""
     apiproxy_dir = PROXIES_DIR / proxy_name / "apiproxy"

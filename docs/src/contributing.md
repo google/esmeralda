@@ -85,6 +85,10 @@ check. It runs:
   pre-commit and commit-msg hooks check locally; since every pushed commit is
   public, a secret added in one commit and removed in a later one still fails
   the PR.
+* A pinned, checksum-verified `gitleaks` release, run by `esmeralda guard`
+  (`--require-gitleaks`) with `.gitleaks.toml`. Every guard run also checks
+  identifiers against `contracts/guard-allowlist.yaml`; see
+  [Identifier allowlist](3-agentops-and-lifecycle/04-operating-with-agents.md#identifier-allowlist).
 * `esmeralda catalog resolve --env all --check` (`catalog/.resolved/` is up to date).
 * `make lock-check` and `make test-guards` (offline, with OpenTofu).
 
@@ -95,6 +99,11 @@ uv run --frozen esmeralda guard --diff origin/main...HEAD
 uv run --frozen esmeralda catalog resolve --env all --check
 make lock-check test-guards
 ```
+
+The built-in guard rules are generic. Deployment-specific markers belong in a
+local terms file (`~/.config/esmeralda/guard-terms.txt` or
+`ESMERALDA_GUARD_TERMS_FILE`), never in the repository, not even split or
+encoded; see [Local marker terms](3-agentops-and-lifecycle/04-operating-with-agents.md#local-marker-terms).
 
 ### Unit tests in CI
 

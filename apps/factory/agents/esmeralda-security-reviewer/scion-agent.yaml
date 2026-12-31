@@ -10,7 +10,8 @@ model: gemini-3.7-flash
 # Run limits (Scion v0.4.0-preview.5 schema: 0 means no limit for max_turns and
 # max_model_calls, and overrides any inherited default).
 # - Same budget as esmeralda-reviewer: one diff, the guard and the security
-#   tests, a written draft. 45m and 250 counted calls.
+#   tests, the mandatory checklist, a written draft. 60m and 250 counted calls
+#   (60m, not 45m: the checklist and the suites overran 45m in practice).
 # - max_turns counts AfterAgent events; a single long task turn never triggers
 #   it, so it is off.
 # - max_model_calls is inflated about 2.5x today: sciontool counts every
@@ -18,7 +19,7 @@ model: gemini-3.7-flash
 #   (upstream issue pending). 250 counted calls is roughly 100 real requests.
 max_turns: 0
 max_model_calls: 250
-max_duration: "45m"
+max_duration: "60m"
 
 # Public upstream repository the linked issues are read from (read-only).
 # Override per project with a Hub env var of the same name.

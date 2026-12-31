@@ -49,6 +49,12 @@ def test_vendored_caller_guard_is_byte_identical(service):
     )
 
 
+@pytest.mark.parametrize("service", SERVICES)
+def test_vendored_user_token_verifier_is_byte_identical(service):
+    source = REPO / "packages/esmeralda/src/esmeralda/mcp_authz.py"
+    assert (REPO / "apps/services" / service / "mcp_authz.py").read_bytes() == source.read_bytes()
+
+
 def test_caller_guard_uses_the_standard_library_only():
     tree = ast.parse(CANONICAL.read_text())
     imported = set()
@@ -57,8 +63,8 @@ def test_caller_guard_uses_the_standard_library_only():
             imported |= {alias.name.split(".")[0] for alias in node.names}
         elif isinstance(node, ast.ImportFrom) and node.module:
             imported.add(node.module.split(".")[0])
-    allowed = {"__future__", "base64", "contextvars", "json", "logging", "os", "sys", "collections", "dataclasses",
-               "typing"}
+    allowed = {"__future__", "asyncio", "base64", "contextvars", "json", "logging", "os", "sys", "collections",
+               "dataclasses", "typing"}
     assert imported <= allowed, f"non-stdlib imports in the vendored guard: {sorted(imported - allowed)}"
 
 

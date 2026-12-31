@@ -73,8 +73,8 @@ def test_conformance_probes_are_numbered_and_labelled() -> None:
     assert all(s.label for s in sc.probes())
 
 
-def test_todays_five_probes() -> None:
-    """The 5 probes of `esmeralda verify --partner` keep their meaning."""
+def test_conformance_probe_contracts() -> None:
+    """Discovery succeeds; a product scope never substitutes for an end-user identity."""
     p = {s.probe: s for s in sc.probes()}
     assert p[1].auth == sc.AUTH_NONE and p[1].expect == frozenset({401})
     assert "order-ops-specialist" in p[2].path and p[2].expect == frozenset({403, 404})
@@ -82,6 +82,16 @@ def test_todays_five_probes() -> None:
     assert p[4].stream and p[4].expect == frozenset({200}) and p[4].contains == "ORD-2026-4102"
     assert p[4].path.endswith("support-assistant:streamQuery?alt=sse")
     assert p[5].destructive and p[5].expect == frozenset({429}) and p[5].attempts > 1
+    assert p[6].body["method"] == "tools/list" and p[6].expect == frozenset({200})
+    assert p[7].auth == sc.AUTH_KEY and p[7].expect == frozenset({401})
+    assert p[7].body["params"]["name"] == "get_order"
+    assert p[7].contains == "User authorization denied"
+    assert p[7].check(401, '{"error":"User authorization denied"}') is None
+    assert p[7].check(401, '{"fault":"InvalidApiKey"}') is not None
+    assert p[7].check(200, "unexpected tool execution") is not None
+    catalog = json.loads((REPO_ROOT / "catalog/.resolved/dev.json").read_text())
+    policy = catalog["catalog"]["orders"]["tool_authorization"]
+    assert policy["get_order"]["mode"] == "user_required"
 
 
 def test_quota_exhaustion_is_opt_in() -> None:

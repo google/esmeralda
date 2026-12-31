@@ -95,7 +95,7 @@ flowchart LR
     Lead -->|"scion start -t <agent> --service-account $FACTORY_SA_<AGENT>"| Builder
     Lead --> Architect["esmeralda-architect<br/>(design note first)"]
     Builder -->|"read-only"| Up["upstream issue #N"]
-    Builder -->|"push scion/agent-N + gh pr create"| Fork["PR on the fork (base main)"]
+    Builder -->|"push scion/agent-N + gh pr create"| Fork["draft PR on the fork (base main)"]
     Fork --> Reviewer["esmeralda-reviewer<br/>(review comment only)"]
     Fork --> SecRev["esmeralda-security-reviewer<br/>(IAM, gateways, data)"]
     SecRev --> Human2
@@ -130,7 +130,8 @@ flowchart LR
   |---|---|---|---|
   | `esmeralda-lead` | 0 | 600 | 3h |
   | `esmeralda-builder`, `esmeralda-mcp-builder` | 0 | 400 | 60m |
-  | `esmeralda-reviewer`, `esmeralda-security-reviewer`, `esmeralda-architect` | 0 | 250 | 45m |
+  | `esmeralda-reviewer`, `esmeralda-security-reviewer` | 0 | 250 | 60m |
+  | `esmeralda-architect` | 0 | 250 | 45m |
   | `esmeralda-dev-tester` | 0 | 150 | 2h |
 
   `max_turns` counts ended model turns, and a factory agent works through one long task turn, so it is off. `max_model_calls` is inflated about 2.5× today: `sciontool` counts every `AfterModel` hook event and gemini-cli sends several per request (upstream issue pending), so 400 counted calls is about 160 real requests. `max_duration` is the real cost bound. The lead's duration is three builder runs, because it must outlive its children to receive their notifications. Builders don't install toolchains (`uv`, Terraform and `gh` are in the harness image), run the narrowest tests first, and push a WIP commit early so partial work survives a limit stop.
@@ -139,7 +140,7 @@ flowchart LR
 
 1. **Create the project from the fork:** **Projects → New Project**, **Workspace Type = Git Repository**, repository URL `https://github.com/<your-user>/esmeralda`, **Workspace Mode = Clone per agent**, leave **GitHub Token** blank.
 2. **Install and bind the GitHub App:** install the App on the fork (Contents RW, Pull requests RW, Metadata RO; Issues are disabled on forks by default, so Issues permission is not needed), click **Discover from GitHub** under **Server Config → GitHub App → Installations** if it does not appear, then bind the installation to the project as a Hub admin: on the project's **GitHub** card click **Bind installation** (or run `scion project github bind --project <project>` from an interactive `scion hub auth login` session; a User Access Token needs both `project:update` and `hub_github_app:update`). Check with `scion project github status` or **Check** on the same card.
-3. **Sync the project:** run `uv run --frozen esmeralda factory sync --env <env>` (above) so each team project has one template per agent, `esmeralda-rules` `1.2.0`, `FACTORY_SA_<AGENT>`, `ESMERALDA_BILLED_TEAM`, the team's service accounts registered and verified with the lead's as the **Assign** default, and the agent roles (**Maximum Agent Role** `full` so the lead can dispatch builders, **Default Agent Role** `baseline` so agents started without a role cannot start other agents). Add the accounts in the UI only if `sync` reports it could not register them.
+3. **Sync the project:** run `uv run --frozen esmeralda factory sync --env <env>` (above) so each team project has one template per agent, `esmeralda-rules` `1.5.0`, `FACTORY_SA_<AGENT>`, `ESMERALDA_BILLED_TEAM`, the team's service accounts registered and verified with the lead's as the **Assign** default, and the agent roles (**Maximum Agent Role** `full` so the lead can dispatch builders, **Default Agent Role** `baseline` so agents started without a role cannot start other agents). Add the accounts in the UI only if `sync` reports it could not register them.
 4. **Start an agent:** `uv run --frozen esmeralda factory start --env <env> --team <team> --agent esmeralda-builder --issue <N>` (the lead gets role `full`; `--task` adds instructions, `--dry-run` shows the request) prints the run's link. From the UI instead: **New Agent** in the project, pick the template (`esmeralda-builder` for a small issue, `esmeralda-lead` for a bigger one, with role `Full`), pick the agent's own service account, and paste a task such as:
    - Builder: `Implement upstream issue #<N> from google/esmeralda. Push branch scion/<agent>-<N> to this project's repository and open a PR there against main linking the upstream issue. Do not push upstream, do not merge.`
    - Reviewer: `Review PR #<pr> on <your-user>/esmeralda against upstream issue #<N> (google/esmeralda). Produce the review draft only.`

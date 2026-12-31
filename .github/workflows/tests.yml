@@ -40,3 +40,6 @@ jobs:
 
       - name: make test
         run: make test
+        env:
+          # a developer env file exports ESMERALDA_* into `esmeralda build agents`' test step: the suite must ignore them
+          ESMERALDA_STATE_BUCKET: ci-dummy-state-bucket

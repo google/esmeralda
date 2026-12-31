@@ -33,9 +33,13 @@ CICD_FLAG = $(if $(CICD_DIR),--cicd-dir $(CICD_DIR))
 BUILD_TAG ?= dev-latest
 BUILD_FLAGS = --tag $(BUILD_TAG) $(CICD_FLAG)
 
-# Deploys: ALLOW_DESTROY=1 permits destroy/replace plans (the destroy guard of `esmeralda apply`, per unit)
+# Deploys: ALLOW_DESTROY=1 permits destroy/replace plans (the destroy guard of `esmeralda apply`, per unit);
+# ALLOW_LOCAL_STATE=1 permits applying units other than layer 0 with local state after layer 0 created the
+# GCS state bucket (the local-state guard; migrate with `esmeralda state migrate` instead)
 ALLOW_DESTROY ?=
-DEPLOY_FLAGS = --env $(ENV) $(if $(filter 1 true,$(ALLOW_DESTROY)),--allow-destroy,) $(CICD_FLAG)
+ALLOW_LOCAL_STATE ?=
+GUARD_FLAGS = $(if $(filter 1 true,$(ALLOW_DESTROY)),--allow-destroy,) $(if $(filter 1 true,$(ALLOW_LOCAL_STATE)),--allow-local-state,)
+DEPLOY_FLAGS = --env $(ENV) $(GUARD_FLAGS) $(CICD_FLAG)
 
 # Promotion (make promote VERSION=vX.Y.Z SOURCE=dev-<sha> [VERIFIED=YYYY-MM-DD]): see "Releases" below
 VERSION ?=
@@ -50,15 +54,20 @@ export UV_FROZEN := 1
 # Terraform / Terragrunt from the standard per-user install locations, if present
 export PATH := $(HOME)/.terraform/bin:$(HOME)/.terragrunt/bin:$(PATH)
 
-# Terragrunt variables (ESMERALDA_BILLING_ACCOUNT, optional ESMERALDA_ORG_ID and ESMERALDA_ALERT_EMAIL) from
-# the user-local env file, outside the repo (never commit it). Recipes run in a login shell that doesn't read
-# ~/.bashrc, so the file is read here, the same file the `esmeralda` CLI reads. Plain KEY=VALUE lines only: no
-# quotes (make would keep them) and only ESMERALDA_* keys. Variables already set in the environment or on the
-# command line win.
+# Terragrunt variables (ESMERALDA_BILLING_ACCOUNT, optional ESMERALDA_ORG_ID, ESMERALDA_ALERT_EMAIL and
+# ESMERALDA_STATE_BUCKET) from the user-local env file, outside the repo (never commit it). Recipes run in
+# a login shell that doesn't read ~/.bashrc, so the file is read here, the same file the `esmeralda` CLI
+# reads. Plain KEY=VALUE lines only: no quotes (make would keep them) and only ESMERALDA_* keys. Variables
+# already set in the environment or on the command line win.
 ESMERALDA_ENV_FILE ?= $(HOME)/.config/esmeralda/env
 _esm_env_billing := $(ESMERALDA_BILLING_ACCOUNT)
 _esm_env_org := $(ESMERALDA_ORG_ID)
 _esm_env_alert := $(ESMERALDA_ALERT_EMAIL)
+_esm_env_state_bucket := $(ESMERALDA_STATE_BUCKET)
+_esm_domains_origin := $(origin ESMERALDA_MCP_ALLOWED_USER_DOMAINS)
+_esm_domains := $(ESMERALDA_MCP_ALLOWED_USER_DOMAINS)
+_esm_audiences_origin := $(origin ESMERALDA_MCP_ALLOWED_USER_AUDIENCES)
+_esm_audiences := $(ESMERALDA_MCP_ALLOWED_USER_AUDIENCES)
 -include $(ESMERALDA_ENV_FILE)
 ifneq ($(strip $(_esm_env_billing)),)
 ESMERALDA_BILLING_ACCOUNT := $(_esm_env_billing)
@@ -68,6 +77,22 @@ ESMERALDA_ORG_ID := $(_esm_env_org)
 endif
 ifneq ($(strip $(_esm_env_alert)),)
 ESMERALDA_ALERT_EMAIL := $(_esm_env_alert)
+endif
+ifneq ($(strip $(_esm_env_state_bucket)),)
+ESMERALDA_STATE_BUCKET := $(_esm_env_state_bucket)
+endif
+# An explicitly empty authorization list is a deny-all override, not an unset value.
+ifneq ($(_esm_domains_origin),undefined)
+ESMERALDA_MCP_ALLOWED_USER_DOMAINS := $(_esm_domains)
+endif
+ifneq ($(_esm_audiences_origin),undefined)
+ESMERALDA_MCP_ALLOWED_USER_AUDIENCES := $(_esm_audiences)
+endif
+ifneq ($(origin ESMERALDA_MCP_ALLOWED_USER_DOMAINS),undefined)
+export ESMERALDA_MCP_ALLOWED_USER_DOMAINS
+endif
+ifneq ($(origin ESMERALDA_MCP_ALLOWED_USER_AUDIENCES),undefined)
+export ESMERALDA_MCP_ALLOWED_USER_AUDIENCES
 endif
 # Export only what is set (exporting an undefined variable would pass an empty string to Terragrunt).
 ifneq ($(strip $(ESMERALDA_BILLING_ACCOUNT)),)
@@ -79,11 +104,14 @@ endif
 ifneq ($(strip $(ESMERALDA_ALERT_EMAIL)),)
 export ESMERALDA_ALERT_EMAIL
 endif
+ifneq ($(strip $(ESMERALDA_STATE_BUCKET)),)
+export ESMERALDA_STATE_BUCKET
+endif
 
 # Terraform CLI for validation and the gateway harness: terraform if installed, else OpenTofu.
 TF ?= $(shell command -v terraform 2>/dev/null || command -v tofu 2>/dev/null || echo terraform)
 
-.PHONY: help bootstrap lock lock-check test test-all test-agents test-terraform test-gateway-unit test-guards test-apigee test-partner run-mcp-local \
+.PHONY: help bootstrap lock lock-check test test-all test-agents test-file test-terraform test-gateway-unit test-guards test-apigee test-partner run-mcp-local \
 	test-e2e serve deploy-cicd deploy-projects deploy-networking deploy-security \
 	query deploy-foundations deploy-governance \
 	build-order-ops-specialist build-support-assistant build-agents \
@@ -92,7 +120,7 @@ TF ?= $(shell command -v terraform 2>/dev/null || command -v tofu 2>/dev/null ||
 	deploy-order-ops-specialist deploy-support-assistant \
 	deploy-agents deploy-gateway deploy-entrypoint test-gateway deploy-iap-egress deploy-all destroy-all status-release \
 	verify promote load-test load-test-partner docs-serve docs-build clean preflight \
-	status doctor units plan apply logs guard hooks build-package
+	status doctor units plan apply logs guard guard-staged hooks build-package
 
 help: ## Show this help message
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(firstword $(MAKEFILE_LIST)) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -121,6 +149,10 @@ test-agents: ## Fast execution for agent unit tests only
 	@echo "🧪 Running unit tests for the esmeralda library..."
 	@uv run --package esmeralda --extra dev pytest packages/esmeralda/tests/
 	@echo "✅ Agent tests passed!"
+
+test-file: ## Run one pytest file or node id in the full locked CI workspace venv: T=path/to/test.py
+	@if [ -z "$(T)" ]; then echo "❌ Usage: make test-file T=path/to/test.py[::test_name]"; exit 1; fi
+	@uv run --all-packages --all-extras pytest $(T)
 
 test-terraform: ## Run syntax validation for all Terraform modules (+ workload image digest pinning guard, tests/guards/test_image_pinning.py)
 	@uv run --package esmeralda --extra dev pytest tests/guards/test_image_pinning.py -q
@@ -267,10 +299,10 @@ build-service-notifications: ## Build and push the Notifications MCP image
 build-service-envoy: ## Build and push the Envoy gateway image (digest-pinned upstream Envoy, no custom code)
 	@$(ESM) build envoy-gateway $(BUILD_FLAGS)
 
-build-services: ## Build all MCP service + Envoy gateway images concurrently
+build-services: ## Build all MCP service images concurrently (and re-tag envoy-gateway if it already exists)
 	@$(ESM) build services $(BUILD_FLAGS)
 
-build-images: build-services build-agents ## Build every image deployed by Layer 5
+build-images: build-services build-agents ## Build or re-tag every image deployed by Layer 5
 
 # ==============================================================================
 # Layer 5: workloads (agents -> MCP services -> gateways -> entry point -> IAP egress), Terragrunt DAG order
@@ -319,7 +351,7 @@ TARGET_NAME ?=
 status: ## Show git branch/SHA, active worktrees, local state units, image tags/digests, and deployed outputs: ENV=<env>
 	@uv run esmeralda status --env $(ENV)
 
-doctor: ## Workstation preflight check (Python, tools, billing env var, ADC token, uv.lock, local states): ENV=<env>
+doctor: ## Workstation preflight check (Python, tools, billing env var, ADC token, uv.lock, local states, state backend): ENV=<env>
 	@uv run esmeralda doctor --env $(ENV)
 
 units: ## List Terragrunt units, layer, dependencies, enabled/excluded status, and local state presence: ENV=<env>
@@ -328,8 +360,8 @@ units: ## List Terragrunt units, layer, dependencies, enabled/excluded status, a
 plan: ## Run read-only terragrunt plan on a unit (or --all) and print a compact summary: [UNIT=<unit>] ENV=<env>
 	@uv run esmeralda plan $(or $(UNIT),--all) --env $(ENV)
 
-apply: ## Plan a unit to a planfile, enforce the destroy guard, and apply the saved planfile: UNIT=<unit> ENV=<env> [ALLOW_DESTROY=1]
-	@uv run esmeralda apply $(UNIT) --env $(ENV) $(if $(filter 1 true,$(ALLOW_DESTROY)),--allow-destroy,)
+apply: ## Plan a unit to a planfile, enforce the destroy and local-state guards, and apply the saved planfile: UNIT=<unit> ENV=<env> [ALLOW_DESTROY=1] [ALLOW_LOCAL_STATE=1]
+	@uv run esmeralda apply $(UNIT) --env $(ENV) $(GUARD_FLAGS)
 
 verify: ## Run gateway conformance probes and remote specialist + orchestrator queries: ENV=<env>
 	@uv run esmeralda verify --env $(ENV)
@@ -337,8 +369,11 @@ verify: ## Run gateway conformance probes and remote specialist + orchestrator q
 logs: ## Fetch recent Cloud Logging entries for an agent or MCP service: TARGET_NAME=<target> ENV=<env>
 	@uv run esmeralda logs $(TARGET_NAME) --env $(ENV)
 
-guard: ## Scan all tracked files in the repository for secrets and forbidden internal strings
+guard: ## Scan all tracked files for secrets, identifiers not on contracts/guard-allowlist.yaml and forbidden strings (+ gitleaks if installed)
 	@uv run esmeralda guard --all
+
+guard-staged: ## Scan staged changes for secrets, identifiers not on the allowlist and forbidden strings (+ gitleaks if installed)
+	@uv run esmeralda guard --staged
 
 build-package: ## Build a standalone wheel and sdist of the esmeralda package (as esmeralda-platform; not published on PyPI) into dist/ and verify contents
 	@$(ESM) build package

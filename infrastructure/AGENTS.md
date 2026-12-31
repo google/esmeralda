@@ -28,6 +28,7 @@ terraform {
 ```
 
 - Inputs come from `local.env_vars.locals.*` and `dependency.<x>.outputs.*`. Never hardcode project IDs, SA emails or URLs.
+- Operator-specific values (billing account, org ID, allowlisted members, App IDs) come from `get_env("ESMERALDA_<NAME>", "")`, filled from the user-local env file, never from the repo. Every new `get_env("ESMERALDA_...")` must be documented in `infrastructure/esmeralda.env.example` (required / required when which `env.yaml` toggle / optional, reader, format, placeholder value only); `tests/guards/test_env_example.py` fails otherwise. Before running Terragrunt, run `uv run esmeralda doctor --env <env>` to check the variables are set.
 - Paths to repo files use `get_repo_root()` (e.g. `tools_spec_path`, `agent_config_path`).
 - Optional units use an `exclude { if = ..., actions = ["all"] }` block driven by `env.yaml` (see `gateways/envoy`).
 
@@ -57,7 +58,7 @@ Reference: `modules/5-workloads/gateways/envoy/` and `docs/src/2-workloads-and-c
 
 ## State
 
-- Backend is chosen in `root.hcl`: GCS when `state_project` and `state_bucket` are set in `env.yaml`, otherwise local files under `live/.local_states/<unit path>/terraform.tfstate`.
+- Backend is chosen in `root.hcl`: GCS (`prefix = path_relative_to_include()`, `skip_bucket_creation = true`) when `ESMERALDA_STATE_BUCKET` is set in the environment or `~/.config/esmeralda/env` (or `state_bucket` in `env.yaml` for private forks), otherwise local files under `live/.local_states/<unit path>/terraform.tfstate`. Layer 0 (`modules/0-cicd`) provisions a hardened `<cicd-project>-tfstate` bucket (`tfstate_bucket_name`); migrate existing local state with `uv run esmeralda state migrate`.
 - State, plans, `.terraform/`, `.terragrunt-cache/` and `.terraform.lock.hcl` are gitignored; never commit them. `make clean` deletes local `*.tfstate*` files. The one exception is `infrastructure/.terraform.lock.hcl` (below).
 
 ## Provider versions

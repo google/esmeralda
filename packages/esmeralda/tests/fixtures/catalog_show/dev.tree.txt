@@ -1,7 +1,7 @@
 📇 Catalog 'dev' · policy: unmapped_caller=deny, declared_mismatch=reject
 
 ├─ 🎯 customers · mcp · owner ai-coe
-│  ├─ services/customers · ⚠️ route: gateway=envoy != ingress=direct
+│  ├─ services/customers · route: envoy
 │  ├─ order-ops-specialist · workload (agent) · via envoy · pays: ai-coe / cc-ai-coe · [enforced]
 │  └─ test-vm · service_account · via envoy · pays: platform / cc-platform · [enforced]
 
@@ -22,7 +22,7 @@
 │  └─ support-assistant · workload (agent) · via direct · pays: cx / cc-cx-br, cc-cx-mx · [enforced]
 
 ├─ 🎯 knowledge-base · mcp · owner ai-coe
-│  ├─ services/knowledge-base · ⚠️ route: gateway=envoy != ingress=direct
+│  ├─ services/knowledge-base · route: envoy
 │  ├─ support-assistant · workload (agent) · via envoy · pays: cx / cc-cx-br, cc-cx-mx · [enforced]
 │  ├─ order-ops-specialist · workload (agent) · via envoy · pays: ai-coe / cc-ai-coe · [enforced]
 │  └─ test-vm · service_account · via envoy · pays: platform / cc-platform · [enforced]
@@ -33,7 +33,7 @@
 │  └─ order-ops-specialist · workload (agent) · via apigee · pays: ai-coe / cc-ai-coe · [enforced]
 
 ├─ 🎯 notifications · mcp · owner ai-coe
-│  ├─ services/notifications · ⚠️ route: gateway=envoy != ingress=direct
+│  ├─ services/notifications · route: envoy
 │  ├─ order-ops-specialist · workload (agent) · via envoy · pays: ai-coe / cc-ai-coe · [enforced]
 │  ├─ test-vm · service_account · via envoy · pays: platform / cc-platform · [enforced]
 │  └─ apigee-partner-mcp · service_account · via envoy · pays: platform / cc-platform · [enforced]
@@ -44,13 +44,13 @@
 │  └─ test-vm · service_account · via direct · pays: platform / cc-platform · [enforced]
 
 ├─ 🎯 orders · mcp · owner ai-coe
-│  ├─ services/orders · ⚠️ route: gateway=envoy != ingress=direct
+│  ├─ services/orders · route: envoy
 │  ├─ order-ops-specialist · workload (agent) · via envoy · pays: ai-coe / cc-ai-coe · [enforced]
 │  ├─ test-vm · service_account · via envoy · pays: platform / cc-platform · [enforced]
 │  └─ apigee-partner-mcp · service_account · via envoy · pays: platform / cc-platform · [enforced]
 
 ├─ 🎯 refunds · mcp · owner ai-coe
-│  ├─ services/refunds · ⚠️ route: gateway=envoy != ingress=direct
+│  ├─ services/refunds · route: envoy
 │  ├─ order-ops-specialist · workload (agent) · via envoy · pays: ai-coe / cc-ai-coe · [enforced]
 │  └─ test-vm · service_account · via envoy · pays: platform / cc-platform · [enforced]
 
@@ -58,7 +58,7 @@
    ├─ agents/support-assistant · route: direct
    └─ (no callers)
 
-Summary: 11 targets · 22 grants · 1 example · ⚠️ 5 route mismatches
+Summary: 11 targets · 22 grants · 1 example
 
 Legend:
   route / via   direct = entry point directly to Cloud Run / Agent Runtime; apigee = Apigee gateway;

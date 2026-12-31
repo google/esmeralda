@@ -56,22 +56,22 @@ actions:
       - Event action: ${event.attributes.action}
       - Author: @${event.attributes.author?} (triggered by @${event.attributes.sender})
       - Title: ${event.attributes.title}
-      - Base branch: `${event.attributes.base_ref}`
-      - Head branch: `${event.attributes.head_ref}` at commit `${event.attributes.head_sha}`
+      - Base branch: '${event.attributes.base_ref}'
+      - Head branch: '${event.attributes.head_ref}' at commit '${event.attributes.head_sha}'
 
       Pull request description:
       ${event.payload.pull_request.body?}
 
       Review checklist:
-      1. Inspect the diff between `origin/${event.attributes.base_ref}` and `${event.attributes.head_sha}` locally with `git diff`.
-      2. Verify correctness, edge cases, test coverage, and adherence to `AGENTS.md`.
-      3. Run offline checks:
-         - `uv run --frozen pytest`
-         - `uv run --frozen esmeralda guard --diff origin/${event.attributes.base_ref}...HEAD`
+      1. Inspect the diff between origin/${event.attributes.base_ref} and ${event.attributes.head_sha} locally with git diff.
+      2. Verify correctness, edge cases, test coverage, and adherence to AGENTS.md.
+      3. Run offline checks (UV_FROZEN=1 is set in the container and Makefile):
+         - make test
+         - uv run esmeralda guard --diff origin/${event.attributes.base_ref}...HEAD
       4. Check strictly for public-repo hygiene (no customer names, internal links/hosts, real project IDs, billing IDs, credentials, or agent state).
-      5. Post a concise, actionable review comment using `gh pr review ${event.attributes.number} --comment --body "..."` mentioning @${event.attributes.sender}.
-      6. NEVER approve (`--approve`), NEVER merge (`gh pr merge`), and NEVER push commits to the PR branch.
-      7. Never include an `@<app> /<command>` slash-command mention in review comments.
+      5. Post a concise, actionable review comment using 'gh pr review ${event.attributes.number} --comment --body "..."' mentioning @${event.attributes.sender}.
+      6. NEVER approve (--approve), NEVER merge (gh pr merge), and NEVER push commits to the PR branch.
+      7. Never include an '@<app> /<command>' slash-command mention in review comments.
     ackComment:
       body: "Started **${result.agent_name}** to review ${event.subject} at `${event.attributes.head_sha}` — [open agent](${result.agent_url})."
     untrustedVars:

@@ -21,7 +21,7 @@ This guide shows how `esmeralda` bridges both worlds cleanly, and which building
 | :--- | :--- | :--- |
 | **Declarative `agent.yaml` (`framework: google-adk \| a2a`, `env`, `local_env`)** | Separate startup scripts and environment files per framework | Lets `esmeralda serve` and `esmeralda query` run ADK orchestrators and A2A specialists with the exact same CLI commands locally and in containers. |
 | **`esmeralda.mcp.toolset` & `esmeralda.a2a.remote_agent` Wrappers** | Constructing raw `McpToolset` / `RemoteA2aAgent` instances in each agent | Automatically attaches `Authorization: Bearer` (ID or access token), `User-Auth-Token`, `X-Agent-Spiffe-Id`, `X-API-Key`, and pins A2A RPC URLs to the private gateway host. |
-| **Local JWT Verification (`esmeralda.mcp_authz`)** | Calling `oauth2.googleapis.com/tokeninfo` on every MCP tool call | Synchronous `tokeninfo` calls add a network round-trip and fail in networks that restrict outbound access to public Google OAuth endpoints (such as private-only networks or VPC Service Controls perimeters; VPC-SC itself is not provisioned by this blueprint). `mcp_authz.verify_request` validates user claims locally and blocks service-account masquerading. |
+| **Cached or Offline ID Token Verification (`esmeralda.mcp_authz`)** | Calling `oauth2.googleapis.com/tokeninfo` on every MCP tool call | Cryptographic verification uses cached Google signing certificates or operator-supplied keys without requiring token introspection. |
 | **Read-Only `esmeralda mcp` Server for Coding Agents** | Giving AI assistants raw shell access to `terraform apply` or `destroy` | Exposes structured, compact JSON tools (`status`, `list_units`, `plan_unit`, `query_agent`, `test_gateway`, `agent_logs`, `describe_contracts`) with zero mutation risk. |
 
 ---
@@ -261,14 +261,15 @@ In Gemini Enterprise Agent Platform (GEAP), **Agent Identity Auth Manager** (`ag
    )
    ```
 
-2. **Local end-user & delegation verification on MCP servers (`esmeralda.mcp_authz`)**: Downstream MCP servers can inspect the user credential header (`X-User-Token`, or `$USER_CREDENTIAL_HEADER`; the legacy `User-Auth-Token` is still read) and `X-Agent-Spiffe-Id` locally without making synchronous calls to `oauth2.googleapis.com/tokeninfo` (which add latency and fail in restricted-egress environments or VPC Service Controls perimeters; VPC-SC itself is not provisioned by this blueprint) and without hardcoding fictional user allowlists:
-   - Always rejects service account tokens (`*.gserviceaccount.com`) presented as the user credential, preventing workload service accounts from masquerading as human end users.
-   - Fails closed when `MCP_ENFORCE_USER_AUTH=true` and the user credential is missing, expired, or lacks user identity claims.
+2. **Cryptographic end-user verification on MCP servers (`esmeralda.mcp_authz`)**: The caller guard enforces each tool's catalog mode before FastMCP dispatch. The shared verifier checks Google ID token signatures, issuer, expiry, audience, verified email and allowed domain, and rejects service-account credentials. `X-Agent-Spiffe-Id` is not proof of either the user or workload identity.
+   - Google signing certificates are fetched on a bounded cache miss, then cached according to their HTTP lifetime. Set `MCP_USER_TOKEN_CERTS_FILE` to an operator-maintained JSON mapping of key IDs to Google's PEM signing certificates for operation without internet egress.
+   - Domain and audience lists must be nonempty. No mock-user environment variable bypasses verification. OAuth access-token introspection is opt-in and fails closed if unavailable.
+   - See [MCP tool authorization](../2-workloads-and-catalog/02-mcp-tool-servers.md#per-tool-end-user-authorization) for catalog configuration and local verification.
 
    ```python
    from esmeralda import mcp_authz
 
-   caller = mcp_authz.verify_request(request.headers)
+   caller = mcp_authz.verify_request(request.headers, enforce=True)
    ```
 
 ## Caller context
@@ -332,7 +333,7 @@ The same applies to `finalize`, with `esmeralda.lifecycle.FINALIZE`. When you pa
 | A running server | `... --url http://localhost:8080 "message"` | ADK: `POST /api/stream_reasoning_engine` (`async_stream_query`). A2A: agent card, then `message:send` |
 | The deployed agent | `... --engine projects/P/locations/L/reasoningEngines/ID "message"` | The same calls through the Agent Runtime API, with your gcloud credentials |
 
-Every run prints the same report: the events as they arrive (agent transfers, tool calls and results, text), then the answer, tool and token counts, and a verdict. The exit code is `0` on success, and `1` if the agent reported an error, returned no answer, failed to load a toolset, or (A2A) the task didn't complete. Toolset load failures are only visible for in-process runs; with `--url` or `--engine`, toolsets load on the server so the client cannot see them. Add `--fail-on-tool-error` to also fail when a tool call returned an error.
+Every run prints the same report: the events as they arrive (agent transfers, tool calls and results, text), then the answer, tool and token counts, and a verdict. The exit code is `0` on success, and `1` if the agent reported an error, returned no answer, failed to load a toolset, or (A2A) the task didn't complete. Toolset load failures are detected in-process and on remote targets (`--url` or `--engine`) via telemetry metadata propagated by `EsmeraldaTelemetryPlugin`. Remote detection requires redeploying the agent with this version of `esmeralda`; older deployments report nothing and pass as before. Pass `--fail-on-tool-error` (which `esmeralda verify` enables by default) to also fail when any tool call returned an error or toolset failed to load, including during A2A delegation.
 
 The caller context is always sent, as `<project>/esmeralda_cli` by default (override with `--caller project/agent`). Pass `--user-token <token>` (or set `$ESMERALDA_USER_TOKEN`) to forward an end-user OAuth token as `temp:user_auth_token` (ADK) or `user_auth_token` in A2A metadata. Other options: `--user`, `--session` (continue a conversation), `--timeout`, `--verbose` (raw events).
 
@@ -345,6 +346,21 @@ make query AGENT=support-assistant TARGET=remote ENV=dev       # the engine depl
 make query AGENT=support-assistant TARGET=http://localhost:8080
 make test-e2e ENV=dev                                                 # remote query: specialist, then orchestrator
 ```
+
+### Verification with an end-user credential
+
+For deployed end-to-end checks, `esmeralda verify --env dev` accepts the same `--user-token`
+or `ESMERALDA_USER_TOKEN` credential. It is passed to both agent queries and the specialist's
+same-session follow-up through the existing delegated-credential path, not through prompts.
+Prefer the environment variable to avoid putting a token in process arguments. In dev only,
+`esmeralda verify --env dev --gcloud-user-token` can obtain a missing token with
+`gcloud auth print-identity-token`; it never replaces an explicitly provided token and is not
+enabled automatically. It is rejected outside dev and with `--partner`, `--model-armor` or
+`--skip-query`. The configured domain and audience checks still apply.
+`ESMERALDA_MCP_ALLOWED_USER_AUDIENCES` replaces the dev defaults; include
+`32555940559.apps.googleusercontent.com` in that dev-only list when using `--gcloud-user-token`.
+
+See the [unreleased migration notes](../../../CHANGELOG.md) for the authorization API changes.
 
 ### Local runs and `local_env`
 
@@ -400,27 +416,43 @@ Design rules:
 
 ### Terragrunt variables: user-local env file
 
-Every `env.yaml` reads `ESMERALDA_BILLING_ACCOUNT` (required) and `ESMERALDA_ORG_ID` (optional) from the environment, and the `layer-4-governance` units read `ESMERALDA_ALERT_EMAIL` (optional: the address of the email notification channel for the governance alerts; when it's unset, no email channel is created, and the alerts only notify the Pub/Sub channel where they have one). Instead of exporting them from an interactive shell profile, put them in a file **outside the repository**:
+Terragrunt (`get_env` in `env.yaml` and some units) and the `esmeralda` CLI read a few `ESMERALDA_*` variables from the environment. Instead of exporting them from an interactive shell profile, put them in a file **outside the repository**. The template [`infrastructure/esmeralda.env.example`](https://github.com/google/esmeralda/blob/main/infrastructure/esmeralda.env.example) is the source of truth: it lists every variable with its condition, reader and format, placeholders only.
 
 ```bash
 mkdir -p ~/.config/esmeralda
-cat > ~/.config/esmeralda/env <<'EOF'
-ESMERALDA_BILLING_ACCOUNT=<billing-account-id>
-ESMERALDA_ORG_ID=<org-id>
-ESMERALDA_ALERT_EMAIL=<alerts-address>
-EOF
+cp -n infrastructure/esmeralda.env.example ~/.config/esmeralda/env   # -n: keep an existing file
 chmod 600 ~/.config/esmeralda/env
+# edit it: set ESMERALDA_BILLING_ACCOUNT, uncomment the optional variables you need
+uv run esmeralda doctor --env dev
 ```
 
+| Variable | When you need it | Read by |
+|---|---|---|
+| `ESMERALDA_BILLING_ACCOUNT` | **Always** (billing account ID) | Every `env.yaml` (all layers), `esmeralda doctor` |
+| `ESMERALDA_ORG_ID` | Optional; recommended when `env.yaml` sets `folder_id` (numeric organization ID) | Every `env.yaml` (layers 3–5: Agent Identity trust domain) |
+| `ESMERALDA_STATE_BUCKET` | Optional: remote GCS Terraform state instead of `infrastructure/live/.local_states/` (existing bucket name) | `root.hcl` and the CLI state commands, once remote GCS state is in your checkout |
+| `ESMERALDA_ALERT_EMAIL` | Optional: email channel for the governance alerts (none when unset) | `layer-4-governance` |
+| `ESMERALDA_FACTORY_HUB_MEMBERS` | When `integrations.scion.hub.vm.enabled` (`user:`/`group:` entries, comma-separated) | `factories/scion-hub` |
+| `ESMERALDA_FACTORY_BROKER_IAP_CLIENT_ID` | Optional: custom IAP OAuth client for brokers and the CLI | `factories/scion-hub`, `scion-gke`, `scion-gke-k8s`, `esmeralda factory` |
+| `ESMERALDA_FACTORY_HUB_SA`, `ESMERALDA_FACTORY_IAP_CLIENT_ID`, `ESMERALDA_FACTORY_IAP_IMPERSONATE_SA`, `ESMERALDA_FACTORY_HUB_OAUTH_CLIENT_ID` / `_SECRET` (secret), `ESMERALDA_SCION_HUB_TOKEN` (secret) | Optional: how `esmeralda factory` reaches the hub (`--auth sa` needs none of them; see [how the CLI reaches the hub](../5-integrations/scion-factory.md#sync-the-hub-from-the-catalog)) | `esmeralda factory` |
+| `ESMERALDA_UPSTREAM_REPO` | Optional: upstream repository for `factory outcomes` (default `google/esmeralda`) | `esmeralda factory outcomes` |
+| `ESMERALDA_GITHUB_MCP_APP_ID`, `ESMERALDA_GITHUB_MCP_INSTALLATION_ID` | When `integrations.scion.github_mcp.enabled` with the `github_app` auth mode | `mcps/github-mcp` |
+| `ESMERALDA_GITHUB_MCP_WRITE_REPOS`, `ESMERALDA_GITHUB_MCP_EXTRA_READ_REPOS` | Optional: extra repository allowlists (`owner/name`, comma-separated) | `mcps/github-mcp` |
+| `ESMERALDA_UI_IAP_ACCESSORS` | When the console unit is enabled and `env.yaml` sets no `iap_accessors` (`group:` entries) | `frontends/esmeralda-ui`, once the console unit is in your checkout |
+| `ESMERALDA_BACKSTAGE_TOKEN` (secret), `ESMERALDA_PARTNER_API_KEY` (secret), `ESMERALDA_TEST_QUOTA_EXHAUSTION` | Optional: Backstage catalog source token (prefer `token_secret`), partner key override and quota probe for `verify --partner` | `esmeralda catalog`, `esmeralda verify --partner` |
+
+`ESMERALDA_ENV_FILE`, `ESMERALDA_REPO`, `ESMERALDA_SENSITIVE_PATTERNS_FILE`, `ESMERALDA_GUARD_TERMS_FILE` and `ESMERALDA_USER_TOKEN` are read from the shell environment only, not from the file. Agent containers and scheduled jobs get their own runtime `ESMERALDA_*` variables from Terraform, `agent.yaml` or the factory hub; never put those in the env file.
+
 - **Path:** `$ESMERALDA_ENV_FILE` if set, else `~/.config/esmeralda/env`.
-- **Who reads it:** every `esmeralda` command that runs Terragrunt or the repo scripts (`status`, `units`, `plan`, `apply`, `verify`, `doctor`, `mcp`), and the Makefile (`-include`), so `make` targets get the same values.
+- **Who reads it:** every `esmeralda` command that runs Terragrunt, gcloud or the repo scripts (`status`, `units`, `plan`, `apply`, `deploy`, `build`, `verify`, `doctor`, `mcp`, `factory`, `catalog`), and the Makefile (`-include`), so `make` targets get the same values.
 - **Format:** plain `KEY=VALUE` lines and `#` comments, so the CLI and make read it the same way. Only `ESMERALDA_*` keys. The CLI also tolerates `export ` and quotes, but make would keep the quotes, so `esmeralda doctor` warns about them and about other keys.
 - **Precedence:** a variable already set in the environment (or on the `make` command line) wins over the file.
-- **Privacy:** values are never printed. `esmeralda doctor` reports where each variable comes from (`env`, `env-file` or `missing`) and warns if the file is accessible by group or others.
+- **Privacy:** values are never printed. `esmeralda doctor` reports where each core variable comes from (`env`, `env-file` or `missing`), points to the template when the file or `ESMERALDA_BILLING_ACCOUNT` is missing, and warns if the file is accessible by group or others.
+- **Secrets:** prefer Secret Manager and short-lived tokens (`esmeralda factory --auth sa` needs no secret at all). The template keeps the secret-bearing variables commented out.
 - **`ESMERALDA_ORG_ID`:** the numeric organization ID (`gcloud projects get-ancestors <PROJECT_ID>` lists it). It matters when the projects sit under a folder (`folder_id` in `env.yaml`): layers 3, 4 and 5 take the Agent Identity trust domain's organization from it. When it's unset, they look up the folder's organization instead, and the identity running Terraform needs `resourcemanager.folders.get` on the parent folder chain (for example `roles/browser` or Folder Viewer on the top folder); without either, the plan fails with `the organization of that folder could not be resolved` (see [Agent Identity](../3-agentops-and-lifecycle/01-central-agent-gateway.md#32-agent-identity-spiffe)). Projects directly under the organization ignore it.
 
 > [!WARNING]
-> Never commit this file or copy it into the repository: billing account and organization ids and the alert address are environment specifics.
+> Never commit this file or copy it into the repository: billing account and organization ids, member lists, App IDs and tokens are environment specifics or secrets. When code starts reading a new `ESMERALDA_*` variable, add it to the template; `tests/guards/test_env_example.py` fails otherwise.
 
 > [!NOTE]
 > The `make` targets for plan, status and environment checks cover similar ground for humans. `esmeralda mcp` is self-contained in the package and doesn't call them, so both can evolve independently; if they converge, the tools can call the shared code.

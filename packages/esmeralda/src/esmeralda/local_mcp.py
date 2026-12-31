@@ -25,7 +25,9 @@ Development helper only: agent images never call it. Standard library only.
 
 from __future__ import annotations
 
+import argparse
 import contextlib
+import json
 import os
 import re
 import signal
@@ -38,6 +40,8 @@ from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
+
+from esmeralda.ops import envfile
 
 HOST = "127.0.0.1"
 LOG_DIR = Path(".esmeralda") / "local-mcp"  # under the repo root; gitignored
@@ -73,6 +77,36 @@ _LOCAL_URL_RE = re.compile(r"^https?://(?:localhost|127\.0\.0\.1):(\d+)(?:/|$)")
 
 class LocalMcpError(RuntimeError):
     """A local MCP server could not be started."""
+
+
+def service_environment(root: Path, service: str, environ: Mapping[str, str]) -> dict[str, str]:
+    """Resolved dev policy with explicit operator overrides; never mutate the parent environment."""
+    try:
+        entry = json.loads((root / "catalog/.resolved/dev.json").read_text())["catalog"][service]
+        credential = entry.get("user_credential", {})
+        defaults = {
+            "ESMERALDA_TOOL_AUTHORIZATION": json.dumps(entry.get("tool_authorization", {})),
+            "USER_CREDENTIAL_HEADER": credential.get("header", "X-User-Token"),
+            "MCP_ALLOWED_USER_AUDIENCES": ",".join(credential.get("allowed_audiences", [])),
+            "MCP_ALLOWED_USER_DOMAINS": ",".join(credential.get("allowed_domains", [])),
+            "MCP_USER_TOKEN_CERTS_FILE": credential.get("certs_file", ""),
+            "MCP_USER_TOKEN_CERTS_JSON": credential.get("certs_json", ""),
+            "MCP_ALLOW_ACCESS_TOKENS": str(credential.get("allow_access_tokens", False)).lower(),
+        }
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise LocalMcpError(
+            f"cannot load {service} authorization policy from catalog/.resolved/dev.json; "
+            "run esmeralda catalog resolve --env dev --write"
+        ) from exc
+    effective = {**defaults, **environ}
+    # Presence matters: an explicitly empty list must deny users, not restore catalog defaults.
+    for setting in ("DOMAINS", "AUDIENCES"):
+        override = f"ESMERALDA_MCP_ALLOWED_USER_{setting}"
+        if override in environ:
+            effective[f"MCP_ALLOWED_USER_{setting}"] = ",".join(
+                item.strip() for item in environ[override].split(",") if item.strip()
+            )
+    return effective
 
 
 def servers_for(local_env: Mapping[str, str]) -> list[Server]:
@@ -137,6 +171,9 @@ def running(
     procs: list[tuple[Server, subprocess.Popen]] = []
     try:
         if to_start:
+            environ = dict(os.environ)
+            envfile.apply(environ)
+            environments = {s.name: service_environment(root, s.name, environ) for s in to_start}
             log_dir = root / LOG_DIR
             log_dir.mkdir(parents=True, exist_ok=True)
             for server in to_start:
@@ -146,6 +183,7 @@ def running(
                     proc = subprocess.Popen(
                         server.command(),
                         cwd=root,
+                        env=environments[server.name],
                         stdin=subprocess.DEVNULL,
                         stdout=handle,
                         stderr=subprocess.STDOUT,
@@ -197,11 +235,14 @@ def sigterm_as_interrupt() -> Iterator[None]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Runs every local MCP server in the foreground until Ctrl+C."""
-    del argv
+    """Runs local MCP servers in the foreground until Ctrl+C."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--service", choices=[s.name for s in SERVERS], help="start just this service")
+    args = parser.parse_args(argv)
+    servers = [s for s in SERVERS if args.service is None or s.name == args.service]
     try:
         root = find_root(Path.cwd())
-        with sigterm_as_interrupt(), running(root, SERVERS, out=sys.stdout) as started:
+        with sigterm_as_interrupt(), running(root, servers, out=sys.stdout) as started:
             if not started:
                 return 0
             print("Press Ctrl+C to stop.", flush=True)

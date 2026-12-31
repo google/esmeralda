@@ -38,6 +38,7 @@ from typing import Any
 from esmeralda.ops import envfile
 
 REPO_ENV_VAR = "ESMERALDA_REPO"
+STATE_BUCKET_VAR = "ESMERALDA_STATE_BUCKET"
 LIVE = Path("infrastructure/live")
 UNIT_FILE = "terragrunt.hcl"
 _SKIP_DIRS = {".terragrunt-cache", ".terraform", ".local_states"}
@@ -124,26 +125,108 @@ def _hcl_string(text: str, key: str) -> str:
     return match.group(1) if match else ""
 
 
+def state_bucket(root: Path, env: str | None = None, *, environ: dict[str, str] | None = None) -> tuple[str, str]:
+    """``(bucket_name, source)`` matching ``root.hcl``: ``ESMERALDA_STATE_BUCKET`` wins over ``env.yaml``.
+
+    ``source`` is one of ``env``, ``env-file``, ``env.yaml``, or ``none``.
+    """
+    env_map = os.environ if environ is None else environ
+    from_env = (env_map.get(STATE_BUCKET_VAR) or "").strip()
+    if from_env:
+        return from_env, "env"
+    found = envfile.read(env_map)
+    from_file = (found.values.get(STATE_BUCKET_VAR) or "").strip()
+    if from_file:
+        return from_file, "env-file"
+    if env:
+        env_yaml = root / LIVE / env / "env.yaml"
+        if env_yaml.is_file():
+            from_yaml = _hcl_string(env_yaml.read_text(), "state_bucket").strip()
+            if from_yaml:
+                return from_yaml, "env.yaml"
+    return "", "none"
+
+
 def backend(root: Path, env: str) -> str:
-    """``gcs`` when env.yaml sets both state_project and state_bucket (as root.hcl decides), else ``local``."""
-    text = env_locals(root, env)
-    return "gcs" if _hcl_string(text, "state_project") and _hcl_string(text, "state_bucket") else "local"
+    """``gcs`` when ``ESMERALDA_STATE_BUCKET`` or ``env.yaml`` ``state_bucket`` is set, else ``local``."""
+    bucket, _ = state_bucket(root, env)
+    return "gcs" if bucket else "local"
+
+
+def _strip_hcl_comments(text: str) -> str:
+    """``text`` without ``#``, ``//`` and ``/* */`` comments; comment markers inside strings are kept."""
+    out: list[str] = []
+    i, n, in_string = 0, len(text), False
+    while i < n:
+        char = text[i]
+        if in_string:
+            if char == "\\" and i + 1 < n:
+                out.append(text[i : i + 2])
+                i += 2
+                continue
+            in_string = char != '"'
+            out.append(char)
+            i += 1
+        elif char == '"':
+            in_string = True
+            out.append(char)
+            i += 1
+        elif char == "#" or text.startswith("//", i):
+            end = text.find("\n", i)
+            i = n if end < 0 else end
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            i = n if end < 0 else end + 2
+            out.append(" ")
+        else:
+            out.append(char)
+            i += 1
+    return "".join(out)
+
+
+def _hcl_block_body(text: str, key: str) -> str | None:
+    """The body of the first ``key = { ... }`` map in comment-free ``text``, matched by brace depth.
+
+    Nested maps (such as a multi-line ``host_rules = { ... }``) stay inside the body; braces inside
+    strings are ignored. ``None`` when the key is absent or its map is never closed.
+    """
+    start = re.search(rf"(?<![\w-]){key}\s*=\s*\{{", text)
+    if not start:
+        return None
+    depth, in_string = 1, False
+    i = start.end()
+    while i < len(text):
+        char = text[i]
+        if in_string:
+            if char == "\\":
+                i += 1
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start.end() : i]
+        i += 1
+    return None
 
 
 def gateways_block(root: Path, env: str) -> dict[str, Any]:
     """The ``gateways = { enabled, default, host_rules }`` block of env.yaml, parsed."""
-    text = env_locals(root, env)
-    match = re.search(r"^\s*gateways\s*=\s*\{(.*?)^\s*\}", text, re.MULTILINE | re.DOTALL)
-    if not match:
+    body = _hcl_block_body(_strip_hcl_comments(env_locals(root, env)), "gateways")
+    if body is None:
         return {}
-    body = re.sub(r"#.*", "", match.group(1))
-    enabled = re.search(r"enabled\s*=\s*\[([^\]]*)\]", body)
-    default = re.search(r'default\s*=\s*"([^"]*)"', body)
-    rules = re.search(r"host_rules\s*=\s*\{([^}]*)\}", body)
+    rules = _hcl_block_body(body, "host_rules")
+    top_level = body.replace(rules, "") if rules else body
+    enabled = re.search(r"(?<![\w-])enabled\s*=\s*\[([^\]]*)\]", top_level)
+    default = re.search(r'(?<![\w-])default\s*=\s*"([^"]*)"', top_level)
     return {
         "enabled": re.findall(r'"([^"]+)"', enabled.group(1)) if enabled else [],
         "default": default.group(1) if default else None,
-        "host_rules": dict(re.findall(r'"?([\w.-]+)"?\s*=\s*"([^"]+)"', rules.group(1))) if rules else {},
+        "host_rules": dict(re.findall(r'"?([\w.-]+)"?\s*=\s*"([^"]+)"', rules)) if rules else {},
     }
 
 
@@ -163,17 +246,22 @@ def governance_block(root: Path, env: str) -> dict[str, Any]:
         idx += 1
     body = text[start_match.end() : idx - 1]
     apigee_match = re.search(r"apigee\s*=\s*\{([^}]*)\}", body, re.DOTALL)
-    apigee_enabled = False
+    apigee_cfg: dict[str, Any] = {"enabled": False}
     if apigee_match:
-        en_match = re.search(r"enabled\s*=\s*(true|false)", apigee_match.group(1))
+        apigee_body = apigee_match.group(1)
+        en_match = re.search(r"\benabled\s*=\s*(true|false)", apigee_body)
         if en_match:
-            apigee_enabled = en_match.group(1) == "true"
+            apigee_cfg["enabled"] = en_match.group(1) == "true"
+        for str_key in ("environment_type", "billing_type"):
+            m = re.search(rf'\b{str_key}\s*=\s*"([^"]+)"', apigee_body)
+            if m:
+                apigee_cfg[str_key] = m.group(1)
     caps_match = re.search(r"capabilities\s*=\s*\{([^}]*)\}", body, re.DOTALL)
     capabilities: dict[str, str] = {}
     if caps_match:
         capabilities = dict(re.findall(r'([\w_]+)\s*=\s*"([^"]+)"', caps_match.group(1)))
     return {
-        "apigee": {"enabled": apigee_enabled},
+        "apigee": apigee_cfg,
         "capabilities": capabilities,
     }
 
@@ -190,10 +278,11 @@ def _balanced_body(text: str, start: re.Match[str] | None) -> str | None:
 
 
 def integrations_block(root: Path, env: str) -> dict[str, Any]:
-    """The ``integrations = { enabled, scion = { runtime, hub = { vm = { enabled } }, gke, reconcile } }`` block.
+    """The ``integrations = { enabled, scion = { runtime, hub = { vm, gke }, gke, reconcile, outcomes } }`` block.
 
-    Returns ``{"enabled": [...], "scion_runtime": str, "scion_hub_vm": bool, "scion_gke": bool,
-    "scion_reconcile": bool}`` (what gates the layer-5 ``factories/`` units); empty when absent.
+    Returns ``{"enabled": [...], "scion_runtime": str, "scion_hub_vm": bool, "scion_hub_gke": bool,
+    "scion_outcomes": bool, "scion_gke": bool, "scion_reconcile": bool}`` (what gates the layer-5
+    ``factories/`` units); empty when absent.
     """
     text = re.sub(r"#.*", "", env_locals(root, env))
     body = _balanced_body(text, re.search(r"^\s*integrations\s*=\s*\{", text, re.MULTILINE))
@@ -202,18 +291,30 @@ def integrations_block(root: Path, env: str) -> dict[str, Any]:
     enabled = re.search(r"\benabled\s*=\s*\[([^\]]*)\]", body)
     scion = _balanced_body(body, re.search(r"\bscion\s*=\s*\{", body)) or ""
     runtime = re.search(r'\bruntime\s*=\s*"([^"]*)"', scion)
-    vm = _balanced_body(scion, re.search(r"\bvm\s*=\s*\{", scion)) or ""
+    hub_match = re.search(r"\bhub\s*=\s*\{", scion)
+    hub_body = _balanced_body(scion, hub_match)
+    hub = hub_body or ""
+    # Strip the nested hub = { ... } block before matching direct children of scion
+    # so integrations.scion.hub.gke never shadows integrations.scion.gke.
+    if hub_match is not None and hub_body is not None:
+        scion_top = scion[: hub_match.start()] + scion[hub_match.end() + len(hub_body) + 1 :]
+    else:
+        scion_top = scion
+    vm = _balanced_body(hub, re.search(r"\bvm\s*=\s*\{", hub)) or ""
     vm_enabled = re.search(r"\benabled\s*=\s*(true|false)", vm)
-    outcomes = _balanced_body(scion, re.search(r"\boutcomes\s*=\s*\{", scion)) or ""
+    hub_gke = _balanced_body(hub, re.search(r"\bgke\s*=\s*\{", hub)) or ""
+    hub_gke_enabled = re.search(r"\benabled\s*=\s*(true|false)", hub_gke)
+    outcomes = _balanced_body(scion_top, re.search(r"\boutcomes\s*=\s*\{", scion_top)) or ""
     outcomes_enabled = re.search(r"\benabled\s*=\s*(true|false)", outcomes)
-    gke = _balanced_body(scion, re.search(r"\bgke\s*=\s*\{", scion)) or ""
+    gke = _balanced_body(scion_top, re.search(r"\bgke\s*=\s*\{", scion_top)) or ""
     gke_enabled = re.search(r"\benabled\s*=\s*(true|false)", gke)
-    reconcile = _balanced_body(scion, re.search(r"\breconcile\s*=\s*\{", scion)) or ""
+    reconcile = _balanced_body(scion_top, re.search(r"\breconcile\s*=\s*\{", scion_top)) or ""
     reconcile_enabled = re.search(r"\benabled\s*=\s*(true|false)", reconcile)
     return {
         "enabled": re.findall(r'"([^"]+)"', enabled.group(1)) if enabled else [],
         "scion_runtime": runtime.group(1) if runtime else "vm",
         "scion_hub_vm": bool(vm_enabled and vm_enabled.group(1) == "true"),
+        "scion_hub_gke": bool(hub_gke_enabled and hub_gke_enabled.group(1) == "true"),
         "scion_outcomes": bool(outcomes_enabled and outcomes_enabled.group(1) == "true"),
         "scion_gke": bool(gke_enabled and gke_enabled.group(1) == "true"),
         "scion_reconcile": bool(reconcile_enabled and reconcile_enabled.group(1) == "true"),
@@ -277,7 +378,9 @@ def unit_state(root: Path, env: str, unit: str, *, timeout: float = 120.0) -> Un
     if result.returncode != 0:
         return UnitState(unit, None, None, {}, [])
     try:
-        return parse_output_json(unit, json.loads(result.stdout or "{}"))
+        stdout = result.stdout or "{}"
+        start = stdout.find("{")
+        return parse_output_json(unit, json.loads(stdout[start:] if start >= 0 else stdout))
     except json.JSONDecodeError:
         return UnitState(unit, None, None, {}, [])
 
@@ -487,8 +590,11 @@ def status(root: Path, env: str = "dev") -> dict[str, Any]:
                 pass
 
     infra_summary = infra.status(root, env)
+    bucket, _ = state_bucket(root, env)
+    extra_backend = {"state_bucket": bucket} if bucket else {}
     return {
         **infra_summary,
+        **extra_backend,
         "git": ginfo,
         "local_state_units": local_state_units,
         "images": {
@@ -592,6 +698,8 @@ def _check_local_state_dir(root: Path, env: str) -> tuple[bool, str]:
     env_path = live_dir / env
     if not (env_path / "env.yaml").is_file():
         return False, f"missing environment config {LIVE}/{env}/env.yaml"
+    if backend(root, env) == "gcs":
+        return True, "remote GCS backend active (local state directory optional)"
     state_root = live_dir / ".local_states" / env
     if not state_root.exists():
         if os.access(live_dir, os.R_OK | os.W_OK):
@@ -624,7 +732,10 @@ def _env_checks() -> list[dict[str, Any]]:
                 "name": "env_file",
                 "status": "ok",
                 "required": False,
-                "detail": f"{found.path} not present (optional; ${envfile.ENV_FILE_VAR} overrides the path)",
+                "detail": (
+                    f"{found.path} not present (optional; to create it, copy {envfile.EXAMPLE_FILE} there and "
+                    f"`chmod 600` it; ${envfile.ENV_FILE_VAR} overrides the path)"
+                ),
             }
         )
     elif found.too_open:
@@ -664,8 +775,8 @@ def _env_checks() -> list[dict[str, Any]]:
             "source": origin,
             "detail": where.get(
                 origin,
-                f"missing: add ESMERALDA_BILLING_ACCOUNT=... to {found.path} (outside the repo, never commit it) "
-                "or export it before terragrunt plan/apply",
+                f"missing: add ESMERALDA_BILLING_ACCOUNT=... to {found.path} (outside the repo, never commit it; "
+                f"template: {envfile.EXAMPLE_FILE}) or export it before terragrunt plan/apply",
             ),
         }
     )
@@ -691,6 +802,19 @@ def _env_checks() -> list[dict[str, Any]]:
             "required": False,
             "source": origin,
             "detail": where.get(origin, "unset (optional: layer-4-governance creates no alert email channel)"),
+        }
+    )
+    origin = envfile.source(STATE_BUCKET_VAR, env_file=found)
+    checks.append(
+        {
+            "name": f"env:{STATE_BUCKET_VAR}",
+            "status": "ok",
+            "required": False,
+            "source": origin,
+            "detail": where.get(
+                origin,
+                f"unset (optional: local state under {LIVE}/.local_states; run `esmeralda state migrate` for GCS)",
+            ),
         }
     )
     return checks
@@ -764,6 +888,27 @@ def doctor(root: Path, env: str = "dev") -> dict[str, Any]:
         }
     )
 
+    from esmeralda.ops import state
+
+    checks.append(state.doctor_check(root, env))
+
+    from esmeralda.ops import guard
+
+    terms = guard.terms_status(root)
+    checks.append(
+        {
+            "name": "guard_local_markers",
+            "status": "warn" if terms.get("error") else "ok",
+            "required": False,
+            "detail": terms.get("error")
+            or (
+                f"{terms['terms']} local marker term(s) in {terms['path']}"
+                if terms["configured"]
+                else f"no local marker terms file ({terms['path']}); esmeralda guard runs the built-in rules only"
+            ),
+        }
+    )
+
     envoy_warnings = _check_envoy_agent_hosts(root, env)
     checks.append(
         {
@@ -812,7 +957,7 @@ _HINTS = [
         r"ESMERALDA_BILLING_ACCOUNT",
         "ESMERALDA_BILLING_ACCOUNT is not set: add it to the user-local env file "
         "~/.config/esmeralda/env (or the file named by $ESMERALDA_ENV_FILE; outside the repo, chmod 600, "
-        "never commit it), export it, or set it in the MCP client's env",
+        f"never commit it; template: {envfile.EXAMPLE_FILE}), export it, or set it in the MCP client's env",
     ),
     (
         r"is a dependency of .* but detected no outputs",
@@ -821,7 +966,10 @@ _HINTS = [
         "plan layers 0-1; deploy layer by layer",
     ),
     (
-        r"permission[_ ]denied|\b403\b|does not have .*permission",
+        # A bare "403" also matches the milliseconds of a Terragrunt timestamp ("19:45:29.403 STDOUT ..."):
+        # only a status code named as one ("googleapi: Error 403", "HTTP 403", "403 Forbidden") counts.
+        r"permission[_ ]denied|\b(?:error|http|status|code|forbidden)[\s:=]+403\b|\b403 forbidden\b"
+        r"|does not have .*permission",
         "permission denied: check the active account (`gcloud auth list`) and its IAM roles on the project",
     ),
     (r"error acquiring the state lock", "state is locked by another run: wait for it, or check for a stuck lock"),
@@ -863,7 +1011,8 @@ def error_lines(text: str, limit: int = 6) -> list[str]:
 
     Terragrunt v1 prints ``error occurred:`` followed by the causes as ``* ...`` bullets that carry
     no ``Error:`` marker: those bullets are kept, the generic ``TIP (...)`` lines are dropped, and
-    absolute paths up to ``infrastructure/live/`` are shortened to the unit path.
+    absolute paths up to ``infrastructure/live/`` are shortened to the unit path. Lines are kept whole:
+    provider errors put their cause at the end of a long line ("... both failed. Final error: ...").
     """
     lines = []
     for raw in text.splitlines():
@@ -880,7 +1029,7 @@ def error_lines(text: str, limit: int = 6) -> list[str]:
         if re.search(r"\bError:|\bERROR:|failed", line) or (after_tg_error and line.startswith("* ")):
             errors.append(line)
     picked = errors or [line for line in lines if re.search(r"error", line, re.I)] or lines
-    return [line[:300] for line in picked[-limit:]]
+    return picked[-limit:]
 
 
 def failure(what: str, result: subprocess.CompletedProcess[str]) -> OpsError:

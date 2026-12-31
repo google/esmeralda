@@ -18,7 +18,7 @@ This directory holds only the image. Envoy is the reference adapter (issue #73):
 | :--- | :--- |
 | [`Dockerfile`](./Dockerfile) | `envoyproxy/envoy` distroless 1.40.2, pinned by digest. No custom code and no plugins. |
 
-The image contains **no routes and no certificates**: it is environment-neutral and promoted by digest.
+The image contains **no routes and no certificates**: it is environment-neutral and promoted by digest. Bumping the upstream Envoy digest in `Dockerfile` requires an explicit `esmeralda build envoy-gateway`, since `esmeralda build services` / `build images` keeps re-tagging the existing image.
 
 ## How it is wired (Layer 5)
 
